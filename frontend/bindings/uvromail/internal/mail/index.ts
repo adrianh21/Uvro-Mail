@@ -11,5 +11,6 @@ export type {
     InboxPage,
     MessageDetail,
     MessageSummary,
-    Status
+    Status,
+    SyncStatus
 } from "./models.js";

@@ -11,7 +11,7 @@ export interface Attachment {
 }
 
 /**
- * InboxPage is a page of inbox messages.
+ * InboxPage is a page of messages plus the cursor for the next page.
  */
 export interface InboxPage {
     "messages": MessageSummary[] | null;
@@ -46,7 +46,7 @@ export interface MessageDetail {
 }
 
 /**
- * MessageSummary is one row in the inbox list.
+ * MessageSummary is one row in a message list.
  */
 export interface MessageSummary {
     "id": string;
@@ -72,4 +72,27 @@ export interface Status {
     "credentialsPath": string;
     "signedIn": boolean;
     "email": string;
+}
+
+/**
+ * SyncStatus is pushed to the frontend as the "sync:status" event.
+ */
+export interface SyncStatus {
+    /**
+     * "idle" | "syncing" | "error"
+     */
+    "state": string;
+
+    /**
+     * "initial" | "incremental" | ""
+     */
+    "phase": string;
+    "done": number;
+    "total": number;
+    "error": string;
+
+    /**
+     * unix ms of last successful sync
+     */
+    "lastSync": number;
 }

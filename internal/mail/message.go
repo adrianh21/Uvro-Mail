@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"html"
+	"log"
 	netmail "net/mail"
 	"slices"
 	"strings"
@@ -42,8 +43,23 @@ type MessageDetail struct {
 	Attachments []Attachment `json:"attachments"`
 }
 
-// GetMessage downloads one message and parses its MIME structure.
+// GetMessage returns a parsed message, from the cache when possible.
 func (m *MailService) GetMessage(ctx context.Context, id string) (MessageDetail, error) {
+	if d, ok, err := m.store.GetBody(id); err == nil && ok {
+		return d, nil
+	}
+	d, err := m.fetchMessage(ctx, id)
+	if err != nil {
+		return MessageDetail{}, err
+	}
+	if err := m.store.PutBody(d); err != nil {
+		log.Printf("cache message body %s: %v", id, err)
+	}
+	return d, nil
+}
+
+// fetchMessage downloads one message and parses its MIME structure.
+func (m *MailService) fetchMessage(ctx context.Context, id string) (MessageDetail, error) {
 	gm, err := m.client()
 	if err != nil {
 		return MessageDetail{}, err
@@ -65,7 +81,12 @@ func (m *MailService) GetMessage(ctx context.Context, id string) (MessageDetail,
 
 // MarkRead removes the UNREAD label.
 func (m *MailService) MarkRead(ctx context.Context, id string) error {
-	return m.modifyLabels(ctx, id, nil, []string{"UNREAD"})
+	if err := m.modifyLabels(ctx, id, nil, []string{"UNREAD"}); err != nil {
+		return err
+	}
+	// Update the cache now; the next history sync confirms it.
+	_, err := m.store.ChangeLabels(id, nil, []string{"UNREAD"})
+	return err
 }
 
 func (m *MailService) modifyLabels(ctx context.Context, id string, add, remove []string) error {

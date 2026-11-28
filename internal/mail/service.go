@@ -5,23 +5,32 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	netmail "net/mail"
 	"os"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"golang.org/x/oauth2"
-	"golang.org/x/sync/errgroup"
 	"google.golang.org/api/gmail/v1"
 	"google.golang.org/api/option"
 )
 
 const (
-	inboxPageSize = 50
-	// messages.get costs 5 quota units; Gmail allows 250 units/sec per user.
-	fetchConcurrency = 8
+	defaultPageSize = 50
+	maxPageSize     = 500
+	searchLimit     = 100
+
+	EventSyncStatus  = "sync:status"
+	EventMailChanged = "mail:changed"
 )
+
+func init() {
+	application.RegisterEvent[SyncStatus]("sync:status")
+	application.RegisterEvent[int64]("mail:changed")
+}
 
 // Status describes the account state for the UI.
 type Status struct {
@@ -31,7 +40,7 @@ type Status struct {
 	Email           string `json:"email"`
 }
 
-// MessageSummary is one row in the inbox list.
+// MessageSummary is one row in a message list.
 type MessageSummary struct {
 	ID        string `json:"id"`
 	ThreadID  string `json:"threadId"`
@@ -44,24 +53,40 @@ type MessageSummary struct {
 	Starred   bool   `json:"starred"`
 }
 
-// InboxPage is a page of inbox messages.
+// InboxPage is a page of messages plus the cursor for the next page.
 type InboxPage struct {
 	Messages      []MessageSummary `json:"messages"`
 	NextPageToken string           `json:"nextPageToken"`
 }
 
-// MailService talks to the Gmail API on behalf of the signed-in user.
+// MailService talks to Gmail on behalf of the signed-in user, serving reads
+// from the local cache and keeping it in sync in the background.
 type MailService struct {
-	mu    sync.Mutex
-	gm    *gmail.Service
-	email string
+	mu       sync.Mutex
+	gm       *gmail.Service
+	email    string
+	store    *Store
+	syncer   *syncer
+	stopSync context.CancelFunc
+	syncDone chan struct{}
+	trigger  chan struct{}
 }
 
 func NewService() *MailService { return &MailService{} }
 
-// ServiceStartup restores a saved session, if any. Failures are non-fatal:
-// the UI will simply show the sign-in screen.
+// ServiceStartup opens the cache and restores a saved session, if any.
+// Failures to restore are non-fatal: the UI shows the sign-in screen.
 func (m *MailService) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
+	path, err := DefaultStorePath()
+	if err != nil {
+		return err
+	}
+	store, err := OpenStore(path)
+	if err != nil {
+		return fmt.Errorf("open mail cache: %w", err)
+	}
+	m.store = store
+
 	cfg, err := loadOAuthConfig()
 	if err != nil {
 		return nil
@@ -70,7 +95,18 @@ func (m *MailService) ServiceStartup(ctx context.Context, _ application.ServiceO
 	if err != nil {
 		return nil
 	}
-	_ = m.connect(ctx, cfg, tok)
+	if err := m.connect(ctx, cfg, tok); err != nil {
+		log.Printf("restore session: %v", err)
+	}
+	return nil
+}
+
+// ServiceShutdown stops background sync and closes the cache.
+func (m *MailService) ServiceShutdown() error {
+	m.stopSyncLoop()
+	if m.store != nil {
+		return m.store.Close()
+	}
 	return nil
 }
 
@@ -120,50 +156,60 @@ func (m *MailService) SignIn(ctx context.Context) (Status, error) {
 	return m.GetStatus(), nil
 }
 
-// SignOut forgets the stored token.
+// SignOut stops syncing, deletes the local mail cache and forgets the token.
 func (m *MailService) SignOut() error {
+	m.stopSyncLoop()
 	m.mu.Lock()
-	m.gm, m.email = nil, ""
+	m.gm, m.email, m.syncer = nil, "", nil
 	m.mu.Unlock()
+	if err := m.store.Reset(); err != nil {
+		return err
+	}
 	return deleteToken()
 }
 
-// ListInbox returns one page of INBOX messages (newest first).
-func (m *MailService) ListInbox(ctx context.Context, pageToken string) (InboxPage, error) {
-	gm, err := m.client()
+// ListInbox returns a page of INBOX messages from the cache (newest first).
+// limit <= 0 uses the default page size.
+func (m *MailService) ListInbox(cursor string, limit int) (InboxPage, error) {
+	if limit <= 0 {
+		limit = defaultPageSize
+	}
+	limit = min(limit, maxPageSize)
+	msgs, next, err := m.store.ListByLabel("INBOX", cursor, limit)
 	if err != nil {
 		return InboxPage{}, err
 	}
+	return InboxPage{Messages: msgs, NextPageToken: next}, nil
+}
 
-	call := gm.Users.Messages.List("me").LabelIds("INBOX").MaxResults(inboxPageSize).Context(ctx)
-	if pageToken != "" {
-		call = call.PageToken(pageToken)
-	}
-	list, err := call.Do()
-	if err != nil {
-		return InboxPage{}, fmt.Errorf("list inbox: %w", err)
-	}
+// Search finds cached messages by subject, sender or snippet.
+func (m *MailService) Search(query string) ([]MessageSummary, error) {
+	return m.store.Search(query, searchLimit)
+}
 
-	out := make([]MessageSummary, len(list.Messages))
-	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(fetchConcurrency)
-	for i, ref := range list.Messages {
-		g.Go(func() error {
-			msg, err := gm.Users.Messages.Get("me", ref.Id).
-				Format("metadata").
-				MetadataHeaders("From", "Subject").
-				Context(gctx).Do()
-			if err != nil {
-				return fmt.Errorf("get message %s: %w", ref.Id, err)
-			}
-			out[i] = summarize(msg)
-			return nil
-		})
+// SyncNow asks the background sync to run right away.
+func (m *MailService) SyncNow() {
+	m.mu.Lock()
+	trigger := m.trigger
+	m.mu.Unlock()
+	if trigger == nil {
+		return
 	}
-	if err := g.Wait(); err != nil {
-		return InboxPage{}, err
+	select {
+	case trigger <- struct{}{}:
+	default: // a sync is already queued
 	}
-	return InboxPage{Messages: out, NextPageToken: list.NextPageToken}, nil
+}
+
+// GetSyncStatus returns the current sync state.
+func (m *MailService) GetSyncStatus() SyncStatus {
+	m.mu.Lock()
+	s := m.syncer
+	m.mu.Unlock()
+	if s == nil {
+		return SyncStatus{State: "idle"}
+	}
+	return s.Status()
 }
 
 // --- internals ---
@@ -178,10 +224,39 @@ func (m *MailService) connect(ctx context.Context, cfg *oauth2.Config, tok *oaut
 	if err != nil {
 		return fmt.Errorf("fetch Gmail profile: %w", err)
 	}
+	if err := m.store.EnsureAccount(profile.EmailAddress); err != nil {
+		return fmt.Errorf("prepare mail cache: %w", err)
+	}
+
+	m.stopSyncLoop()
+	s := newSyncer(gm, m.store, emit[SyncStatus](EventSyncStatus), func() {
+		emit[int64](EventMailChanged)(time.Now().UnixMilli())
+	})
+	loopCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	trigger := make(chan struct{}, 1)
+
 	m.mu.Lock()
-	m.gm, m.email = gm, profile.EmailAddress
+	m.gm, m.email, m.syncer = gm, profile.EmailAddress, s
+	m.stopSync, m.syncDone, m.trigger = cancel, done, trigger
 	m.mu.Unlock()
+
+	go func() {
+		defer close(done)
+		s.Run(loopCtx, trigger)
+	}()
 	return nil
+}
+
+func (m *MailService) stopSyncLoop() {
+	m.mu.Lock()
+	cancel, done := m.stopSync, m.syncDone
+	m.stopSync, m.syncDone, m.trigger = nil, nil, nil
+	m.mu.Unlock()
+	if cancel != nil {
+		cancel()
+		<-done
+	}
 }
 
 func (m *MailService) client() (*gmail.Service, error) {
@@ -191,6 +266,15 @@ func (m *MailService) client() (*gmail.Service, error) {
 		return nil, errors.New("not signed in")
 	}
 	return m.gm, nil
+}
+
+// emit returns a function that sends a typed Wails event (no-op outside the app).
+func emit[T any](name string) func(T) {
+	return func(v T) {
+		if app := application.Get(); app != nil {
+			app.Event.Emit(name, v)
+		}
+	}
 }
 
 func summarize(msg *gmail.Message) MessageSummary {

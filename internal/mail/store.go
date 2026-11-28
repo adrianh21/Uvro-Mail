@@ -1,0 +1,443 @@
+package mail
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	_ "modernc.org/sqlite" // pure-Go SQLite driver (includes FTS5)
+)
+
+const schemaVersion = 1
+
+const schema = `
+CREATE TABLE IF NOT EXISTS meta (
+	key   TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+	id         TEXT PRIMARY KEY,
+	thread_id  TEXT NOT NULL,
+	from_name  TEXT NOT NULL,
+	from_email TEXT NOT NULL,
+	subject    TEXT NOT NULL,
+	snippet    TEXT NOT NULL,
+	date       INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS messages_date ON messages(date DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS message_labels (
+	message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+	label_id   TEXT NOT NULL,
+	PRIMARY KEY (message_id, label_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS message_labels_label ON message_labels(label_id, message_id);
+
+CREATE TABLE IF NOT EXISTS message_bodies (
+	id          TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+	detail_json TEXT NOT NULL,
+	fetched_at  INTEGER NOT NULL
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+	subject, from_name, from_email, snippet,
+	content='messages', content_rowid='rowid',
+	tokenize='unicode61 remove_diacritics 2'
+);
+CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
+	INSERT INTO messages_fts(rowid, subject, from_name, from_email, snippet)
+	VALUES (new.rowid, new.subject, new.from_name, new.from_email, new.snippet);
+END;
+CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
+	INSERT INTO messages_fts(messages_fts, rowid, subject, from_name, from_email, snippet)
+	VALUES ('delete', old.rowid, old.subject, old.from_name, old.from_email, old.snippet);
+END;
+CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE ON messages BEGIN
+	INSERT INTO messages_fts(messages_fts, rowid, subject, from_name, from_email, snippet)
+	VALUES ('delete', old.rowid, old.subject, old.from_name, old.from_email, old.snippet);
+	INSERT INTO messages_fts(rowid, subject, from_name, from_email, snippet)
+	VALUES (new.rowid, new.subject, new.from_name, new.from_email, new.snippet);
+END;
+`
+
+// Meta keys.
+const (
+	metaAccount         = "account_email"
+	metaHistoryID       = "history_id"        // set once a full sync has completed
+	metaFullSyncHistory = "full_sync_history" // history id captured when a full sync started (for resume)
+	metaLastSync        = "last_sync_unix_ms"
+)
+
+// storedMessage is a message summary plus its full label set.
+type storedMessage struct {
+	MessageSummary
+	Labels []string
+}
+
+// Store is the local SQLite mail cache.
+type Store struct {
+	db *sql.DB
+}
+
+// DefaultStorePath is %LOCALAPPDATA%\UvroMail\mail.db (a cache, so not roaming).
+func DefaultStorePath() (string, error) {
+	base, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, appDirName, "mail.db"), nil
+}
+
+// OpenStore opens (creating if needed) the cache at path. Use ":memory:" in tests.
+func OpenStore(path string) (*Store, error) {
+	if path != ":memory:" {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return nil, err
+		}
+	}
+	dsn := path + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	// One connection: SQLite serializes writes anyway, this avoids SQLITE_BUSY
+	// and keeps :memory: databases shared.
+	db.SetMaxOpenConns(1)
+
+	var version int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("open cache: %w", err)
+	}
+	if version > schemaVersion {
+		db.Close()
+		return nil, fmt.Errorf("cache schema v%d is newer than this app (v%d)", version, schemaVersion)
+	}
+	if _, err := db.Exec(schema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("create cache schema: %w", err)
+	}
+	if _, err := db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &Store{db: db}, nil
+}
+
+func (s *Store) Close() error { return s.db.Close() }
+
+// --- meta ---
+
+func (s *Store) getMeta(key string) (string, bool, error) {
+	var v string
+	err := s.db.QueryRow(`SELECT value FROM meta WHERE key = ?`, key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return v, err == nil, err
+}
+
+func (s *Store) setMeta(key, value string) error {
+	_, err := s.db.Exec(`INSERT INTO meta(key, value) VALUES(?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
+	return err
+}
+
+func (s *Store) deleteMeta(key string) error {
+	_, err := s.db.Exec(`DELETE FROM meta WHERE key = ?`, key)
+	return err
+}
+
+func (s *Store) getMetaUint(key string) (uint64, bool, error) {
+	v, ok, err := s.getMeta(key)
+	if err != nil || !ok {
+		return 0, false, err
+	}
+	n, err := strconv.ParseUint(v, 10, 64)
+	if err != nil {
+		return 0, false, nil // corrupt value: treat as missing
+	}
+	return n, true, nil
+}
+
+func (s *Store) setMetaUint(key string, v uint64) error {
+	return s.setMeta(key, strconv.FormatUint(v, 10))
+}
+
+// Account returns the email address the cache belongs to.
+func (s *Store) Account() (string, error) {
+	v, _, err := s.getMeta(metaAccount)
+	return v, err
+}
+
+// EnsureAccount wipes the cache if it belongs to a different account.
+func (s *Store) EnsureAccount(email string) error {
+	current, err := s.Account()
+	if err != nil {
+		return err
+	}
+	if current == email {
+		return nil
+	}
+	if err := s.Reset(); err != nil {
+		return err
+	}
+	return s.setMeta(metaAccount, email)
+}
+
+// Reset deletes all cached mail and sync state.
+func (s *Store) Reset() error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, q := range []string{
+		`DELETE FROM message_bodies`,
+		`DELETE FROM message_labels`,
+		`DELETE FROM messages`,
+		`DELETE FROM meta`,
+	} {
+		if _, err := tx.Exec(q); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO messages_fts(messages_fts) VALUES('rebuild')`)
+	return err
+}
+
+// --- messages ---
+
+// ExistingIDs reports which of ids are already cached.
+func (s *Store) ExistingIDs(ids []string) (map[string]bool, error) {
+	out := make(map[string]bool, len(ids))
+	const chunk = 500
+	for start := 0; start < len(ids); start += chunk {
+		part := ids[start:min(start+chunk, len(ids))]
+		args := make([]any, len(part))
+		for i, id := range part {
+			args[i] = id
+		}
+		rows, err := s.db.Query(`SELECT id FROM messages WHERE id IN (?`+strings.Repeat(",?", len(part)-1)+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[id] = true
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// UpsertMessage inserts or updates a message and replaces its labels.
+func (s *Store) UpsertMessage(m storedMessage) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.Exec(`INSERT INTO messages(id, thread_id, from_name, from_email, subject, snippet, date)
+		VALUES(?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			thread_id = excluded.thread_id, from_name = excluded.from_name,
+			from_email = excluded.from_email, subject = excluded.subject,
+			snippet = excluded.snippet, date = excluded.date`,
+		m.ID, m.ThreadID, m.FromName, m.FromEmail, m.Subject, m.Snippet, m.Date)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM message_labels WHERE message_id = ?`, m.ID); err != nil {
+		return err
+	}
+	for _, l := range m.Labels {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO message_labels(message_id, label_id) VALUES(?, ?)`, m.ID, l); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// DeleteMessage removes a message (labels and body cascade).
+func (s *Store) DeleteMessage(id string) error {
+	_, err := s.db.Exec(`DELETE FROM messages WHERE id = ?`, id)
+	return err
+}
+
+// ChangeLabels adds/removes labels on a cached message. It reports false if
+// the message isn't cached (the caller should fetch it instead).
+func (s *Store) ChangeLabels(id string, add, remove []string) (bool, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var one int
+	err = tx.QueryRow(`SELECT 1 FROM messages WHERE id = ?`, id).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, l := range add {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO message_labels(message_id, label_id) VALUES(?, ?)`, id, l); err != nil {
+			return false, err
+		}
+	}
+	for _, l := range remove {
+		if _, err := tx.Exec(`DELETE FROM message_labels WHERE message_id = ? AND label_id = ?`, id, l); err != nil {
+			return false, err
+		}
+	}
+	return true, tx.Commit()
+}
+
+const summaryColumns = `m.id, m.thread_id, m.from_name, m.from_email, m.subject, m.snippet, m.date,
+	EXISTS(SELECT 1 FROM message_labels x WHERE x.message_id = m.id AND x.label_id = 'UNREAD'),
+	EXISTS(SELECT 1 FROM message_labels x WHERE x.message_id = m.id AND x.label_id = 'STARRED')`
+
+func scanSummaries(rows *sql.Rows) ([]MessageSummary, error) {
+	defer rows.Close()
+	out := []MessageSummary{}
+	for rows.Next() {
+		var m MessageSummary
+		if err := rows.Scan(&m.ID, &m.ThreadID, &m.FromName, &m.FromEmail, &m.Subject, &m.Snippet, &m.Date, &m.Unread, &m.Starred); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// ListByLabel pages through messages with a label, newest first.
+// cursor is "" for the first page, otherwise the value returned previously.
+func (s *Store) ListByLabel(label, cursor string, limit int) ([]MessageSummary, string, error) {
+	afterDate, afterID, hasCursor := parseCursor(cursor)
+	rows, err := s.db.Query(`SELECT `+summaryColumns+`
+		FROM messages m
+		JOIN message_labels l ON l.message_id = m.id AND l.label_id = ?
+		WHERE (? = 0 OR m.date < ? OR (m.date = ? AND m.id < ?))
+		ORDER BY m.date DESC, m.id DESC
+		LIMIT ?`,
+		label, hasCursor, afterDate, afterDate, afterID, limit+1)
+	if err != nil {
+		return nil, "", err
+	}
+	msgs, err := scanSummaries(rows)
+	if err != nil {
+		return nil, "", err
+	}
+	next := ""
+	if len(msgs) > limit {
+		msgs = msgs[:limit]
+		last := msgs[len(msgs)-1]
+		next = fmt.Sprintf("%d:%s", last.Date, last.ID)
+	}
+	return msgs, next, nil
+}
+
+func parseCursor(c string) (date int64, id string, ok bool) {
+	d, rest, found := strings.Cut(c, ":")
+	if !found {
+		return 0, "", false
+	}
+	n, err := strconv.ParseInt(d, 10, 64)
+	if err != nil {
+		return 0, "", false
+	}
+	return n, rest, true
+}
+
+// Search does a full-text search over subject, sender and snippet, excluding
+// spam and trash. Every word must match (as a prefix), newest first.
+func (s *Store) Search(query string, limit int) ([]MessageSummary, error) {
+	match := ftsQuery(query)
+	if match == "" {
+		return []MessageSummary{}, nil
+	}
+	rows, err := s.db.Query(`SELECT `+summaryColumns+`
+		FROM messages_fts f
+		JOIN messages m ON m.rowid = f.rowid
+		WHERE messages_fts MATCH ?
+		  AND NOT EXISTS (SELECT 1 FROM message_labels x
+		                  WHERE x.message_id = m.id AND x.label_id IN ('SPAM', 'TRASH'))
+		ORDER BY m.date DESC, m.id DESC
+		LIMIT ?`, match, limit)
+	if err != nil {
+		return nil, err
+	}
+	return scanSummaries(rows)
+}
+
+// ftsQuery turns free text into a safe FTS5 query: each word becomes a quoted
+// prefix term, so user input can never be parsed as FTS syntax.
+func ftsQuery(q string) string {
+	words := strings.FieldsFunc(q, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsNumber(r) && r != '@' && r != '.' && r != '_' && r != '-'
+	})
+	terms := make([]string, 0, len(words))
+	for _, w := range words {
+		w = strings.Trim(w, ".-_")
+		if w == "" {
+			continue
+		}
+		terms = append(terms, `"`+strings.ReplaceAll(w, `"`, `""`)+`"*`)
+	}
+	return strings.Join(terms, " ")
+}
+
+// --- bodies ---
+
+// GetBody returns a cached parsed message with current labels applied.
+func (s *Store) GetBody(id string) (MessageDetail, bool, error) {
+	var raw string
+	err := s.db.QueryRow(`SELECT detail_json FROM message_bodies WHERE id = ?`, id).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return MessageDetail{}, false, nil
+	}
+	if err != nil {
+		return MessageDetail{}, false, err
+	}
+	var d MessageDetail
+	if err := json.Unmarshal([]byte(raw), &d); err != nil {
+		return MessageDetail{}, false, nil // corrupt entry: refetch
+	}
+	err = s.db.QueryRow(`SELECT
+		EXISTS(SELECT 1 FROM message_labels WHERE message_id = ? AND label_id = 'UNREAD'),
+		EXISTS(SELECT 1 FROM message_labels WHERE message_id = ? AND label_id = 'STARRED')`, id, id).
+		Scan(&d.Unread, &d.Starred)
+	return d, err == nil, err
+}
+
+// PutBody caches a parsed message. It's a no-op if the message row isn't cached.
+func (s *Store) PutBody(d MessageDetail) error {
+	b, err := json.Marshal(d)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO message_bodies(id, detail_json, fetched_at)
+		SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM messages WHERE id = ?)
+		ON CONFLICT(id) DO UPDATE SET detail_json = excluded.detail_json, fetched_at = excluded.fetched_at`,
+		d.ID, string(b), time.Now().UnixMilli(), d.ID)
+	return err
+}

@@ -1,6 +1,18 @@
-import { useCallback, useEffect, useState } from "react";
-import { Archive, Inbox as InboxIcon, Loader2, LogOut, RefreshCw, Send, Star } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Events } from "@wailsio/runtime";
+import {
+  AlertCircle,
+  Archive,
+  Inbox as InboxIcon,
+  Loader2,
+  LogOut,
+  RefreshCw,
+  Search as SearchIcon,
+  Send,
+  Star,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -10,7 +22,7 @@ import { errorMessage, formatMailDate } from "@/lib/format";
 import { MessageView } from "@/components/message-view";
 import { Logo } from "@/components/logo";
 import { MailService } from "../../bindings/uvromail/internal/mail";
-import type { MessageSummary } from "../../bindings/uvromail/internal/mail/models";
+import type { MessageSummary, SyncStatus } from "../../bindings/uvromail/internal/mail/models";
 
 const NAV = [
   { label: "Inbox", icon: InboxIcon, active: true },
@@ -19,33 +31,84 @@ const NAV = [
   { label: "Archive", icon: Archive },
 ];
 
+const PAGE_SIZE = 50;
+
 export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => void }) {
   const [messages, setMessages] = useState<MessageSummary[]>([]);
   const [nextPage, setNextPage] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [sync, setSync] = useState<SyncStatus | null>(null);
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<MessageSummary[] | null>(null);
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  // How many rows to keep when the list is reloaded after a sync.
+  const countRef = useRef(PAGE_SIZE);
+  const queryRef = useRef("");
+  const reloadSeq = useRef(0);
+
+  useEffect(() => {
+    countRef.current = Math.max(PAGE_SIZE, messages.length);
+  }, [messages.length]);
+
+  const reload = useCallback(async () => {
+    const seq = ++reloadSeq.current;
     try {
-      const page = await MailService.ListInbox("");
+      const page = await MailService.ListInbox("", countRef.current);
+      if (seq !== reloadSeq.current) return; // a newer reload won
       setMessages(page.messages ?? []);
       setNextPage(page.nextPageToken);
+      setError(null);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
-      setLoading(false);
+      setLoaded(true);
     }
   }, []);
+
+  const runSearch = useCallback(async (q: string) => {
+    try {
+      const found = await MailService.Search(q);
+      if (queryRef.current === q) setResults(found ?? []);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }, []);
+
+  // Initial load from the local cache, then live updates from the sync engine.
+  useEffect(() => {
+    reload();
+    MailService.GetSyncStatus().then(setSync);
+    const offChanged = Events.On("mail:changed", () => {
+      reload();
+      if (queryRef.current) runSearch(queryRef.current);
+    });
+    const offStatus = Events.On("sync:status", (ev) => setSync(ev.data));
+    return () => {
+      offChanged();
+      offStatus();
+    };
+  }, [reload, runSearch]);
+
+  // Debounced search.
+  useEffect(() => {
+    const q = query.trim();
+    queryRef.current = q;
+    if (!q) {
+      setResults(null);
+      return;
+    }
+    const timer = setTimeout(() => runSearch(q), 200);
+    return () => clearTimeout(timer);
+  }, [query, runSearch]);
 
   async function loadMore() {
     if (!nextPage) return;
     setLoadingMore(true);
     try {
-      const page = await MailService.ListInbox(nextPage);
+      const page = await MailService.ListInbox(nextPage, PAGE_SIZE);
       setMessages((m) => [...m, ...(page.messages ?? [])]);
       setNextPage(page.nextPageToken);
     } catch (e) {
@@ -55,21 +118,28 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     }
   }
 
-  useEffect(() => {
-    refresh();
-  }, [refresh]);
+  function setUnread(id: string, unread: boolean) {
+    const update = (list: MessageSummary[]) => list.map((x) => (x.id === id ? { ...x, unread } : x));
+    setMessages(update);
+    setResults((r) => (r ? update(r) : r));
+  }
 
   function openMessage(m: MessageSummary) {
     setSelectedId(m.id);
     if (m.unread) {
       // Optimistic: update the list now, roll back if Gmail rejects it.
-      setMessages((list) => list.map((x) => (x.id === m.id ? { ...x, unread: false } : x)));
+      setUnread(m.id, false);
       MailService.MarkRead(m.id).catch((e) => {
-        setMessages((list) => list.map((x) => (x.id === m.id ? { ...x, unread: true } : x)));
+        setUnread(m.id, true);
         setError(errorMessage(e));
       });
     }
   }
+
+  const searching = results !== null;
+  const list = searching ? results : messages;
+  const syncing = sync?.state === "syncing";
+  const initialSync = syncing && sync?.phase === "initial";
 
   return (
     <div className="flex h-screen bg-background text-foreground">
@@ -106,7 +176,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
                   <LogOut />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent>Sign out</TooltipContent>
+              <TooltipContent>Sign out (clears the local mail cache)</TooltipContent>
             </Tooltip>
           </div>
         </div>
@@ -114,33 +184,61 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
 
       {/* Message list */}
       <section className="flex w-[420px] shrink-0 flex-col border-r">
-        <header className="flex h-12 items-center justify-between border-b px-4">
-          <h2 className="font-semibold">Inbox</h2>
+        <header className="flex h-12 items-center gap-2 border-b px-4">
+          <h2 className="font-semibold">{searching ? "Search" : "Inbox"}</h2>
+          <SyncIndicator sync={sync} />
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon-sm" onClick={refresh} disabled={loading} aria-label="Refresh">
-                <RefreshCw className={cn(loading && "animate-spin")} />
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="ml-auto"
+                onClick={() => MailService.SyncNow()}
+                disabled={syncing}
+                aria-label="Sync now"
+              >
+                <RefreshCw className={cn(syncing && "animate-spin")} />
               </Button>
             </TooltipTrigger>
-            <TooltipContent>Refresh</TooltipContent>
+            <TooltipContent>
+              {sync?.lastSync ? `Last synced ${new Date(sync.lastSync).toLocaleTimeString()}` : "Sync now"}
+            </TooltipContent>
           </Tooltip>
         </header>
+
+        <div className="relative border-b p-2">
+          <SearchIcon className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => e.key === "Escape" && setQuery("")}
+            placeholder="Search mail"
+            className="pl-8"
+            aria-label="Search mail"
+          />
+        </div>
 
         {error && <p className="m-3 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
 
         <ScrollArea className="min-h-0 flex-1">
-          {loading && messages.length === 0 ? (
+          {!loaded ? (
             <ListSkeleton />
-          ) : messages.length === 0 && !error ? (
-            <p className="p-8 text-center text-sm text-muted-foreground">Inbox zero. Nice.</p>
+          ) : list.length === 0 ? (
+            <p className="p-8 text-center text-sm text-muted-foreground">
+              {searching
+                ? "No messages match."
+                : initialSync
+                  ? `Downloading your mail… ${sync?.total ? `${sync.done} of ${sync.total}` : ""}`
+                  : "Inbox zero. Nice."}
+            </p>
           ) : (
             <ul>
-              {messages.map((m) => (
+              {list.map((m) => (
                 <MessageRow key={m.id} msg={m} selected={m.id === selectedId} onSelect={() => openMessage(m)} />
               ))}
             </ul>
           )}
-          {nextPage && !loading && (
+          {!searching && nextPage && loaded && (
             <div className="p-3">
               <Button variant="outline" className="w-full" onClick={loadMore} disabled={loadingMore}>
                 {loadingMore && <Loader2 className="animate-spin" />}
@@ -163,6 +261,29 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
       </main>
     </div>
   );
+}
+
+function SyncIndicator({ sync }: { sync: SyncStatus | null }) {
+  if (sync?.state === "syncing") {
+    return (
+      <span className="text-xs text-muted-foreground">
+        {sync.total > 0 ? `Syncing ${sync.done}/${sync.total}` : "Syncing…"}
+      </span>
+    );
+  }
+  if (sync?.state === "error") {
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span className="flex items-center gap-1 text-xs text-destructive">
+            <AlertCircle className="size-3.5" /> Sync failed
+          </span>
+        </TooltipTrigger>
+        <TooltipContent className="max-w-80">{sync.error}</TooltipContent>
+      </Tooltip>
+    );
+  }
+  return null;
 }
 
 function MessageRow({ msg, selected, onSelect }: { msg: MessageSummary; selected: boolean; onSelect: () => void }) {

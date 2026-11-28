@@ -1,0 +1,303 @@
+package mail
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"google.golang.org/api/gmail/v1"
+	"google.golang.org/api/option"
+)
+
+// fakeGmail is a minimal in-memory Gmail API covering what the syncer uses.
+type fakeGmail struct {
+	mu          sync.Mutex
+	messages    map[string]*gmail.Message
+	historyID   uint64
+	history     []*gmail.History
+	minHistory  uint64 // history before this id is "expired" (404)
+	rateLimitN  atomic.Int32
+	getCalls    atomic.Int32
+	historyHits atomic.Int32
+}
+
+func newFakeGmail() *fakeGmail {
+	return &fakeGmail{messages: map[string]*gmail.Message{}, historyID: 100}
+}
+
+func (f *fakeGmail) add(id string, date int64, subject string, labels ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.historyID++
+	f.messages[id] = &gmail.Message{
+		Id: id, ThreadId: "t" + id, InternalDate: date, LabelIds: labels, Snippet: subject,
+		Payload: &gmail.MessagePart{Headers: []*gmail.MessagePartHeader{
+			{Name: "From", Value: "Sender <s@example.com>"},
+			{Name: "Subject", Value: subject},
+		}},
+	}
+	f.history = append(f.history, &gmail.History{Id: f.historyID,
+		MessagesAdded: []*gmail.HistoryMessageAdded{{Message: &gmail.Message{Id: id}}}})
+}
+
+func (f *fakeGmail) relabel(id string, add, remove []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.historyID++
+	m := f.messages[id]
+	m.LabelIds = slices.DeleteFunc(m.LabelIds, func(l string) bool { return slices.Contains(remove, l) })
+	m.LabelIds = append(m.LabelIds, add...)
+	h := &gmail.History{Id: f.historyID}
+	if len(add) > 0 {
+		h.LabelsAdded = []*gmail.HistoryLabelAdded{{Message: &gmail.Message{Id: id}, LabelIds: add}}
+	}
+	if len(remove) > 0 {
+		h.LabelsRemoved = []*gmail.HistoryLabelRemoved{{Message: &gmail.Message{Id: id}, LabelIds: remove}}
+	}
+	f.history = append(f.history, h)
+}
+
+func (f *fakeGmail) remove(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.historyID++
+	delete(f.messages, id)
+	f.history = append(f.history, &gmail.History{Id: f.historyID,
+		MessagesDeleted: []*gmail.HistoryMessageDeleted{{Message: &gmail.Message{Id: id}}}})
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(v)
+}
+
+func gerror(w http.ResponseWriter, code int, reason string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{
+		"code": code, "message": reason, "errors": []map[string]string{{"reason": reason}},
+	}})
+}
+
+func (f *fakeGmail) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, "/gmail/v1/users/me/")
+	q := r.URL.Query()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	switch {
+	case path == "profile":
+		writeJSON(w, &gmail.Profile{EmailAddress: "me@example.com", HistoryId: f.historyID})
+
+	case path == "messages":
+		var list []*gmail.Message
+		for _, m := range f.messages {
+			if l := q.Get("labelIds"); l == "" || slices.Contains(m.LabelIds, l) {
+				list = append(list, m)
+			}
+		}
+		sort.Slice(list, func(i, j int) bool { return list[i].InternalDate > list[j].InternalDate })
+		start, _ := strconv.Atoi(q.Get("pageToken"))
+		size, _ := strconv.Atoi(q.Get("maxResults"))
+		if size == 0 {
+			size = 100
+		}
+		size = min(size, 2) // force pagination in tests
+		end := min(start+size, len(list))
+		resp := &gmail.ListMessagesResponse{}
+		for _, m := range list[start:end] {
+			resp.Messages = append(resp.Messages, &gmail.Message{Id: m.Id, ThreadId: m.ThreadId})
+		}
+		if end < len(list) {
+			resp.NextPageToken = strconv.Itoa(end)
+		}
+		writeJSON(w, resp)
+
+	case strings.HasPrefix(path, "messages/"):
+		f.getCalls.Add(1)
+		if f.rateLimitN.Load() > 0 {
+			f.rateLimitN.Add(-1)
+			gerror(w, http.StatusTooManyRequests, "rateLimitExceeded")
+			return
+		}
+		m, ok := f.messages[strings.TrimPrefix(path, "messages/")]
+		if !ok {
+			gerror(w, http.StatusNotFound, "notFound")
+			return
+		}
+		writeJSON(w, m)
+
+	case path == "history":
+		f.historyHits.Add(1)
+		start, _ := strconv.ParseUint(q.Get("startHistoryId"), 10, 64)
+		if start < f.minHistory {
+			gerror(w, http.StatusNotFound, "notFound")
+			return
+		}
+		resp := &gmail.ListHistoryResponse{HistoryId: f.historyID}
+		for _, h := range f.history {
+			if h.Id > start {
+				resp.History = append(resp.History, h)
+			}
+		}
+		writeJSON(w, resp)
+
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func newTestSyncer(t *testing.T, f *fakeGmail) (*syncer, *Store, *atomic.Int32) {
+	t.Helper()
+	srv := httptest.NewServer(f)
+	t.Cleanup(srv.Close)
+	gm, err := gmail.NewService(context.Background(),
+		option.WithEndpoint(srv.URL+"/"), option.WithHTTPClient(srv.Client()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := newTestStore(t)
+	var changes atomic.Int32
+	s := newSyncer(gm, store, nil, func() { changes.Add(1) })
+	return s, store, &changes
+}
+
+func inboxIDs(t *testing.T, s *Store) []string {
+	t.Helper()
+	got, _, err := s.ListByLabel("INBOX", "", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ids(got)
+}
+
+func TestSyncFullThenIncremental(t *testing.T) {
+	f := newFakeGmail()
+	f.add("m1", 1000, "first", "INBOX", "UNREAD")
+	f.add("m2", 2000, "second", "INBOX")
+	f.add("m3", 3000, "archived")
+	f.add("m4", 4000, "third", "INBOX")
+	s, store, changes := newTestSyncer(t, f)
+	ctx := context.Background()
+
+	if err := s.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := inboxIDs(t, store); !slices.Equal(got, []string{"m4", "m2", "m1"}) {
+		t.Fatalf("inbox after full sync = %v", got)
+	}
+	if ok, _ := store.ExistingIDs([]string{"m3"}); !ok["m3"] {
+		t.Error("recent non-inbox message not cached")
+	}
+	if hid, ok, _ := store.getMetaUint(metaHistoryID); !ok || hid != f.historyID {
+		t.Errorf("history id = %d (ok=%v), want %d", hid, ok, f.historyID)
+	}
+	if st := s.Status(); st.State != "idle" || st.LastSync == 0 {
+		t.Errorf("status after sync = %+v", st)
+	}
+
+	// Changes on the server: new mail, mark read, archive, delete.
+	f.add("m5", 5000, "new mail", "INBOX", "UNREAD")
+	f.relabel("m1", nil, []string{"UNREAD"})
+	f.relabel("m2", nil, []string{"INBOX"})
+	f.remove("m4")
+	getsBefore := f.getCalls.Load()
+	changesBefore := changes.Load()
+
+	if err := s.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := inboxIDs(t, store); !slices.Equal(got, []string{"m5", "m1"}) {
+		t.Fatalf("inbox after incremental = %v", got)
+	}
+	page, _, _ := store.ListByLabel("INBOX", "", 10)
+	if !page[0].Unread || page[1].Unread {
+		t.Errorf("unread flags wrong: %+v", page)
+	}
+	// Only the new message should be fetched; label changes apply locally.
+	if n := f.getCalls.Load() - getsBefore; n != 1 {
+		t.Errorf("incremental sync made %d message fetches, want 1", n)
+	}
+	if changes.Load() == changesBefore {
+		t.Error("onChange not called after changes")
+	}
+
+	// A sync with nothing new does no fetches and no change notification.
+	getsBefore, changesBefore = f.getCalls.Load(), changes.Load()
+	if err := s.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f.getCalls.Load() != getsBefore || changes.Load() != changesBefore {
+		t.Error("idle sync did work")
+	}
+}
+
+func TestSyncExpiredHistoryResyncs(t *testing.T) {
+	f := newFakeGmail()
+	f.add("m1", 1000, "old", "INBOX")
+	s, store, _ := newTestSyncer(t, f)
+	ctx := context.Background()
+	if err := s.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Server drops old history and the mailbox changes completely.
+	f.remove("m1")
+	f.add("m2", 2000, "fresh", "INBOX")
+	f.mu.Lock()
+	f.minHistory = f.historyID // our stored id is now too old
+	f.history = nil
+	f.mu.Unlock()
+
+	if err := s.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := inboxIDs(t, store); !slices.Equal(got, []string{"m2"}) {
+		t.Errorf("inbox after resync = %v", got)
+	}
+}
+
+func TestSyncRetriesRateLimits(t *testing.T) {
+	f := newFakeGmail()
+	f.add("m1", 1000, "a", "INBOX")
+	f.add("m2", 2000, "b", "INBOX")
+	f.rateLimitN.Store(2)
+	s, store, _ := newTestSyncer(t, f)
+	if err := s.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := inboxIDs(t, store); len(got) != 2 {
+		t.Errorf("inbox = %v", got)
+	}
+}
+
+func TestSyncFullSyncResumesWithStartHistory(t *testing.T) {
+	f := newFakeGmail()
+	f.add("m1", 1000, "a", "INBOX")
+	s, store, _ := newTestSyncer(t, f)
+
+	// Simulate an interrupted first sync: start history recorded, m1 cached,
+	// then m1 was archived on the server before we resumed.
+	startHID := f.historyID
+	store.setMetaUint(metaFullSyncHistory, startHID)
+	store.UpsertMessage(storedMessage{MessageSummary: MessageSummary{ID: "m1", Date: 1000}, Labels: []string{"INBOX"}})
+	f.relabel("m1", nil, []string{"INBOX"})
+
+	if err := s.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := inboxIDs(t, store); len(got) != 0 {
+		t.Errorf("stale cached message not corrected on resume: %v", got)
+	}
+	if _, ok, _ := store.getMeta(metaFullSyncHistory); ok {
+		t.Error("resume marker not cleared")
+	}
+}

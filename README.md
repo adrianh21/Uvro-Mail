@@ -12,6 +12,7 @@ A personal Gmail desktop client. Go backend + React/TypeScript frontend (shadcn/
 4. Save it as `%APPDATA%\UvroMail\credentials.json` (the app shows the exact path and has an "Open folder" button).
 
 The OAuth token is stored in Windows Credential Manager (entry `UvroMail`), not on disk.
+Mail is cached locally in `%LOCALAPPDATA%\UvroMail\mail.db`; signing out deletes the cache.
 The app requests the `gmail.modify` scope: read, label, archive, trash, send, but **not** permanent delete.
 
 ## Development
@@ -33,6 +34,8 @@ TS bindings in `frontend/bindings` are regenerated from the Go services on every
 | `internal/mail/service.go` | `MailService` bound to the frontend (status, sign in/out, list inbox) |
 | `frontend/src/App.tsx` | Picks screen: credentials setup → sign in → inbox |
 | `internal/mail/message.go` | Fetch + parse a full message (`enmime`), inline `cid:` images, mark read |
+| `internal/mail/store.go` | SQLite cache (`%LOCALAPPDATA%\UvroMail\mail.db`): messages, labels, bodies, FTS5 search |
+| `internal/mail/sync.go` | Background sync: resumable first sync, then `history.list` every 30s; rate-limited with retries |
 | `frontend/src/components/inbox.tsx` | Sidebar, message list, reading pane |
 | `frontend/src/components/email-frame.tsx` | Safe email renderer: DOMPurify + sandboxed iframe + CSP, remote images opt-in |
 
@@ -40,7 +43,7 @@ TS bindings in `frontend/bindings` are regenerated from the Go services on every
 
 1. ~~OAuth + list inbox from API~~
 2. ~~Full message view: MIME parsing (`enmime`), sandboxed iframe + DOMPurify, remote images blocked by default~~
-3. SQLite cache (`modernc.org/sqlite` + FTS5) and incremental sync via `history.list`
+3. ~~SQLite cache (`modernc.org/sqlite` + FTS5) and incremental sync via `history.list`~~
 4. Actions: archive, star, read/unread, labels, compose/reply/send with proper threading headers
 5. Keyboard shortcuts, virtualized list
 6. AI features: summaries, triage, reply drafts, semantic search (confirm any AI-initiated action)

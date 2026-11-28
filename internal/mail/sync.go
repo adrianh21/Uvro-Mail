@@ -1,0 +1,432 @@
+package mail
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"golang.org/x/sync/errgroup"
+	"golang.org/x/time/rate"
+	"google.golang.org/api/gmail/v1"
+	"google.golang.org/api/googleapi"
+)
+
+const (
+	// The first sync downloads metadata for up to this many inbox messages,
+	// plus this many of the most recent messages across all mail.
+	initialInboxLimit  = 2000
+	initialRecentLimit = 500
+
+	pollInterval = 30 * time.Second
+
+	// messages.get costs 5 quota units; Gmail allows 250 units/sec per user.
+	// 40 req/s = 200 units/s leaves headroom for interactive calls.
+	requestsPerSecond = 40
+	fetchConcurrency  = 8
+)
+
+// SyncStatus is pushed to the frontend as the "sync:status" event.
+type SyncStatus struct {
+	State    string `json:"state"` // "idle" | "syncing" | "error"
+	Phase    string `json:"phase"` // "initial" | "incremental" | ""
+	Done     int    `json:"done"`
+	Total    int    `json:"total"`
+	Error    string `json:"error"`
+	LastSync int64  `json:"lastSync"` // unix ms of last successful sync
+}
+
+// syncer keeps the Store in step with Gmail.
+type syncer struct {
+	gm       *gmail.Service
+	store    *Store
+	limiter  *rate.Limiter
+	onStatus func(SyncStatus)
+	onChange func()
+
+	run sync.Mutex // one sync at a time
+
+	mu     sync.Mutex
+	status SyncStatus
+}
+
+func newSyncer(gm *gmail.Service, store *Store, onStatus func(SyncStatus), onChange func()) *syncer {
+	s := &syncer{
+		gm:       gm,
+		store:    store,
+		limiter:  rate.NewLimiter(requestsPerSecond, requestsPerSecond),
+		onStatus: onStatus,
+		onChange: onChange,
+	}
+	if last, ok, _ := store.getMetaUint(metaLastSync); ok {
+		s.status.LastSync = int64(last)
+	}
+	s.status.State = "idle"
+	return s
+}
+
+func (s *syncer) Status() SyncStatus {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.status
+}
+
+func (s *syncer) setStatus(update func(*SyncStatus)) {
+	s.mu.Lock()
+	update(&s.status)
+	st := s.status
+	s.mu.Unlock()
+	if s.onStatus != nil {
+		s.onStatus(st)
+	}
+}
+
+// Run syncs immediately, then every pollInterval or whenever trigger fires,
+// until ctx is cancelled.
+func (s *syncer) Run(ctx context.Context, trigger <-chan struct{}) {
+	ticker := time.NewTicker(pollInterval)
+	defer ticker.Stop()
+	for {
+		_ = s.Sync(ctx) // errors are reported through status
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		case <-trigger:
+		}
+	}
+}
+
+// Sync performs one full or incremental sync.
+func (s *syncer) Sync(ctx context.Context) error {
+	s.run.Lock()
+	defer s.run.Unlock()
+
+	err := s.syncOnce(ctx)
+	if ctx.Err() != nil {
+		s.setStatus(func(st *SyncStatus) { st.State, st.Phase = "idle", "" })
+		return ctx.Err()
+	}
+	if err != nil {
+		s.setStatus(func(st *SyncStatus) { st.State, st.Phase, st.Error = "error", "", err.Error() })
+		return err
+	}
+	now := time.Now().UnixMilli()
+	_ = s.store.setMetaUint(metaLastSync, uint64(now))
+	s.setStatus(func(st *SyncStatus) {
+		st.State, st.Phase, st.Error, st.Done, st.Total, st.LastSync = "idle", "", "", 0, 0, now
+	})
+	return nil
+}
+
+func (s *syncer) syncOnce(ctx context.Context) error {
+	hid, ok, err := s.store.getMetaUint(metaHistoryID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return s.fullSync(ctx)
+	}
+	err = s.incrementalSync(ctx, hid)
+	if isNotFound(err) {
+		// History is only kept for a limited time; start over.
+		if err := s.store.Reset(); err != nil {
+			return err
+		}
+		return s.fullSync(ctx)
+	}
+	return err
+}
+
+// fullSync downloads metadata for recent and inbox messages. It is resumable:
+// already-cached messages are skipped, and the history id captured at the
+// first attempt is reused so the follow-up incremental sync catches anything
+// that changed meanwhile.
+func (s *syncer) fullSync(ctx context.Context) error {
+	s.setStatus(func(st *SyncStatus) { st.State, st.Phase, st.Done, st.Total, st.Error = "syncing", "initial", 0, 0, "" })
+
+	startHID, ok, err := s.store.getMetaUint(metaFullSyncHistory)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		profile, err := s.gm.Users.GetProfile("me").Context(ctx).Do()
+		if err != nil {
+			return fmt.Errorf("get profile: %w", err)
+		}
+		startHID = profile.HistoryId
+		if err := s.store.setMetaUint(metaFullSyncHistory, startHID); err != nil {
+			return err
+		}
+	}
+
+	inbox, err := s.listIDs(ctx, "INBOX", initialInboxLimit)
+	if err != nil {
+		return err
+	}
+	recent, err := s.listIDs(ctx, "", initialRecentLimit)
+	if err != nil {
+		return err
+	}
+	ids := dedupe(append(inbox, recent...))
+
+	have, err := s.store.ExistingIDs(ids)
+	if err != nil {
+		return err
+	}
+	missing := ids[:0:0]
+	for _, id := range ids {
+		if !have[id] {
+			missing = append(missing, id)
+		}
+	}
+
+	if err := s.fetchAndStore(ctx, missing, "initial"); err != nil {
+		return err
+	}
+	if err := s.store.setMetaUint(metaHistoryID, startHID); err != nil {
+		return err
+	}
+	_ = s.store.deleteMeta(metaFullSyncHistory)
+
+	// Catch up on anything that changed while we were downloading.
+	return s.incrementalSync(ctx, startHID)
+}
+
+func (s *syncer) listIDs(ctx context.Context, label string, limit int) ([]string, error) {
+	var ids []string
+	pageToken := ""
+	for len(ids) < limit {
+		if err := s.limiter.Wait(ctx); err != nil {
+			return nil, err
+		}
+		call := s.gm.Users.Messages.List("me").MaxResults(int64(min(500, limit-len(ids)))).Context(ctx)
+		if label != "" {
+			call = call.LabelIds(label)
+		}
+		if pageToken != "" {
+			call = call.PageToken(pageToken)
+		}
+		resp, err := withRetry(ctx, call.Do)
+		if err != nil {
+			return nil, fmt.Errorf("list messages: %w", err)
+		}
+		for _, m := range resp.Messages {
+			ids = append(ids, m.Id)
+		}
+		if resp.NextPageToken == "" {
+			break
+		}
+		pageToken = resp.NextPageToken
+	}
+	return ids, nil
+}
+
+// incrementalSync applies changes since hid using history.list.
+func (s *syncer) incrementalSync(ctx context.Context, hid uint64) error {
+	var (
+		records   []*gmail.History
+		newHID    = hid
+		pageToken string
+	)
+	for {
+		if err := s.limiter.Wait(ctx); err != nil {
+			return err
+		}
+		call := s.gm.Users.History.List("me").StartHistoryId(hid).
+			HistoryTypes("messageAdded", "messageDeleted", "labelAdded", "labelRemoved").
+			Context(ctx)
+		if pageToken != "" {
+			call = call.PageToken(pageToken)
+		}
+		resp, err := withRetry(ctx, call.Do)
+		if err != nil {
+			return fmt.Errorf("list history: %w", err)
+		}
+		records = append(records, resp.History...)
+		if resp.HistoryId > newHID {
+			newHID = resp.HistoryId
+		}
+		if resp.NextPageToken == "" {
+			break
+		}
+		pageToken = resp.NextPageToken
+	}
+
+	if len(records) > 0 {
+		s.setStatus(func(st *SyncStatus) { st.State, st.Phase = "syncing", "incremental" })
+	}
+
+	changed := false
+	toFetch := map[string]bool{}
+	for _, h := range records {
+		for _, a := range h.MessagesAdded {
+			toFetch[a.Message.Id] = true
+		}
+		for _, d := range h.MessagesDeleted {
+			delete(toFetch, d.Message.Id)
+			if err := s.store.DeleteMessage(d.Message.Id); err != nil {
+				return err
+			}
+			changed = true
+		}
+		for _, l := range h.LabelsAdded {
+			if err := s.applyLabels(l.Message.Id, l.LabelIds, nil, toFetch, &changed); err != nil {
+				return err
+			}
+		}
+		for _, l := range h.LabelsRemoved {
+			if err := s.applyLabels(l.Message.Id, nil, l.LabelIds, toFetch, &changed); err != nil {
+				return err
+			}
+		}
+	}
+
+	if len(toFetch) > 0 {
+		ids := make([]string, 0, len(toFetch))
+		for id := range toFetch {
+			ids = append(ids, id)
+		}
+		if err := s.fetchAndStore(ctx, ids, "incremental"); err != nil {
+			return err
+		}
+		changed = true
+	}
+
+	if err := s.store.setMetaUint(metaHistoryID, newHID); err != nil {
+		return err
+	}
+	if changed && s.onChange != nil {
+		s.onChange()
+	}
+	return nil
+}
+
+func (s *syncer) applyLabels(id string, add, remove []string, toFetch map[string]bool, changed *bool) error {
+	if toFetch[id] {
+		return nil // will be fetched with its final labels
+	}
+	found, err := s.store.ChangeLabels(id, add, remove)
+	if err != nil {
+		return err
+	}
+	if found {
+		*changed = true
+	} else {
+		toFetch[id] = true
+	}
+	return nil
+}
+
+// fetchAndStore downloads metadata for ids concurrently and writes them to the store.
+func (s *syncer) fetchAndStore(ctx context.Context, ids []string, phase string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	var done atomic.Int64
+	total := len(ids)
+	s.setStatus(func(st *SyncStatus) { st.State, st.Phase, st.Done, st.Total = "syncing", phase, 0, total })
+
+	// Report progress (and let the UI show new mail) at most every 750ms.
+	var lastReport atomic.Int64
+	report := func() {
+		now := time.Now().UnixMilli()
+		prev := lastReport.Load()
+		if now-prev < 750 || !lastReport.CompareAndSwap(prev, now) {
+			return
+		}
+		n := int(done.Load())
+		s.setStatus(func(st *SyncStatus) { st.Done = n })
+		if phase == "initial" && s.onChange != nil {
+			s.onChange()
+		}
+	}
+
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(fetchConcurrency)
+	for _, id := range ids {
+		g.Go(func() error {
+			if err := s.limiter.Wait(gctx); err != nil {
+				return err
+			}
+			msg, err := withRetry(gctx, s.gm.Users.Messages.Get("me", id).
+				Format("metadata").MetadataHeaders("From", "Subject").Context(gctx).Do)
+			switch {
+			case isNotFound(err):
+				// Deleted since it was listed.
+				if err := s.store.DeleteMessage(id); err != nil {
+					return err
+				}
+			case err != nil:
+				return fmt.Errorf("get message %s: %w", id, err)
+			default:
+				if err := s.store.UpsertMessage(storedMessage{MessageSummary: summarize(msg), Labels: msg.LabelIds}); err != nil {
+					return err
+				}
+			}
+			done.Add(1)
+			report()
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return err
+	}
+	s.setStatus(func(st *SyncStatus) { st.Done = total })
+	return nil
+}
+
+// withRetry retries rate-limit and server errors with exponential backoff.
+func withRetry[T any](ctx context.Context, do func(...googleapi.CallOption) (T, error)) (T, error) {
+	delay := 500 * time.Millisecond
+	for attempt := 0; ; attempt++ {
+		v, err := do()
+		if err == nil || attempt >= 4 || !isRetryable(err) {
+			return v, err
+		}
+		select {
+		case <-ctx.Done():
+			return v, ctx.Err()
+		case <-time.After(delay):
+		}
+		delay *= 2
+	}
+}
+
+func isRetryable(err error) bool {
+	var gerr *googleapi.Error
+	if !errors.As(err, &gerr) {
+		return false
+	}
+	if gerr.Code == http.StatusTooManyRequests || gerr.Code >= 500 {
+		return true
+	}
+	if gerr.Code == http.StatusForbidden {
+		for _, e := range gerr.Errors {
+			if e.Reason == "rateLimitExceeded" || e.Reason == "userRateLimitExceeded" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isNotFound(err error) bool {
+	var gerr *googleapi.Error
+	return errors.As(err, &gerr) && gerr.Code == http.StatusNotFound
+}
+
+func dedupe(ids []string) []string {
+	seen := make(map[string]bool, len(ids))
+	out := ids[:0:0]
+	for _, id := range ids {
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
