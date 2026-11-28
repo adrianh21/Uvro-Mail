@@ -1,0 +1,46 @@
+# Uvro Mail
+
+A personal Gmail desktop client. Go backend + React/TypeScript frontend (shadcn/ui, Tailwind v4), built with Wails v3.
+
+## One-time Google setup
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), create a project and enable the **Gmail API**.
+2. Configure the **OAuth consent screen** (External). Add your Gmail address as a test user, then set the
+   publishing status to **In production**. Leaving it in "Testing" makes refresh tokens expire every 7 days.
+   You'll see an "unverified app" warning on sign-in. That's expected for a personal app.
+3. Create an **OAuth client ID** of type **Desktop app** and download the JSON.
+4. Save it as `%APPDATA%\UvroMail\credentials.json` (the app shows the exact path and has an "Open folder" button).
+
+The OAuth token is stored in Windows Credential Manager (entry `UvroMail`), not on disk.
+The app requests the `gmail.modify` scope: read, label, archive, trash, send, but **not** permanent delete.
+
+## Development
+
+```powershell
+wails3 dev      # hot-reload dev mode
+wails3 build    # production build -> bin\uvromail.exe
+```
+
+Add shadcn components from `frontend/`: `npx shadcn@latest add <component>`.
+TS bindings in `frontend/bindings` are regenerated from the Go services on every dev/build.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `main.go` | Wails app + window setup |
+| `internal/mail/auth.go` | OAuth loopback + PKCE flow, keychain token storage |
+| `internal/mail/service.go` | `MailService` bound to the frontend (status, sign in/out, list inbox) |
+| `frontend/src/App.tsx` | Picks screen: credentials setup → sign in → inbox |
+| `internal/mail/message.go` | Fetch + parse a full message (`enmime`), inline `cid:` images, mark read |
+| `frontend/src/components/inbox.tsx` | Sidebar, message list, reading pane |
+| `frontend/src/components/email-frame.tsx` | Safe email renderer: DOMPurify + sandboxed iframe + CSP, remote images opt-in |
+
+## Roadmap
+
+1. ~~OAuth + list inbox from API~~
+2. ~~Full message view: MIME parsing (`enmime`), sandboxed iframe + DOMPurify, remote images blocked by default~~
+3. SQLite cache (`modernc.org/sqlite` + FTS5) and incremental sync via `history.list`
+4. Actions: archive, star, read/unread, labels, compose/reply/send with proper threading headers
+5. Keyboard shortcuts, virtualized list
+6. AI features: summaries, triage, reply drafts, semantic search (confirm any AI-initiated action)

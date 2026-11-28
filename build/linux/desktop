@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=Uvro Mail
+Comment=Personal Gmail client
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/uvromail.exe %u
+Terminal=false
+Type=Application
+Icon=uvromail.exe
+Categories=Utility;
+StartupWMClass=uvromail.exe
+
+ 

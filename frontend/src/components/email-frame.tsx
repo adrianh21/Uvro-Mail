@@ -1,0 +1,128 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import DOMPurify from "dompurify";
+import { Browser } from "@wailsio/runtime";
+
+/**
+ * Renders untrusted email HTML safely:
+ *  1. DOMPurify strips scripts, event handlers, forms, iframes, etc.
+ *  2. The result is shown in a sandboxed iframe WITHOUT allow-scripts, so even
+ *     anything DOMPurify missed cannot execute.
+ *  3. A Content-Security-Policy inside the frame blocks all network loads
+ *     (tracking pixels, remote CSS/fonts) unless remote images are allowed.
+ *  4. Link clicks are intercepted and opened in the system browser.
+ *
+ * allow-same-origin is set (without allow-scripts) only so the parent can
+ * measure the content height and intercept clicks.
+ */
+
+const REMOTE_URL = /^(https?:)?\/\//i;
+
+function sanitize(html: string, allowRemote: boolean) {
+  let remoteCount = 0;
+
+  DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+    if (node instanceof Element) {
+      // Count (and, when blocked, neutralize) remote images.
+      for (const attr of ["src", "background", "srcset"]) {
+        const v = node.getAttribute(attr);
+        if (v && REMOTE_URL.test(v.trim())) {
+          remoteCount++;
+          if (!allowRemote) node.removeAttribute(attr);
+        }
+      }
+      const style = node.getAttribute("style");
+      if (style && /url\(\s*['"]?(https?:)?\/\//i.test(style)) {
+        remoteCount++;
+      }
+      if (node.tagName === "A") {
+        node.setAttribute("rel", "noopener noreferrer");
+      }
+    }
+  });
+
+  try {
+    const clean = DOMPurify.sanitize(html, {
+      WHOLE_DOCUMENT: true,
+      FORBID_TAGS: ["form", "input", "button", "textarea", "select", "iframe", "object", "embed", "base", "meta", "link"],
+      FORBID_ATTR: ["ping"],
+    });
+    // Remote url(...) references inside <style> blocks (blocked by the CSP).
+    const styleBlocks = clean.match(/<style[\s\S]*?<\/style>/gi) ?? [];
+    for (const block of styleBlocks) {
+      remoteCount += (block.match(/url\(\s*['"]?(https?:)?\/\//gi) ?? []).length;
+    }
+    return { clean, remoteCount };
+  } finally {
+    DOMPurify.removeHook("afterSanitizeAttributes");
+  }
+}
+
+function buildDocument(clean: string, allowRemote: boolean) {
+  const imgSrc = allowRemote ? "data: https: http:" : "data:";
+  const csp =
+    `default-src 'none'; script-src 'none'; img-src ${imgSrc}; ` +
+    `style-src 'unsafe-inline'${allowRemote ? " https:" : ""}; font-src data:${allowRemote ? " https:" : ""}; media-src data:`;
+  // DOMPurify with WHOLE_DOCUMENT returns <html>…</html>; inject our head bits first.
+  const head =
+    `<meta http-equiv="Content-Security-Policy" content="${csp}">` +
+    `<style>html,body{margin:0;padding:16px;background:#fff;color:#1f1f1f;` +
+    `font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-wrap:anywhere}` +
+    `img{max-width:100%;height:auto}table{max-width:100%}</style>`;
+  return `<!doctype html><html><head>${head}</head>${clean.replace(/^<html[^>]*>|<\/html>$/gi, "")}</html>`;
+}
+
+export function EmailFrame({ html, allowRemote, onRemoteCount }: {
+  html: string;
+  allowRemote: boolean;
+  onRemoteCount?: (n: number) => void;
+}) {
+  const ref = useRef<HTMLIFrameElement>(null);
+  const [height, setHeight] = useState(200);
+
+  const { doc, remoteCount } = useMemo(() => {
+    const { clean, remoteCount } = sanitize(html, allowRemote);
+    return { doc: buildDocument(clean, allowRemote), remoteCount };
+  }, [html, allowRemote]);
+
+  useEffect(() => onRemoteCount?.(remoteCount), [remoteCount, onRemoteCount]);
+
+  useEffect(() => {
+    const iframe = ref.current;
+    if (!iframe) return;
+    let observer: ResizeObserver | undefined;
+
+    const onLoad = () => {
+      const d = iframe.contentDocument;
+      if (!d) return;
+      const measure = () => setHeight(Math.max(d.documentElement.scrollHeight, 80));
+      measure();
+      observer = new ResizeObserver(measure);
+      observer.observe(d.body);
+
+      d.addEventListener("click", (e) => {
+        const a = (e.target as Element | null)?.closest?.("a[href]");
+        if (!a) return;
+        e.preventDefault();
+        const href = a.getAttribute("href") ?? "";
+        if (/^(https?:|mailto:)/i.test(href)) Browser.OpenURL(href);
+      });
+    };
+
+    iframe.addEventListener("load", onLoad);
+    return () => {
+      iframe.removeEventListener("load", onLoad);
+      observer?.disconnect();
+    };
+  }, [doc]);
+
+  return (
+    <iframe
+      ref={ref}
+      title="Email content"
+      sandbox="allow-same-origin"
+      srcDoc={doc}
+      style={{ height }}
+      className="w-full rounded-lg border bg-white"
+    />
+  );
+}
