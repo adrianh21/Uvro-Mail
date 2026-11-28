@@ -51,6 +51,8 @@ type MessageSummary struct {
 	Date      int64  `json:"date"` // unix milliseconds
 	Unread    bool   `json:"unread"`
 	Starred   bool   `json:"starred"`
+	// Labels is filled when reading from the cache.
+	Labels []string `json:"labels"`
 }
 
 // InboxPage is a page of messages plus the cursor for the next page.

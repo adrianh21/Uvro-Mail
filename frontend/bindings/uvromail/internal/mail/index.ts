@@ -9,6 +9,7 @@ export {
 export type {
     Attachment,
     Draft,
+    DraftAttachment,
     InboxPage,
     Label,
     MessageDetail,

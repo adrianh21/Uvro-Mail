@@ -23,8 +23,23 @@ export function Archive(ids: string[] | null): $CancellablePromise<void> {
 }
 
 /**
- * ForwardDraft prepares a forward with the original message's text included.
- * Attachments are not forwarded yet.
+ * DiscardDraft deletes a saved draft.
+ */
+export function DiscardDraft(draftID: string): $CancellablePromise<void> {
+    return $Call.ByID(483409807, draftID);
+}
+
+/**
+ * DiscardDraftMessages deletes the drafts behind messages listed in the
+ * Drafts view. Drafts are deleted permanently (Gmail has no draft trash).
+ */
+export function DiscardDraftMessages(messageIDs: string[] | null): $CancellablePromise<void> {
+    return $Call.ByID(545774407, messageIDs);
+}
+
+/**
+ * ForwardDraft prepares a forward that includes the original text and its
+ * attachments.
  */
 export function ForwardDraft(id: string): $CancellablePromise<$models.Draft> {
     return $Call.ByID(1741340466, id);
@@ -91,11 +106,27 @@ export function OpenConfigFolder(): $CancellablePromise<void> {
 }
 
 /**
- * ReplyDraft prepares a reply (or reply-all) with recipients, subject and a
- * quoted copy of the original filled in.
+ * OpenDraft loads the Gmail draft whose message id is messageID (as listed
+ * in the Drafts view) so it can be edited.
+ */
+export function OpenDraft(messageID: string): $CancellablePromise<$models.Draft> {
+    return $Call.ByID(2696537377, messageID);
+}
+
+/**
+ * ReplyDraft prepares a reply (or reply-all) with recipients, subject,
+ * threading headers and a quoted copy of the original filled in.
  */
 export function ReplyDraft(id: string, replyAll: boolean): $CancellablePromise<$models.Draft> {
     return $Call.ByID(2935387141, id, replyAll);
+}
+
+/**
+ * SaveDraft creates or updates a Gmail draft and returns its draft id.
+ * Drafts may be incomplete (no recipients or subject).
+ */
+export function SaveDraft(d: $models.Draft): $CancellablePromise<string> {
+    return $Call.ByID(194979330, d);
 }
 
 /**
@@ -106,7 +137,7 @@ export function Search(query: string): $CancellablePromise<$models.MessageSummar
 }
 
 /**
- * Send sends a message from the signed-in account.
+ * Send sends a message (or a saved draft) from the signed-in account.
  */
 export function Send(d: $models.Draft): $CancellablePromise<void> {
     return $Call.ByID(3471648280, d);

@@ -2,6 +2,7 @@ package mail
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -58,6 +59,9 @@ func TestStoreListByLabelPaginates(t *testing.T) {
 	}
 	if !page1[0].Unread {
 		t.Error("b should be unread")
+	}
+	if got := page1[0].Labels; len(got) != 2 || !slices.Contains(got, "INBOX") || !slices.Contains(got, "UNREAD") {
+		t.Errorf("b labels = %v", got)
 	}
 	page2, next2, err := s.ListByLabel("INBOX", next, 2)
 	if err != nil {

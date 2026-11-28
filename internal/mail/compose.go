@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"html"
+	"net/http"
 	netmail "net/mail"
 	"regexp"
 	"strings"
@@ -13,72 +15,263 @@ import (
 
 	"github.com/jhillyerd/enmime/v2"
 	"google.golang.org/api/gmail/v1"
+	"google.golang.org/api/googleapi"
 )
 
 // Draft is a message being composed in the UI.
 type Draft struct {
-	To      string `json:"to"`  // comma- or semicolon-separated addresses
-	Cc      string `json:"cc"`  //
-	Bcc     string `json:"bcc"` //
+	// DraftID is the Gmail draft id once the draft has been saved.
+	DraftID string `json:"draftId"`
+	To      string `json:"to"` // comma- or semicolon-separated addresses
+	Cc      string `json:"cc"`
+	Bcc     string `json:"bcc"`
 	Subject string `json:"subject"`
-	Body    string `json:"body"` // plain text
-	// InReplyTo is the Gmail id of the message being replied to ("" for a new
-	// message or a forward). It's used to set threading headers.
-	InReplyTo string `json:"inReplyTo"`
+	// HTML is the rich-text body; Text is its plain-text alternative.
+	HTML        string            `json:"html"`
+	Text        string            `json:"text"`
+	Attachments []DraftAttachment `json:"attachments"`
+	// Threading, set for replies: the Gmail thread and the RFC 5322
+	// Message-ID / References of the message being answered.
+	ThreadID   string `json:"threadId"`
+	InReplyTo  string `json:"inReplyTo"`
+	References string `json:"references"`
 }
 
-// maxQuoteBytes caps how much of the original message is quoted in a reply.
-const maxQuoteBytes = 64 << 10
+// DraftAttachment is a file attached to a draft. Data is standard base64.
+type DraftAttachment struct {
+	Filename    string `json:"filename"`
+	ContentType string `json:"contentType"`
+	Data        string `json:"data"`
+}
 
-// Send sends a message from the signed-in account.
+const (
+	// maxQuoteBytes caps how much of the original message is quoted.
+	maxQuoteBytes = 64 << 10
+	// Gmail rejects messages whose attachments exceed 25 MB.
+	maxAttachmentBytes = 25 << 20
+)
+
+// Send sends a message (or a saved draft) from the signed-in account.
 func (m *MailService) Send(ctx context.Context, d Draft) error {
+	gm, from, err := m.clientAndEmail()
+	if err != nil {
+		return err
+	}
+	raw, err := buildRawMessage(from, d, true)
+	if err != nil {
+		return err
+	}
+	media := []googleapi.MediaOption{googleapi.ContentType("message/rfc822"), googleapi.ChunkSize(0)}
+	if d.DraftID != "" {
+		_, err = gm.Users.Drafts.Send("me", &gmail.Draft{Id: d.DraftID, Message: &gmail.Message{ThreadId: d.ThreadID}}).
+			Media(bytes.NewReader(raw), media...).Context(ctx).Do()
+	} else {
+		_, err = gm.Users.Messages.Send("me", &gmail.Message{ThreadId: d.ThreadID}).
+			Media(bytes.NewReader(raw), media...).Context(ctx).Do()
+	}
+	if err != nil {
+		return fmt.Errorf("send: %w", err)
+	}
+	m.SyncNow() // pick up the sent message (and the removed draft)
+	return nil
+}
+
+// SaveDraft creates or updates a Gmail draft and returns its draft id.
+// Drafts may be incomplete (no recipients or subject).
+func (m *MailService) SaveDraft(ctx context.Context, d Draft) (string, error) {
+	gm, from, err := m.clientAndEmail()
+	if err != nil {
+		return "", err
+	}
+	raw, err := buildRawMessage(from, d, false)
+	if err != nil {
+		return "", err
+	}
+	media := []googleapi.MediaOption{googleapi.ContentType("message/rfc822"), googleapi.ChunkSize(0)}
+	draft := &gmail.Draft{Message: &gmail.Message{ThreadId: d.ThreadID}}
+
+	if d.DraftID != "" {
+		draft.Id = d.DraftID
+		saved, err := gm.Users.Drafts.Update("me", d.DraftID, draft).
+			Media(bytes.NewReader(raw), media...).Context(ctx).Do()
+		if err == nil {
+			return saved.Id, nil
+		}
+		if !isNotFound(err) {
+			return "", fmt.Errorf("save draft: %w", err)
+		}
+		// The draft was sent or deleted elsewhere: save it as a new one.
+		draft.Id = ""
+	}
+	saved, err := gm.Users.Drafts.Create("me", draft).
+		Media(bytes.NewReader(raw), media...).Context(ctx).Do()
+	if err != nil {
+		return "", fmt.Errorf("save draft: %w", err)
+	}
+	return saved.Id, nil
+}
+
+// DiscardDraft deletes a saved draft.
+func (m *MailService) DiscardDraft(ctx context.Context, draftID string) error {
+	if draftID == "" {
+		return nil
+	}
 	gm, err := m.client()
 	if err != nil {
 		return err
 	}
-	m.mu.Lock()
-	from := m.email
-	m.mu.Unlock()
-
-	raw, threadID, err := buildRawMessage(ctx, gm, from, d)
-	if err != nil {
-		return err
+	err = gm.Users.Drafts.Delete("me", draftID).Context(ctx).Do()
+	if err != nil && !isNotFound(err) {
+		return fmt.Errorf("discard draft: %w", err)
 	}
-	_, err = gm.Users.Messages.Send("me", &gmail.Message{
-		Raw:      base64.URLEncoding.EncodeToString(raw),
-		ThreadId: threadID,
-	}).Context(ctx).Do()
-	if err != nil {
-		return fmt.Errorf("send: %w", err)
-	}
-	m.SyncNow() // pick up the sent message
+	m.SyncNow()
 	return nil
 }
 
-func buildRawMessage(ctx context.Context, gm *gmail.Service, from string, d Draft) ([]byte, string, error) {
+// DiscardDraftMessages deletes the drafts behind messages listed in the
+// Drafts view. Drafts are deleted permanently (Gmail has no draft trash).
+func (m *MailService) DiscardDraftMessages(ctx context.Context, messageIDs []string) error {
+	gm, err := m.client()
+	if err != nil {
+		return err
+	}
+	byMessage, err := listDraftIDs(ctx, gm)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, mid := range messageIDs {
+		id, ok := byMessage[mid]
+		if !ok {
+			continue // already gone
+		}
+		if err := gm.Users.Drafts.Delete("me", id).Context(ctx).Do(); err != nil && !isNotFound(err) {
+			errs = append(errs, fmt.Errorf("discard draft: %w", err))
+			continue
+		}
+		if err := m.store.DeleteMessage(mid); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	m.notifyChanged()
+	return errors.Join(errs...)
+}
+
+// OpenDraft loads the Gmail draft whose message id is messageID (as listed
+// in the Drafts view) so it can be edited.
+func (m *MailService) OpenDraft(ctx context.Context, messageID string) (Draft, error) {
+	gm, err := m.client()
+	if err != nil {
+		return Draft{}, err
+	}
+	draftID, err := findDraftID(ctx, gm, messageID)
+	if err != nil {
+		return Draft{}, err
+	}
+	dr, err := gm.Users.Drafts.Get("me", draftID).Format("raw").Context(ctx).Do()
+	if err != nil {
+		return Draft{}, fmt.Errorf("load draft: %w", err)
+	}
+	raw, err := decodeBase64URL(dr.Message.Raw)
+	if err != nil {
+		return Draft{}, fmt.Errorf("decode draft: %w", err)
+	}
+	env, err := enmime.ReadEnvelope(bytes.NewReader(raw))
+	if err != nil {
+		return Draft{}, fmt.Errorf("parse draft: %w", err)
+	}
+	d := Draft{
+		DraftID:    draftID,
+		To:         env.GetHeader("To"),
+		Cc:         env.GetHeader("Cc"),
+		Bcc:        env.GetHeader("Bcc"),
+		Subject:    env.GetHeader("Subject"),
+		HTML:       env.HTML,
+		Text:       env.Text,
+		ThreadID:   dr.Message.ThreadId,
+		InReplyTo:  env.GetHeader("In-Reply-To"),
+		References: env.GetHeader("References"),
+	}
+	if d.HTML == "" {
+		d.HTML = textToParagraphs(env.Text)
+	}
+	d.Attachments = envelopeAttachments(env)
+	return d, nil
+}
+
+func findDraftID(ctx context.Context, gm *gmail.Service, messageID string) (string, error) {
+	byMessage, err := listDraftIDs(ctx, gm)
+	if err != nil {
+		return "", err
+	}
+	id, ok := byMessage[messageID]
+	if !ok {
+		return "", errors.New("this draft no longer exists (it may have been sent or deleted)")
+	}
+	return id, nil
+}
+
+// listDraftIDs maps draft message ids to draft ids.
+func listDraftIDs(ctx context.Context, gm *gmail.Service) (map[string]string, error) {
+	out := map[string]string{}
+	pageToken := ""
+	for {
+		call := gm.Users.Drafts.List("me").MaxResults(500).Context(ctx)
+		if pageToken != "" {
+			call = call.PageToken(pageToken)
+		}
+		resp, err := call.Do()
+		if err != nil {
+			return nil, fmt.Errorf("list drafts: %w", err)
+		}
+		for _, d := range resp.Drafts {
+			if d.Message != nil {
+				out[d.Message.Id] = d.Id
+			}
+		}
+		if resp.NextPageToken == "" {
+			return out, nil
+		}
+		pageToken = resp.NextPageToken
+	}
+}
+
+// buildRawMessage encodes a draft as an RFC 5322 message. requireRecipients
+// is false for saving drafts, which may be incomplete.
+func buildRawMessage(from string, d Draft, requireRecipients bool) ([]byte, error) {
 	to, err := parseAddresses(d.To)
 	if err != nil {
-		return nil, "", fmt.Errorf("To: %w", err)
+		return nil, fmt.Errorf("To: %w", err)
 	}
 	cc, err := parseAddresses(d.Cc)
 	if err != nil {
-		return nil, "", fmt.Errorf("Cc: %w", err)
+		return nil, fmt.Errorf("Cc: %w", err)
 	}
 	bcc, err := parseAddresses(d.Bcc)
 	if err != nil {
-		return nil, "", fmt.Errorf("Bcc: %w", err)
+		return nil, fmt.Errorf("Bcc: %w", err)
 	}
-	if len(to)+len(cc)+len(bcc) == 0 {
-		return nil, "", errors.New("add at least one recipient")
+	noRecipients := len(to)+len(cc)+len(bcc) == 0
+	if noRecipients && requireRecipients {
+		return nil, errors.New("add at least one recipient")
 	}
 
+	text := strings.ReplaceAll(d.Text, "\r\n", "\n")
 	b := enmime.Builder().
 		From("", from).
 		Date(time.Now()).
 		Subject(d.Subject).
-		Text([]byte(strings.ReplaceAll(d.Body, "\r\n", "\n")))
-	if len(to) > 0 {
+		Text([]byte(text))
+	if strings.TrimSpace(d.HTML) != "" {
+		b = b.HTML([]byte(wrapHTML(d.HTML)))
+	}
+	switch {
+	case len(to) > 0:
 		b = b.ToAddrs(to)
+	case noRecipients:
+		// enmime refuses to build without a recipient; use a placeholder
+		// and remove the header below (drafts only).
+		b = b.To("", "draft@invalid")
 	}
 	if len(cc) > 0 {
 		b = b.CCAddrs(cc)
@@ -89,76 +282,157 @@ func buildRawMessage(ctx context.Context, gm *gmail.Service, from string, d Draf
 		// message and strips Bcc before delivery, so it must be present.
 		b = b.BCCAddrs(bcc).Header("Bcc", addressHeader(bcc))
 	}
-
-	threadID := ""
 	if d.InReplyTo != "" {
-		orig, err := gm.Users.Messages.Get("me", d.InReplyTo).
-			Format("metadata").MetadataHeaders("Message-ID", "References").
-			Context(ctx).Do()
+		b = b.Header("In-Reply-To", d.InReplyTo)
+	}
+	if d.References != "" {
+		b = b.Header("References", d.References)
+	}
+
+	total := 0
+	for _, a := range d.Attachments {
+		data, err := base64.StdEncoding.DecodeString(a.Data)
 		if err != nil {
-			return nil, "", fmt.Errorf("load original message: %w", err)
+			return nil, fmt.Errorf("attachment %q is corrupt: %w", a.Filename, err)
 		}
-		threadID = orig.ThreadId
-		msgID, refs := header(orig, "Message-ID"), header(orig, "References")
-		if msgID != "" {
-			b = b.Header("In-Reply-To", msgID).
-				Header("References", strings.TrimSpace(refs+" "+msgID))
+		total += len(data)
+		if total > maxAttachmentBytes {
+			return nil, errors.New("attachments are larger than Gmail's 25 MB limit")
 		}
+		ct := a.ContentType
+		if ct == "" {
+			ct = http.DetectContentType(data)
+		}
+		b = b.AddAttachment(data, ct, a.Filename)
 	}
 
 	part, err := b.Build()
 	if err != nil {
-		return nil, "", err
+		return nil, err
+	}
+	if noRecipients {
+		part.Header.Del("To")
 	}
 	var buf bytes.Buffer
 	if err := part.Encode(&buf); err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	return buf.Bytes(), threadID, nil
+	return buf.Bytes(), nil
 }
 
-// ReplyDraft prepares a reply (or reply-all) with recipients, subject and a
-// quoted copy of the original filled in.
+// wrapHTML gives the editor's HTML fragment a minimal document so mail
+// clients render it with sensible defaults.
+func wrapHTML(fragment string) string {
+	return `<!DOCTYPE html><html><head><meta charset="utf-8"></head>` +
+		`<body style="font-family:Arial,Helvetica,sans-serif;font-size:14px">` + fragment + `</body></html>`
+}
+
+// ReplyDraft prepares a reply (or reply-all) with recipients, subject,
+// threading headers and a quoted copy of the original filled in.
 func (m *MailService) ReplyDraft(ctx context.Context, id string, replyAll bool) (Draft, error) {
+	gm, self, err := m.clientAndEmail()
+	if err != nil {
+		return Draft{}, err
+	}
 	orig, err := m.messageWithText(ctx, id)
 	if err != nil {
 		return Draft{}, err
 	}
-	m.mu.Lock()
-	self := strings.ToLower(m.email)
-	m.mu.Unlock()
-	to, cc := replyRecipients(orig, self, replyAll)
+	meta, err := gm.Users.Messages.Get("me", id).
+		Format("metadata").MetadataHeaders("Message-ID", "References").
+		Context(ctx).Do()
+	if err != nil {
+		return Draft{}, fmt.Errorf("load original message: %w", err)
+	}
+	msgID, refs := header(meta, "Message-ID"), header(meta, "References")
+
+	to, cc := replyRecipients(orig, strings.ToLower(self), replyAll)
+	d := Draft{
+		To:       to,
+		Cc:       cc,
+		Subject:  prefixSubject("Re:", orig.Subject),
+		HTML:     "<p></p><p>" + html.EscapeString(attribution(orig)) + "</p><blockquote>" + textToParagraphs(truncate(orig.Text, maxQuoteBytes)) + "</blockquote>",
+		ThreadID: meta.ThreadId,
+	}
+	if msgID != "" {
+		d.InReplyTo = msgID
+		d.References = strings.TrimSpace(refs + " " + msgID)
+	}
+	return d, nil
+}
+
+// ForwardDraft prepares a forward that includes the original text and its
+// attachments.
+func (m *MailService) ForwardDraft(ctx context.Context, id string) (Draft, error) {
+	gm, err := m.client()
+	if err != nil {
+		return Draft{}, err
+	}
+	msg, err := gm.Users.Messages.Get("me", id).Format("raw").Context(ctx).Do()
+	if err != nil {
+		return Draft{}, fmt.Errorf("load original message: %w", err)
+	}
+	raw, err := decodeBase64URL(msg.Raw)
+	if err != nil {
+		return Draft{}, err
+	}
+	env, err := enmime.ReadEnvelope(bytes.NewReader(raw))
+	if err != nil {
+		return Draft{}, err
+	}
+	orig := buildDetail(msg, env)
+
+	var hdr strings.Builder
+	hdr.WriteString("<p></p><p>---------- Forwarded message ---------<br>")
+	line := func(k, v string) {
+		if v != "" {
+			fmt.Fprintf(&hdr, "%s: %s<br>", k, html.EscapeString(v))
+		}
+	}
+	line("From", formatAddress(orig.FromName, orig.FromEmail))
+	line("Date", time.UnixMilli(orig.Date).Format("Mon, Jan 2, 2006 at 3:04 PM"))
+	line("Subject", orig.Subject)
+	line("To", orig.To)
+	line("Cc", orig.Cc)
+	hdr.WriteString("</p>")
+
 	return Draft{
-		To:        to,
-		Cc:        cc,
-		Subject:   prefixSubject("Re:", orig.Subject),
-		Body:      "\n\n" + attribution(orig) + "\n" + quote(orig.Text),
-		InReplyTo: id,
+		Subject:     prefixSubject("Fwd:", orig.Subject),
+		HTML:        hdr.String() + textToParagraphs(truncate(orig.Text, maxQuoteBytes)),
+		Attachments: envelopeAttachments(env),
 	}, nil
 }
 
-// ForwardDraft prepares a forward with the original message's text included.
-// Attachments are not forwarded yet.
-func (m *MailService) ForwardDraft(ctx context.Context, id string) (Draft, error) {
-	orig, err := m.messageWithText(ctx, id)
-	if err != nil {
-		return Draft{}, err
+func envelopeAttachments(env *enmime.Envelope) []DraftAttachment {
+	out := []DraftAttachment{}
+	for _, p := range env.Attachments {
+		name := p.FileName
+		if name == "" {
+			name = "attachment"
+		}
+		out = append(out, DraftAttachment{
+			Filename:    name,
+			ContentType: p.ContentType,
+			Data:        base64.StdEncoding.EncodeToString(p.Content),
+		})
 	}
-	var hdr strings.Builder
-	hdr.WriteString("\n\n---------- Forwarded message ---------\n")
-	fmt.Fprintf(&hdr, "From: %s\n", formatAddress(orig.FromName, orig.FromEmail))
-	fmt.Fprintf(&hdr, "Date: %s\n", time.UnixMilli(orig.Date).Format("Mon, Jan 2, 2006 at 3:04 PM"))
-	fmt.Fprintf(&hdr, "Subject: %s\n", orig.Subject)
-	if orig.To != "" {
-		fmt.Fprintf(&hdr, "To: %s\n", orig.To)
+	return out
+}
+
+// textToParagraphs converts plain text to escaped HTML paragraphs, keeping
+// line breaks.
+func textToParagraphs(text string) string {
+	text = strings.TrimRight(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	if text == "" {
+		return "<p></p>"
 	}
-	if orig.Cc != "" {
-		fmt.Fprintf(&hdr, "Cc: %s\n", orig.Cc)
+	var b strings.Builder
+	for _, para := range strings.Split(text, "\n\n") {
+		b.WriteString("<p>")
+		b.WriteString(strings.ReplaceAll(html.EscapeString(para), "\n", "<br>"))
+		b.WriteString("</p>")
 	}
-	return Draft{
-		Subject: prefixSubject("Fwd:", orig.Subject),
-		Body:    hdr.String() + "\n" + truncate(orig.Text, maxQuoteBytes),
-	}, nil
+	return b.String()
 }
 
 // messageWithText returns a message whose plain-text body is available,
@@ -177,6 +451,15 @@ func (m *MailService) messageWithText(ctx context.Context, id string) (MessageDe
 		d = fresh
 	}
 	return d, nil
+}
+
+func (m *MailService) clientAndEmail() (*gmail.Service, string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.gm == nil {
+		return nil, "", errors.New("not signed in")
+	}
+	return m.gm, m.email, nil
 }
 
 // replyRecipients works out To and Cc for a reply, never including ourselves.
@@ -273,8 +556,8 @@ func parseAddresses(s string) ([]netmail.Address, error) {
 }
 
 var (
-	replyPrefix   = regexp.MustCompile(`(?i)^(re|aw)s*:`)
-	forwardPrefix = regexp.MustCompile(`(?i)^(fwd?|wg)s*:`)
+	replyPrefix   = regexp.MustCompile(`(?i)^(re|aw)\s*:`)
+	forwardPrefix = regexp.MustCompile(`(?i)^(fwd?|wg)\s*:`)
 )
 
 // prefixSubject adds "Re:" or "Fwd:" unless the subject already has it.
@@ -297,19 +580,6 @@ func prefixSubject(prefix, subject string) string {
 func attribution(orig MessageDetail) string {
 	when := time.UnixMilli(orig.Date).Format("Mon, Jan 2, 2006 at 3:04 PM")
 	return fmt.Sprintf("On %s, %s wrote:", when, formatAddress(orig.FromName, orig.FromEmail))
-}
-
-func quote(text string) string {
-	text = strings.TrimRight(truncate(strings.ReplaceAll(text, "\r\n", "\n"), maxQuoteBytes), "\n")
-	lines := strings.Split(text, "\n")
-	for i, l := range lines {
-		if strings.HasPrefix(l, ">") {
-			lines[i] = ">" + l
-		} else {
-			lines[i] = "> " + l
-		}
-	}
-	return strings.Join(lines, "\n")
 }
 
 func truncate(s string, n int) string {

@@ -325,16 +325,19 @@ func (s *Store) ChangeLabels(id string, add, remove []string) (bool, error) {
 
 const summaryColumns = `m.id, m.thread_id, m.from_name, m.from_email, m.subject, m.snippet, m.date,
 	EXISTS(SELECT 1 FROM message_labels x WHERE x.message_id = m.id AND x.label_id = 'UNREAD'),
-	EXISTS(SELECT 1 FROM message_labels x WHERE x.message_id = m.id AND x.label_id = 'STARRED')`
+	EXISTS(SELECT 1 FROM message_labels x WHERE x.message_id = m.id AND x.label_id = 'STARRED'),
+	COALESCE((SELECT group_concat(x.label_id, ' ') FROM message_labels x WHERE x.message_id = m.id), '')`
 
 func scanSummaries(rows *sql.Rows) ([]MessageSummary, error) {
 	defer rows.Close()
 	out := []MessageSummary{}
 	for rows.Next() {
 		var m MessageSummary
-		if err := rows.Scan(&m.ID, &m.ThreadID, &m.FromName, &m.FromEmail, &m.Subject, &m.Snippet, &m.Date, &m.Unread, &m.Starred); err != nil {
+		var labels string
+		if err := rows.Scan(&m.ID, &m.ThreadID, &m.FromName, &m.FromEmail, &m.Subject, &m.Snippet, &m.Date, &m.Unread, &m.Starred, &labels); err != nil {
 			return nil, err
 		}
+		m.Labels = strings.Fields(labels)
 		out = append(out, m)
 	}
 	return out, rows.Err()

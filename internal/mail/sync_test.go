@@ -2,7 +2,11 @@ package mail
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -27,13 +31,15 @@ type fakeGmail struct {
 	minHistory  uint64 // history before this id is "expired" (404)
 	labels      []*gmail.Label
 	sent        []*gmail.Message
+	drafts      map[string]*gmail.Draft
+	nextID      int
 	rateLimitN  atomic.Int32
 	getCalls    atomic.Int32
 	historyHits atomic.Int32
 }
 
 func newFakeGmail() *fakeGmail {
-	return &fakeGmail{messages: map[string]*gmail.Message{}, historyID: 100, labels: []*gmail.Label{
+	return &fakeGmail{messages: map[string]*gmail.Message{}, drafts: map[string]*gmail.Draft{}, historyID: 100, labels: []*gmail.Label{
 		{Id: "INBOX", Name: "INBOX", Type: "system"},
 		{Id: "SENT", Name: "SENT", Type: "system"},
 		{Id: "Label_1", Name: "Receipts", Type: "user", Color: &gmail.LabelColor{BackgroundColor: "#16a766", TextColor: "#ffffff"}},
@@ -117,13 +123,109 @@ func gerror(w http.ResponseWriter, code int, reason string) {
 	}})
 }
 
+// readUpload splits a multipart/related media upload into its JSON metadata
+// and the raw message bytes.
+func readUpload(r *http.Request, meta any) []byte {
+	_, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil {
+		panic(err)
+	}
+	mr := multipart.NewReader(r.Body, params["boundary"])
+	p, err := mr.NextPart()
+	if err != nil {
+		panic(err)
+	}
+	json.NewDecoder(p).Decode(meta)
+	p, err = mr.NextPart()
+	if err != nil {
+		panic(err)
+	}
+	media, _ := io.ReadAll(p)
+	return media
+}
+
+func (f *fakeGmail) serveUpload(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, "/upload/gmail/v1/users/me/")
+	f.nextID++
+	n := strconv.Itoa(f.nextID)
+	switch {
+	case path == "messages/send":
+		var m gmail.Message
+		m.Raw = base64.URLEncoding.EncodeToString(readUpload(r, &m))
+		f.sent = append(f.sent, &m)
+		writeJSON(w, &gmail.Message{Id: "sent" + n, ThreadId: m.ThreadId})
+	case path == "drafts" && r.Method == http.MethodPost:
+		var d gmail.Draft
+		raw := readUpload(r, &d)
+		d.Id = "d" + n
+		d.Message = &gmail.Message{Id: "dm" + n, ThreadId: d.Message.ThreadId, Raw: base64.URLEncoding.EncodeToString(raw)}
+		f.drafts[d.Id] = &d
+		writeJSON(w, &d)
+	case path == "drafts/send":
+		var d gmail.Draft
+		raw := readUpload(r, &d)
+		existing, ok := f.drafts[d.Id]
+		if !ok {
+			gerror(w, http.StatusNotFound, "notFound")
+			return
+		}
+		delete(f.drafts, d.Id)
+		m := &gmail.Message{Id: "sent" + n, ThreadId: existing.Message.ThreadId, Raw: base64.URLEncoding.EncodeToString(raw)}
+		f.sent = append(f.sent, m)
+		writeJSON(w, m)
+	case strings.HasPrefix(path, "drafts/") && r.Method == http.MethodPut:
+		id := strings.TrimPrefix(path, "drafts/")
+		var d gmail.Draft
+		raw := readUpload(r, &d)
+		existing, ok := f.drafts[id]
+		if !ok {
+			gerror(w, http.StatusNotFound, "notFound")
+			return
+		}
+		existing.Message = &gmail.Message{Id: "dm" + n, ThreadId: existing.Message.ThreadId, Raw: base64.URLEncoding.EncodeToString(raw)}
+		writeJSON(w, existing)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
 func (f *fakeGmail) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/upload/") {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.serveUpload(w, r)
+		return
+	}
 	path := strings.TrimPrefix(r.URL.Path, "/gmail/v1/users/me/")
 	q := r.URL.Query()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
 	switch {
+	case path == "drafts" && r.Method == http.MethodGet:
+		resp := &gmail.ListDraftsResponse{}
+		for _, d := range f.drafts {
+			resp.Drafts = append(resp.Drafts, &gmail.Draft{Id: d.Id, Message: &gmail.Message{Id: d.Message.Id}})
+		}
+		writeJSON(w, resp)
+
+	case strings.HasPrefix(path, "drafts/") && r.Method == http.MethodGet:
+		d, ok := f.drafts[strings.TrimPrefix(path, "drafts/")]
+		if !ok {
+			gerror(w, http.StatusNotFound, "notFound")
+			return
+		}
+		writeJSON(w, d)
+
+	case strings.HasPrefix(path, "drafts/") && r.Method == http.MethodDelete:
+		id := strings.TrimPrefix(path, "drafts/")
+		if _, ok := f.drafts[id]; !ok {
+			gerror(w, http.StatusNotFound, "notFound")
+			return
+		}
+		delete(f.drafts, id)
+		w.WriteHeader(http.StatusNoContent)
+
 	case path == "labels":
 		writeJSON(w, &gmail.ListLabelsResponse{Labels: f.labels})
 

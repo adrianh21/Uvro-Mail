@@ -15,6 +15,11 @@ export interface Attachment {
  */
 export interface Draft {
     /**
+     * DraftID is the Gmail draft id once the draft has been saved.
+     */
+    "draftId": string;
+
+    /**
      * comma- or semicolon-separated addresses
      */
     "to": string;
@@ -23,15 +28,28 @@ export interface Draft {
     "subject": string;
 
     /**
-     * plain text
+     * HTML is the rich-text body; Text is its plain-text alternative.
      */
-    "body": string;
+    "html": string;
+    "text": string;
+    "attachments": DraftAttachment[] | null;
 
     /**
-     * InReplyTo is the Gmail id of the message being replied to ("" for a new
-     * message or a forward). It's used to set threading headers.
+     * Threading, set for replies: the Gmail thread and the RFC 5322
+     * Message-ID / References of the message being answered.
      */
+    "threadId": string;
     "inReplyTo": string;
+    "references": string;
+}
+
+/**
+ * DraftAttachment is a file attached to a draft. Data is standard base64.
+ */
+export interface DraftAttachment {
+    "filename": string;
+    "contentType": string;
+    "data": string;
 }
 
 /**
@@ -113,6 +131,11 @@ export interface MessageSummary {
     "date": number;
     "unread": boolean;
     "starred": boolean;
+
+    /**
+     * Labels is filled when reading from the cache.
+     */
+    "labels": string[] | null;
 }
 
 /**
