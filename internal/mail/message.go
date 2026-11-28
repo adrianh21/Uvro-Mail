@@ -34,9 +34,15 @@ type MessageDetail struct {
 	FromEmail string `json:"fromEmail"`
 	To        string `json:"to"`
 	Cc        string `json:"cc"`
+	ReplyTo   string `json:"replyTo"`
 	Date      int64  `json:"date"` // unix milliseconds
 	Unread    bool   `json:"unread"`
 	Starred   bool   `json:"starred"`
+	// Labels currently on the message (kept current from the cache).
+	Labels []string `json:"labels"`
+	// Text is the plain-text body (from the text part, or derived from HTML);
+	// used for quoting in replies.
+	Text string `json:"text"`
 	// HTML is the message body as UNSANITIZED HTML. Plain-text-only messages are
 	// converted to escaped HTML. The frontend must sanitize and sandbox it.
 	HTML        string       `json:"html"`
@@ -79,31 +85,6 @@ func (m *MailService) fetchMessage(ctx context.Context, id string) (MessageDetai
 	return buildDetail(msg, env), nil
 }
 
-// MarkRead removes the UNREAD label.
-func (m *MailService) MarkRead(ctx context.Context, id string) error {
-	if err := m.modifyLabels(ctx, id, nil, []string{"UNREAD"}); err != nil {
-		return err
-	}
-	// Update the cache now; the next history sync confirms it.
-	_, err := m.store.ChangeLabels(id, nil, []string{"UNREAD"})
-	return err
-}
-
-func (m *MailService) modifyLabels(ctx context.Context, id string, add, remove []string) error {
-	gm, err := m.client()
-	if err != nil {
-		return err
-	}
-	_, err = gm.Users.Messages.Modify("me", id, &gmail.ModifyMessageRequest{
-		AddLabelIds:    add,
-		RemoveLabelIds: remove,
-	}).Context(ctx).Do()
-	if err != nil {
-		return fmt.Errorf("update labels: %w", err)
-	}
-	return nil
-}
-
 func buildDetail(msg *gmail.Message, env *enmime.Envelope) MessageDetail {
 	d := MessageDetail{
 		ID:       msg.Id,
@@ -111,7 +92,10 @@ func buildDetail(msg *gmail.Message, env *enmime.Envelope) MessageDetail {
 		Subject:  env.GetHeader("Subject"),
 		To:       env.GetHeader("To"),
 		Cc:       env.GetHeader("Cc"),
+		ReplyTo:  env.GetHeader("Reply-To"),
 		Date:     msg.InternalDate,
+		Labels:   msg.LabelIds,
+		Text:     env.Text,
 		Unread:   slices.Contains(msg.LabelIds, "UNREAD"),
 		Starred:  slices.Contains(msg.LabelIds, "STARRED"),
 	}

@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"golang.org/x/time/rate"
 	"google.golang.org/api/gmail/v1"
 	"google.golang.org/api/option"
 )
@@ -24,13 +25,19 @@ type fakeGmail struct {
 	historyID   uint64
 	history     []*gmail.History
 	minHistory  uint64 // history before this id is "expired" (404)
+	labels      []*gmail.Label
+	sent        []*gmail.Message
 	rateLimitN  atomic.Int32
 	getCalls    atomic.Int32
 	historyHits atomic.Int32
 }
 
 func newFakeGmail() *fakeGmail {
-	return &fakeGmail{messages: map[string]*gmail.Message{}, historyID: 100}
+	return &fakeGmail{messages: map[string]*gmail.Message{}, historyID: 100, labels: []*gmail.Label{
+		{Id: "INBOX", Name: "INBOX", Type: "system"},
+		{Id: "SENT", Name: "SENT", Type: "system"},
+		{Id: "Label_1", Name: "Receipts", Type: "user", Color: &gmail.LabelColor{BackgroundColor: "#16a766", TextColor: "#ffffff"}},
+	}}
 }
 
 func (f *fakeGmail) add(id string, date int64, subject string, labels ...string) {
@@ -55,6 +62,29 @@ func (f *fakeGmail) relabel(id string, add, remove []string) {
 	m := f.messages[id]
 	m.LabelIds = slices.DeleteFunc(m.LabelIds, func(l string) bool { return slices.Contains(remove, l) })
 	m.LabelIds = append(m.LabelIds, add...)
+	h := &gmail.History{Id: f.historyID}
+	if len(add) > 0 {
+		h.LabelsAdded = []*gmail.HistoryLabelAdded{{Message: &gmail.Message{Id: id}, LabelIds: add}}
+	}
+	if len(remove) > 0 {
+		h.LabelsRemoved = []*gmail.HistoryLabelRemoved{{Message: &gmail.Message{Id: id}, LabelIds: remove}}
+	}
+	f.history = append(f.history, h)
+}
+
+// relabelLocked applies a label change and records history; f.mu must be held.
+func (f *fakeGmail) relabelLocked(id string, add, remove []string) {
+	m, ok := f.messages[id]
+	if !ok {
+		return
+	}
+	f.historyID++
+	m.LabelIds = slices.DeleteFunc(m.LabelIds, func(l string) bool { return slices.Contains(remove, l) })
+	for _, l := range add {
+		if !slices.Contains(m.LabelIds, l) {
+			m.LabelIds = append(m.LabelIds, l)
+		}
+	}
 	h := &gmail.History{Id: f.historyID}
 	if len(add) > 0 {
 		h.LabelsAdded = []*gmail.HistoryLabelAdded{{Message: &gmail.Message{Id: id}, LabelIds: add}}
@@ -94,6 +124,33 @@ func (f *fakeGmail) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 
 	switch {
+	case path == "labels":
+		writeJSON(w, &gmail.ListLabelsResponse{Labels: f.labels})
+
+	case path == "messages/batchModify" && r.Method == http.MethodPost:
+		var req gmail.BatchModifyMessagesRequest
+		json.NewDecoder(r.Body).Decode(&req)
+		for _, id := range req.Ids {
+			f.relabelLocked(id, req.AddLabelIds, req.RemoveLabelIds)
+		}
+		w.WriteHeader(http.StatusNoContent)
+
+	case path == "messages/send" && r.Method == http.MethodPost:
+		var m gmail.Message
+		json.NewDecoder(r.Body).Decode(&m)
+		f.sent = append(f.sent, &m)
+		writeJSON(w, &gmail.Message{Id: "sent1", ThreadId: m.ThreadId})
+
+	case strings.HasSuffix(path, "/trash") && r.Method == http.MethodPost:
+		id := strings.TrimSuffix(strings.TrimPrefix(path, "messages/"), "/trash")
+		f.relabelLocked(id, []string{"TRASH"}, []string{"INBOX"})
+		writeJSON(w, f.messages[id])
+
+	case strings.HasSuffix(path, "/untrash") && r.Method == http.MethodPost:
+		id := strings.TrimSuffix(strings.TrimPrefix(path, "messages/"), "/untrash")
+		f.relabelLocked(id, []string{"INBOX"}, []string{"TRASH"})
+		writeJSON(w, f.messages[id])
+
 	case path == "profile":
 		writeJSON(w, &gmail.Profile{EmailAddress: "me@example.com", HistoryId: f.historyID})
 
@@ -155,7 +212,7 @@ func (f *fakeGmail) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func newTestSyncer(t *testing.T, f *fakeGmail) (*syncer, *Store, *atomic.Int32) {
+func newFakeClient(t *testing.T, f *fakeGmail) *gmail.Service {
 	t.Helper()
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
@@ -164,9 +221,16 @@ func newTestSyncer(t *testing.T, f *fakeGmail) (*syncer, *Store, *atomic.Int32) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	return gm
+}
+
+func newTestSyncer(t *testing.T, f *fakeGmail) (*syncer, *Store, *atomic.Int32) {
+	t.Helper()
+	gm := newFakeClient(t, f)
 	store := newTestStore(t)
 	var changes atomic.Int32
 	s := newSyncer(gm, store, nil, func() { changes.Add(1) })
+	s.limiter = rate.NewLimiter(rate.Inf, 0) // no client-side throttling in tests
 	return s, store, &changes
 }
 

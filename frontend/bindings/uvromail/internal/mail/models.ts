@@ -11,11 +11,50 @@ export interface Attachment {
 }
 
 /**
+ * Draft is a message being composed in the UI.
+ */
+export interface Draft {
+    /**
+     * comma- or semicolon-separated addresses
+     */
+    "to": string;
+    "cc": string;
+    "bcc": string;
+    "subject": string;
+
+    /**
+     * plain text
+     */
+    "body": string;
+
+    /**
+     * InReplyTo is the Gmail id of the message being replied to ("" for a new
+     * message or a forward). It's used to set threading headers.
+     */
+    "inReplyTo": string;
+}
+
+/**
  * InboxPage is a page of messages plus the cursor for the next page.
  */
 export interface InboxPage {
     "messages": MessageSummary[] | null;
     "nextPageToken": string;
+}
+
+/**
+ * Label is a Gmail label (system or user-created).
+ */
+export interface Label {
+    "id": string;
+    "name": string;
+
+    /**
+     * "system" | "user"
+     */
+    "type": string;
+    "background": string;
+    "textColor": string;
 }
 
 /**
@@ -29,6 +68,7 @@ export interface MessageDetail {
     "fromEmail": string;
     "to": string;
     "cc": string;
+    "replyTo": string;
 
     /**
      * unix milliseconds
@@ -36,6 +76,17 @@ export interface MessageDetail {
     "date": number;
     "unread": boolean;
     "starred": boolean;
+
+    /**
+     * Labels currently on the message (kept current from the cache).
+     */
+    "labels": string[] | null;
+
+    /**
+     * Text is the plain-text body (from the text part, or derived from HTML);
+     * used for quoting in replies.
+     */
+    "text": string;
 
     /**
      * HTML is the message body as UNSANITIZED HTML. Plain-text-only messages are

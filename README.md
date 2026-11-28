@@ -31,11 +31,14 @@ TS bindings in `frontend/bindings` are regenerated from the Go services on every
 |---|---|
 | `main.go` | Wails app + window setup |
 | `internal/mail/auth.go` | OAuth loopback + PKCE flow, keychain token storage |
-| `internal/mail/service.go` | `MailService` bound to the frontend (status, sign in/out, list inbox) |
+| `internal/mail/service.go` | `MailService` bound to the frontend (status, sign in/out, sync loop, search) |
 | `frontend/src/App.tsx` | Picks screen: credentials setup → sign in → inbox |
-| `internal/mail/message.go` | Fetch + parse a full message (`enmime`), inline `cid:` images, mark read |
+| `internal/mail/message.go` | Fetch + parse a full message (`enmime`), inline `cid:` images, body cache |
 | `internal/mail/store.go` | SQLite cache (`%LOCALAPPDATA%\UvroMail\mail.db`): messages, labels, bodies, FTS5 search |
 | `internal/mail/sync.go` | Background sync: resumable first sync, then `history.list` every 30s; rate-limited with retries |
+| `internal/mail/actions.go` | Archive, trash/restore, star, read/unread, labels; view listing + first-open backfill |
+| `internal/mail/compose.go` | Send, reply/reply-all/forward drafts, threading headers (In-Reply-To/References) |
+| `frontend/src/components/compose-dialog.tsx` | Compose/reply dialog (plain text, Ctrl+Enter to send) |
 | `frontend/src/components/inbox.tsx` | Sidebar, message list, reading pane |
 | `frontend/src/components/email-frame.tsx` | Safe email renderer: DOMPurify + sandboxed iframe + CSP, remote images opt-in |
 
@@ -44,6 +47,6 @@ TS bindings in `frontend/bindings` are regenerated from the Go services on every
 1. ~~OAuth + list inbox from API~~
 2. ~~Full message view: MIME parsing (`enmime`), sandboxed iframe + DOMPurify, remote images blocked by default~~
 3. ~~SQLite cache (`modernc.org/sqlite` + FTS5) and incremental sync via `history.list`~~
-4. Actions: archive, star, read/unread, labels, compose/reply/send with proper threading headers
+4. ~~Actions: archive, star, read/unread, labels, compose/reply/send with proper threading headers~~
 5. Keyboard shortcuts, virtualized list
 6. AI features: summaries, triage, reply drafts, semantic search (confirm any AI-initiated action)

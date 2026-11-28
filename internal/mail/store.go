@@ -15,9 +15,19 @@ import (
 	_ "modernc.org/sqlite" // pure-Go SQLite driver (includes FTS5)
 )
 
-const schemaVersion = 1
+const schemaVersion = 2
 
+// Every statement is idempotent, so applying the schema also migrates
+// older caches (v2 added the labels table).
 const schema = `
+CREATE TABLE IF NOT EXISTS labels (
+	id         TEXT PRIMARY KEY,
+	name       TEXT NOT NULL,
+	type       TEXT NOT NULL,
+	background TEXT NOT NULL DEFAULT '',
+	text_color TEXT NOT NULL DEFAULT ''
+);
+
 CREATE TABLE IF NOT EXISTS meta (
 	key   TEXT PRIMARY KEY,
 	value TEXT NOT NULL
@@ -205,6 +215,7 @@ func (s *Store) Reset() error {
 		`DELETE FROM message_labels`,
 		`DELETE FROM messages`,
 		`DELETE FROM meta`,
+		`DELETE FROM labels`,
 	} {
 		if _, err := tx.Exec(q); err != nil {
 			return err
@@ -329,17 +340,33 @@ func scanSummaries(rows *sql.Rows) ([]MessageSummary, error) {
 	return out, rows.Err()
 }
 
-// ListByLabel pages through messages with a label, newest first.
-// cursor is "" for the first page, otherwise the value returned previously.
+// ViewAllMail lists every cached message except spam and trash.
+const ViewAllMail = "ALL"
+
+const notSpamOrTrash = `NOT EXISTS (SELECT 1 FROM message_labels x
+	WHERE x.message_id = m.id AND x.label_id IN ('SPAM', 'TRASH'))`
+
+// ListByLabel pages through messages with a label (or ViewAllMail), newest
+// first. Like Gmail, label views hide spam and trash unless you're viewing
+// those labels. cursor is "" for the first page, otherwise the value
+// returned previously.
 func (s *Store) ListByLabel(label, cursor string, limit int) ([]MessageSummary, string, error) {
 	afterDate, afterID, hasCursor := parseCursor(cursor)
-	rows, err := s.db.Query(`SELECT `+summaryColumns+`
-		FROM messages m
-		JOIN message_labels l ON l.message_id = m.id AND l.label_id = ?
-		WHERE (? = 0 OR m.date < ? OR (m.date = ? AND m.id < ?))
+	from := `FROM messages m JOIN message_labels l ON l.message_id = m.id AND l.label_id = ?`
+	args := []any{label}
+	filter := "1"
+	switch label {
+	case ViewAllMail:
+		from, args, filter = `FROM messages m`, nil, notSpamOrTrash
+	case "SPAM", "TRASH":
+	default:
+		filter = notSpamOrTrash
+	}
+	args = append(args, hasCursor, afterDate, afterDate, afterID, limit+1)
+	rows, err := s.db.Query(`SELECT `+summaryColumns+` `+from+`
+		WHERE `+filter+` AND (? = 0 OR m.date < ? OR (m.date = ? AND m.id < ?))
 		ORDER BY m.date DESC, m.id DESC
-		LIMIT ?`,
-		label, hasCursor, afterDate, afterDate, afterID, limit+1)
+		LIMIT ?`, args...)
 	if err != nil {
 		return nil, "", err
 	}
@@ -426,6 +453,10 @@ func (s *Store) GetBody(id string) (MessageDetail, bool, error) {
 		EXISTS(SELECT 1 FROM message_labels WHERE message_id = ? AND label_id = 'UNREAD'),
 		EXISTS(SELECT 1 FROM message_labels WHERE message_id = ? AND label_id = 'STARRED')`, id, id).
 		Scan(&d.Unread, &d.Starred)
+	if err != nil {
+		return MessageDetail{}, false, err
+	}
+	d.Labels, err = s.MessageLabels(id)
 	return d, err == nil, err
 }
 
@@ -440,4 +471,93 @@ func (s *Store) PutBody(d MessageDetail) error {
 		ON CONFLICT(id) DO UPDATE SET detail_json = excluded.detail_json, fetched_at = excluded.fetched_at`,
 		d.ID, string(b), time.Now().UnixMilli(), d.ID)
 	return err
+}
+
+// --- labels ---
+
+// Label is a Gmail label (system or user-created).
+type Label struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Type       string `json:"type"` // "system" | "user"
+	Background string `json:"background"`
+	TextColor  string `json:"textColor"`
+}
+
+// ReplaceLabels stores the full label list. It reports whether anything changed.
+func (s *Store) ReplaceLabels(labels []Label) (bool, error) {
+	before, err := s.ListLabels()
+	if err != nil {
+		return false, err
+	}
+	if labelsEqual(before, labels) {
+		return false, nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM labels`); err != nil {
+		return false, err
+	}
+	for _, l := range labels {
+		if _, err := tx.Exec(`INSERT INTO labels(id, name, type, background, text_color) VALUES(?, ?, ?, ?, ?)`,
+			l.ID, l.Name, l.Type, l.Background, l.TextColor); err != nil {
+			return false, err
+		}
+	}
+	return true, tx.Commit()
+}
+
+// ListLabels returns all labels sorted by name (case-insensitive).
+func (s *Store) ListLabels() ([]Label, error) {
+	rows, err := s.db.Query(`SELECT id, name, type, background, text_color FROM labels ORDER BY name COLLATE NOCASE, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Label{}
+	for rows.Next() {
+		var l Label
+		if err := rows.Scan(&l.ID, &l.Name, &l.Type, &l.Background, &l.TextColor); err != nil {
+			return nil, err
+		}
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}
+
+// MessageLabels returns the labels currently on a cached message.
+func (s *Store) MessageLabels(id string) ([]string, error) {
+	rows, err := s.db.Query(`SELECT label_id FROM message_labels WHERE message_id = ? ORDER BY label_id`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var l string
+		if err := rows.Scan(&l); err != nil {
+			return nil, err
+		}
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}
+
+func labelsEqual(a, b []Label) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	byID := make(map[string]Label, len(a))
+	for _, l := range a {
+		byID[l.ID] = l
+	}
+	for _, l := range b {
+		if byID[l.ID] != l {
+			return false
+		}
+	}
+	return true
 }

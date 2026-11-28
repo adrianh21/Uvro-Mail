@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { Toaster } from "@/components/ui/sonner";
 import { CredentialsSetup, SignInScreen } from "@/components/setup-screens";
 import { Inbox } from "@/components/inbox";
 import { MailService } from "../bindings/uvromail/internal/mail";
@@ -37,5 +38,10 @@ export default function App() {
     screen = <Inbox email={status.email} onSignOut={signOut} />;
   }
 
-  return <TooltipProvider>{screen}</TooltipProvider>;
+  return (
+    <TooltipProvider>
+      {screen}
+      <Toaster theme="dark" position="bottom-left" />
+    </TooltipProvider>
+  );
 }

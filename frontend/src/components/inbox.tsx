@@ -2,15 +2,18 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Events } from "@wailsio/runtime";
 import {
   AlertCircle,
-  Archive,
   Inbox as InboxIcon,
   Loader2,
   LogOut,
+  Mails,
+  PenSquare,
   RefreshCw,
   Search as SearchIcon,
   Send,
   Star,
+  Trash2,
 } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -19,21 +22,27 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { errorMessage, formatMailDate } from "@/lib/format";
-import { MessageView } from "@/components/message-view";
+import { LabelDot, MessageView, type MessageActions } from "@/components/message-view";
+import { ComposeDialog, type ComposeMode } from "@/components/compose-dialog";
 import { Logo } from "@/components/logo";
 import { MailService } from "../../bindings/uvromail/internal/mail";
-import type { MessageSummary, SyncStatus } from "../../bindings/uvromail/internal/mail/models";
-
-const NAV = [
-  { label: "Inbox", icon: InboxIcon, active: true },
-  { label: "Starred", icon: Star },
-  { label: "Sent", icon: Send },
-  { label: "Archive", icon: Archive },
-];
+import type { Draft, Label, MessageSummary, SyncStatus } from "../../bindings/uvromail/internal/mail/models";
 
 const PAGE_SIZE = 50;
 
+const SYSTEM_VIEWS = [
+  { id: "INBOX", name: "Inbox", icon: InboxIcon },
+  { id: "STARRED", name: "Starred", icon: Star },
+  { id: "SENT", name: "Sent", icon: Send },
+  { id: "ALL", name: "All Mail", icon: Mails },
+  { id: "TRASH", name: "Trash", icon: Trash2 },
+];
+
+const NEW_DRAFT: Draft = { to: "", cc: "", bcc: "", subject: "", body: "", inReplyTo: "" };
+
 export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => void }) {
+  const [view, setView] = useState("INBOX");
+  const [labels, setLabels] = useState<Label[]>([]);
   const [messages, setMessages] = useState<MessageSummary[]>([]);
   const [nextPage, setNextPage] = useState("");
   const [loaded, setLoaded] = useState(false);
@@ -43,9 +52,10 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   const [sync, setSync] = useState<SyncStatus | null>(null);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<MessageSummary[] | null>(null);
+  const [compose, setCompose] = useState<{ mode: ComposeMode; draft: Draft | null }>({ mode: "new", draft: null });
 
-  // How many rows to keep when the list is reloaded after a sync.
-  const countRef = useRef(PAGE_SIZE);
+  const viewRef = useRef(view);
+  const countRef = useRef(PAGE_SIZE); // rows to keep when reloading after a sync
   const queryRef = useRef("");
   const reloadSeq = useRef(0);
 
@@ -56,7 +66,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   const reload = useCallback(async () => {
     const seq = ++reloadSeq.current;
     try {
-      const page = await MailService.ListInbox("", countRef.current);
+      const page = await MailService.ListMessages(viewRef.current, "", countRef.current);
       if (seq !== reloadSeq.current) return; // a newer reload won
       setMessages(page.messages ?? []);
       setNextPage(page.nextPageToken);
@@ -64,8 +74,14 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     } catch (e) {
       setError(errorMessage(e));
     } finally {
-      setLoaded(true);
+      if (seq === reloadSeq.current) setLoaded(true);
     }
+  }, []);
+
+  const loadLabels = useCallback(() => {
+    MailService.ListLabels()
+      .then((l) => setLabels(l ?? []))
+      .catch(() => {});
   }, []);
 
   const runSearch = useCallback(async (q: string) => {
@@ -77,12 +93,13 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     }
   }, []);
 
-  // Initial load from the local cache, then live updates from the sync engine.
+  // Live updates from the sync engine (and from our own actions).
   useEffect(() => {
-    reload();
+    loadLabels();
     MailService.GetSyncStatus().then(setSync);
     const offChanged = Events.On("mail:changed", () => {
       reload();
+      loadLabels();
       if (queryRef.current) runSearch(queryRef.current);
     });
     const offStatus = Events.On("sync:status", (ev) => setSync(ev.data));
@@ -90,7 +107,18 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
       offChanged();
       offStatus();
     };
-  }, [reload, runSearch]);
+  }, [reload, loadLabels, runSearch]);
+
+  // Switching views.
+  useEffect(() => {
+    viewRef.current = view;
+    countRef.current = PAGE_SIZE;
+    setMessages([]);
+    setNextPage("");
+    setLoaded(false);
+    setSelectedId(null);
+    reload();
+  }, [view, reload]);
 
   // Debounced search.
   useEffect(() => {
@@ -108,7 +136,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     if (!nextPage) return;
     setLoadingMore(true);
     try {
-      const page = await MailService.ListInbox(nextPage, PAGE_SIZE);
+      const page = await MailService.ListMessages(view, nextPage, PAGE_SIZE);
       setMessages((m) => [...m, ...(page.messages ?? [])]);
       setNextPage(page.nextPageToken);
     } catch (e) {
@@ -118,8 +146,11 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     }
   }
 
-  function setUnread(id: string, unread: boolean) {
-    const update = (list: MessageSummary[]) => list.map((x) => (x.id === id ? { ...x, unread } : x));
+  const searching = results !== null;
+  const list = searching ? results : messages;
+
+  function patch(id: string, change: Partial<MessageSummary>) {
+    const update = (l: MessageSummary[]) => l.map((x) => (x.id === id ? { ...x, ...change } : x));
     setMessages(update);
     setResults((r) => (r ? update(r) : r));
   }
@@ -127,19 +158,117 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   function openMessage(m: MessageSummary) {
     setSelectedId(m.id);
     if (m.unread) {
-      // Optimistic: update the list now, roll back if Gmail rejects it.
-      setUnread(m.id, false);
-      MailService.MarkRead(m.id).catch((e) => {
-        setUnread(m.id, true);
-        setError(errorMessage(e));
+      patch(m.id, { unread: false });
+      MailService.SetUnread([m.id], false).catch((e) => {
+        patch(m.id, { unread: true });
+        toast.error(errorMessage(e));
       });
     }
   }
 
-  const searching = results !== null;
-  const list = searching ? results : messages;
+  /** Removes a message from the visible list and opens the next one. */
+  function removeAndAdvance(id: string) {
+    const idx = list.findIndex((m) => m.id === id);
+    const next = idx >= 0 ? (list[idx + 1] ?? list[idx - 1]) : undefined;
+    const drop = (l: MessageSummary[]) => l.filter((x) => x.id !== id);
+    setMessages(drop);
+    setResults((r) => (r ? drop(r) : r));
+    if (selectedId === id) {
+      if (next) openMessage(next);
+      else setSelectedId(null);
+    }
+  }
+
+  /** Runs an action with an optimistic list update and an Undo toast. */
+  async function withUndo(opts: {
+    id: string;
+    removeFromView: boolean;
+    run: () => Promise<void>;
+    undo: () => Promise<void>;
+    message: string;
+  }) {
+    if (opts.removeFromView) removeAndAdvance(opts.id);
+    try {
+      await opts.run();
+      toast(opts.message, {
+        action: {
+          label: "Undo",
+          onClick: () => {
+            opts.undo().catch((e) => toast.error(errorMessage(e)));
+          },
+        },
+      });
+    } catch (e) {
+      toast.error(errorMessage(e));
+      reload();
+    }
+  }
+
+  const actions: MessageActions = {
+    archive: (id) =>
+      withUndo({
+        id,
+        removeFromView: view === "INBOX",
+        run: () => MailService.Archive([id]),
+        undo: () => MailService.MoveToInbox([id]),
+        message: "Archived",
+      }),
+    moveToInbox: (id) =>
+      withUndo({
+        id,
+        removeFromView: false,
+        run: () => MailService.MoveToInbox([id]),
+        undo: () => MailService.Archive([id]),
+        message: "Moved to inbox",
+      }),
+    trash: (id) =>
+      withUndo({
+        id,
+        removeFromView: view !== "TRASH",
+        run: () => MailService.Trash([id]),
+        undo: () => MailService.Untrash([id]),
+        message: "Moved to trash",
+      }),
+    restore: (id) =>
+      withUndo({
+        id,
+        removeFromView: view === "TRASH",
+        run: () => MailService.Untrash([id]),
+        undo: () => MailService.Trash([id]),
+        message: "Restored from trash",
+      }),
+    markUnread: (id) => {
+      patch(id, { unread: true });
+      setSelectedId(null);
+      MailService.SetUnread([id], true).catch((e) => {
+        patch(id, { unread: false });
+        toast.error(errorMessage(e));
+      });
+    },
+    compose: async (mode, id) => {
+      try {
+        const draft =
+          mode === "forward"
+            ? await MailService.ForwardDraft(id)
+            : await MailService.ReplyDraft(id, mode === "replyAll");
+        setCompose({ mode, draft });
+      } catch (e) {
+        toast.error(errorMessage(e));
+      }
+    },
+    updated: (id, change) => patch(id, change),
+  };
+
+  function switchView(id: string) {
+    setQuery("");
+    setView(id);
+  }
+
+  const userLabels = labels.filter((l) => l.type === "user");
+  const viewName =
+    SYSTEM_VIEWS.find((v) => v.id === view)?.name ?? labels.find((l) => l.id === view)?.name ?? view;
   const syncing = sync?.state === "syncing";
-  const initialSync = syncing && sync?.phase === "initial";
+  const downloading = syncing && (sync?.phase === "initial" || sync?.phase === "backfill");
 
   return (
     <div className="flex h-screen bg-background text-foreground">
@@ -149,22 +278,33 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
           <Logo className="size-7" />
           <span className="font-semibold">Uvro Mail</span>
         </div>
-        <nav className="mt-4 space-y-0.5">
-          {NAV.map(({ label, icon: Icon, active }) => (
-            <button
-              key={label}
-              disabled={!active}
-              className={cn(
-                "flex w-full items-center gap-3 rounded-md px-2 py-1.5 text-sm",
-                active ? "bg-sidebar-accent font-medium" : "text-muted-foreground opacity-60",
-              )}
-            >
-              <Icon className="size-4" />
-              {label}
-            </button>
-          ))}
-        </nav>
-        <div className="mt-auto space-y-2">
+        <Button className="mt-3" onClick={() => setCompose({ mode: "new", draft: NEW_DRAFT })}>
+          <PenSquare /> Compose
+        </Button>
+        <ScrollArea className="mt-3 min-h-0 flex-1">
+          <nav className="space-y-0.5">
+            {SYSTEM_VIEWS.map(({ id, name, icon: Icon }) => (
+              <NavItem key={id} active={view === id && !searching} onClick={() => switchView(id)}>
+                <Icon className="size-4" />
+                {name}
+              </NavItem>
+            ))}
+          </nav>
+          {userLabels.length > 0 && (
+            <>
+              <p className="mt-4 px-2 pb-1 text-xs font-medium text-muted-foreground">Labels</p>
+              <nav className="space-y-0.5">
+                {userLabels.map((l) => (
+                  <NavItem key={l.id} active={view === l.id && !searching} onClick={() => switchView(l.id)}>
+                    <LabelDot label={l} />
+                    <span className="truncate">{l.name}</span>
+                  </NavItem>
+                ))}
+              </nav>
+            </>
+          )}
+        </ScrollArea>
+        <div className="space-y-2 pt-2">
           <Separator />
           <div className="flex items-center gap-2 px-1">
             <span className="flex-1 truncate text-xs text-muted-foreground" title={email}>
@@ -185,7 +325,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
       {/* Message list */}
       <section className="flex w-[420px] shrink-0 flex-col border-r">
         <header className="flex h-12 items-center gap-2 border-b px-4">
-          <h2 className="font-semibold">{searching ? "Search" : "Inbox"}</h2>
+          <h2 className="truncate font-semibold">{searching ? "Search" : viewName}</h2>
           <SyncIndicator sync={sync} />
           <Tooltip>
             <TooltipTrigger asChild>
@@ -221,15 +361,17 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
         {error && <p className="m-3 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
 
         <ScrollArea className="min-h-0 flex-1">
-          {!loaded ? (
+          {!loaded && !searching ? (
             <ListSkeleton />
           ) : list.length === 0 ? (
             <p className="p-8 text-center text-sm text-muted-foreground">
               {searching
                 ? "No messages match."
-                : initialSync
+                : downloading
                   ? `Downloading your mail… ${sync?.total ? `${sync.done} of ${sync.total}` : ""}`
-                  : "Inbox zero. Nice."}
+                  : view === "INBOX"
+                    ? "Inbox zero. Nice."
+                    : "Nothing here."}
             </p>
           ) : (
             <ul>
@@ -252,21 +394,41 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
       {/* Reading pane */}
       <main className="flex min-w-0 flex-1 flex-col">
         {selectedId ? (
-          <MessageView id={selectedId} />
+          <MessageView id={selectedId} userLabels={userLabels} actions={actions} />
         ) : (
           <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
             Select a message to read
           </div>
         )}
       </main>
+
+      <ComposeDialog
+        mode={compose.mode}
+        draft={compose.draft}
+        onClose={() => setCompose((c) => ({ ...c, draft: null }))}
+      />
     </div>
+  );
+}
+
+function NavItem({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      onClick={onClick}
+      className={cn(
+        "flex w-full items-center gap-3 rounded-md px-2 py-1.5 text-sm transition-colors",
+        active ? "bg-sidebar-accent font-medium" : "text-muted-foreground hover:bg-sidebar-accent/50",
+      )}
+    >
+      {children}
+    </button>
   );
 }
 
 function SyncIndicator({ sync }: { sync: SyncStatus | null }) {
   if (sync?.state === "syncing") {
     return (
-      <span className="text-xs text-muted-foreground">
+      <span className="shrink-0 text-xs text-muted-foreground">
         {sync.total > 0 ? `Syncing ${sync.done}/${sync.total}` : "Syncing…"}
       </span>
     );
@@ -275,7 +437,7 @@ function SyncIndicator({ sync }: { sync: SyncStatus | null }) {
     return (
       <Tooltip>
         <TooltipTrigger asChild>
-          <span className="flex items-center gap-1 text-xs text-destructive">
+          <span className="flex shrink-0 items-center gap-1 text-xs text-destructive">
             <AlertCircle className="size-3.5" /> Sync failed
           </span>
         </TooltipTrigger>

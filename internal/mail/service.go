@@ -67,6 +67,7 @@ type MailService struct {
 	email    string
 	store    *Store
 	syncer   *syncer
+	syncCtx  context.Context // cancelled on sign-out/shutdown
 	stopSync context.CancelFunc
 	syncDone chan struct{}
 	trigger  chan struct{}
@@ -168,20 +169,6 @@ func (m *MailService) SignOut() error {
 	return deleteToken()
 }
 
-// ListInbox returns a page of INBOX messages from the cache (newest first).
-// limit <= 0 uses the default page size.
-func (m *MailService) ListInbox(cursor string, limit int) (InboxPage, error) {
-	if limit <= 0 {
-		limit = defaultPageSize
-	}
-	limit = min(limit, maxPageSize)
-	msgs, next, err := m.store.ListByLabel("INBOX", cursor, limit)
-	if err != nil {
-		return InboxPage{}, err
-	}
-	return InboxPage{Messages: msgs, NextPageToken: next}, nil
-}
-
 // Search finds cached messages by subject, sender or snippet.
 func (m *MailService) Search(query string) ([]MessageSummary, error) {
 	return m.store.Search(query, searchLimit)
@@ -238,7 +225,7 @@ func (m *MailService) connect(ctx context.Context, cfg *oauth2.Config, tok *oaut
 
 	m.mu.Lock()
 	m.gm, m.email, m.syncer = gm, profile.EmailAddress, s
-	m.stopSync, m.syncDone, m.trigger = cancel, done, trigger
+	m.syncCtx, m.stopSync, m.syncDone, m.trigger = loopCtx, cancel, done, trigger
 	m.mu.Unlock()
 
 	go func() {
@@ -251,7 +238,7 @@ func (m *MailService) connect(ctx context.Context, cfg *oauth2.Config, tok *oaut
 func (m *MailService) stopSyncLoop() {
 	m.mu.Lock()
 	cancel, done := m.stopSync, m.syncDone
-	m.stopSync, m.syncDone, m.trigger = nil, nil, nil
+	m.syncCtx, m.stopSync, m.syncDone, m.trigger = nil, nil, nil, nil
 	m.mu.Unlock()
 	if cancel != nil {
 		cancel()

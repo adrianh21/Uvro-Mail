@@ -123,6 +123,9 @@ func (s *syncer) Sync(ctx context.Context) error {
 }
 
 func (s *syncer) syncOnce(ctx context.Context) error {
+	if err := s.syncLabels(ctx); err != nil {
+		return err
+	}
 	hid, ok, err := s.store.getMetaUint(metaHistoryID)
 	if err != nil {
 		return err
@@ -429,4 +432,91 @@ func dedupe(ids []string) []string {
 		}
 	}
 	return out
+}
+
+// syncLabels refreshes the label list (1 quota unit) and notifies on change.
+func (s *syncer) syncLabels(ctx context.Context) error {
+	if err := s.limiter.Wait(ctx); err != nil {
+		return err
+	}
+	resp, err := withRetry(ctx, s.gm.Users.Labels.List("me").Context(ctx).Do)
+	if err != nil {
+		return fmt.Errorf("list labels: %w", err)
+	}
+	labels := make([]Label, 0, len(resp.Labels))
+	for _, l := range resp.Labels {
+		lbl := Label{ID: l.Id, Name: l.Name, Type: l.Type}
+		if l.Color != nil {
+			lbl.Background, lbl.TextColor = l.Color.BackgroundColor, l.Color.TextColor
+		}
+		labels = append(labels, lbl)
+	}
+	changed, err := s.store.ReplaceLabels(labels)
+	if err != nil {
+		return err
+	}
+	if changed && s.onChange != nil {
+		s.onChange()
+	}
+	return nil
+}
+
+// backfillLimit is how many messages are downloaded the first time a view
+// other than the inbox is opened.
+const backfillLimit = 500
+
+// Backfill makes sure a view (label id or ViewAllMail) has its most recent
+// messages cached. It runs once per view per cache; incremental sync keeps
+// it current afterwards.
+func (s *syncer) Backfill(ctx context.Context, view string) error {
+	s.run.Lock()
+	defer s.run.Unlock()
+
+	key := "backfill:" + view
+	if _, done, err := s.store.getMeta(key); err != nil || done {
+		return err
+	}
+	if _, synced, err := s.store.getMetaUint(metaHistoryID); err != nil || !synced {
+		return err // the first full sync will run; backfill afterwards
+	}
+	label := view
+	if view == ViewAllMail {
+		label = ""
+	}
+	ids, err := s.listIDs(ctx, label, backfillLimit)
+	if err != nil {
+		return err
+	}
+	have, err := s.store.ExistingIDs(ids)
+	if err != nil {
+		return err
+	}
+	var missing []string
+	for _, id := range ids {
+		if !have[id] {
+			missing = append(missing, id)
+		}
+	}
+	err = s.fetchAndStore(ctx, missing, "backfill")
+	s.setStatus(func(st *SyncStatus) { st.State, st.Phase, st.Done, st.Total = "idle", "", 0, 0 })
+	if err != nil {
+		return err
+	}
+	if len(missing) > 0 && s.onChange != nil {
+		s.onChange()
+	}
+	return s.store.setMeta(key, "1")
+}
+
+// Refresh re-downloads metadata for specific messages (e.g. after untrash,
+// where Gmail decides which labels come back).
+func (s *syncer) Refresh(ctx context.Context, ids []string) error {
+	if err := s.fetchAndStore(ctx, ids, "refresh"); err != nil {
+		return err
+	}
+	s.setStatus(func(st *SyncStatus) { st.State, st.Phase, st.Done, st.Total = "idle", "", 0, 0 })
+	if s.onChange != nil {
+		s.onChange()
+	}
+	return nil
 }

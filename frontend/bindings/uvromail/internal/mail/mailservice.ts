@@ -16,6 +16,21 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as $models from "./models.js";
 
 /**
+ * Archive removes messages from the inbox.
+ */
+export function Archive(ids: string[] | null): $CancellablePromise<void> {
+    return $Call.ByID(4213085408, ids);
+}
+
+/**
+ * ForwardDraft prepares a forward with the original message's text included.
+ * Attachments are not forwarded yet.
+ */
+export function ForwardDraft(id: string): $CancellablePromise<$models.Draft> {
+    return $Call.ByID(1741340466, id);
+}
+
+/**
  * GetMessage returns a parsed message, from the cache when possible.
  */
 export function GetMessage(id: string): $CancellablePromise<$models.MessageDetail> {
@@ -37,18 +52,35 @@ export function GetSyncStatus(): $CancellablePromise<$models.SyncStatus> {
 }
 
 /**
- * ListInbox returns a page of INBOX messages from the cache (newest first).
- * limit <= 0 uses the default page size.
+ * ListLabels returns all Gmail labels (system and user), from the cache.
  */
-export function ListInbox(cursor: string, limit: number): $CancellablePromise<$models.InboxPage> {
-    return $Call.ByID(2805396502, cursor, limit);
+export function ListLabels(): $CancellablePromise<$models.Label[] | null> {
+    return $Call.ByID(2906959261);
 }
 
 /**
- * MarkRead removes the UNREAD label.
+ * ListMessages returns a page of messages in a view: a label id such as
+ * "INBOX", "STARRED", "SENT", a user label id, or "ALL" for all mail.
+ * Opening a view other than the inbox for the first time downloads its
+ * recent messages in the background.
  */
-export function MarkRead(id: string): $CancellablePromise<void> {
-    return $Call.ByID(4090987623, id);
+export function ListMessages(view: string, cursor: string, limit: number): $CancellablePromise<$models.InboxPage> {
+    return $Call.ByID(3008545618, view, cursor, limit);
+}
+
+/**
+ * ModifyLabels adds and removes labels on messages in Gmail, then updates
+ * the local cache immediately (the next history sync confirms it).
+ */
+export function ModifyLabels(ids: string[] | null, add: string[] | null, remove: string[] | null): $CancellablePromise<void> {
+    return $Call.ByID(2649160423, ids, add, remove);
+}
+
+/**
+ * MoveToInbox puts messages back in the inbox (undo for Archive).
+ */
+export function MoveToInbox(ids: string[] | null): $CancellablePromise<void> {
+    return $Call.ByID(3723222570, ids);
 }
 
 /**
@@ -59,10 +91,39 @@ export function OpenConfigFolder(): $CancellablePromise<void> {
 }
 
 /**
+ * ReplyDraft prepares a reply (or reply-all) with recipients, subject and a
+ * quoted copy of the original filled in.
+ */
+export function ReplyDraft(id: string, replyAll: boolean): $CancellablePromise<$models.Draft> {
+    return $Call.ByID(2935387141, id, replyAll);
+}
+
+/**
  * Search finds cached messages by subject, sender or snippet.
  */
 export function Search(query: string): $CancellablePromise<$models.MessageSummary[] | null> {
     return $Call.ByID(2048964018, query);
+}
+
+/**
+ * Send sends a message from the signed-in account.
+ */
+export function Send(d: $models.Draft): $CancellablePromise<void> {
+    return $Call.ByID(3471648280, d);
+}
+
+/**
+ * SetStarred stars or unstars messages.
+ */
+export function SetStarred(ids: string[] | null, starred: boolean): $CancellablePromise<void> {
+    return $Call.ByID(2493298449, ids, starred);
+}
+
+/**
+ * SetUnread marks messages read or unread.
+ */
+export function SetUnread(ids: string[] | null, unread: boolean): $CancellablePromise<void> {
+    return $Call.ByID(2404318217, ids, unread);
 }
 
 /**
@@ -84,4 +145,19 @@ export function SignOut(): $CancellablePromise<void> {
  */
 export function SyncNow(): $CancellablePromise<void> {
     return $Call.ByID(1225626659);
+}
+
+/**
+ * Trash moves messages to the trash.
+ */
+export function Trash(ids: string[] | null): $CancellablePromise<void> {
+    return $Call.ByID(307875552, ids);
+}
+
+/**
+ * Untrash restores messages from the trash (undo for Trash). Gmail decides
+ * which labels come back, so the messages are re-fetched afterwards.
+ */
+export function Untrash(ids: string[] | null): $CancellablePromise<void> {
+    return $Call.ByID(3342361769, ids);
 }

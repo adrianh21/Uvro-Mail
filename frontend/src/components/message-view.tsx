@@ -1,17 +1,50 @@
 import { useEffect, useState } from "react";
-import { ImageOff, Paperclip, Star } from "lucide-react";
+import {
+  Archive,
+  Forward,
+  ImageOff,
+  Inbox as InboxIcon,
+  MailOpen,
+  Paperclip,
+  Reply,
+  ReplyAll,
+  Star,
+  Tag,
+  Trash2,
+  Undo2,
+} from "lucide-react";
+import { toast } from "sonner";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { EmailFrame } from "@/components/email-frame";
+import type { ComposeMode } from "@/components/compose-dialog";
+import { cn } from "@/lib/utils";
 import { errorMessage, initials } from "@/lib/format";
 import { MailService } from "../../bindings/uvromail/internal/mail";
-import type { MessageDetail } from "../../bindings/uvromail/internal/mail/models";
+import type { Label, MessageDetail } from "../../bindings/uvromail/internal/mail/models";
 
-// Parsed messages are cached for the session so re-opening is instant.
-const cache = new Map<string, MessageDetail>();
+export type MessageActions = {
+  archive: (id: string) => void;
+  moveToInbox: (id: string) => void;
+  trash: (id: string) => void;
+  restore: (id: string) => void;
+  markUnread: (id: string) => void;
+  compose: (mode: ComposeMode, id: string) => void;
+  /** Called after star/label changes succeed so the list can update. */
+  updated: (id: string, change: { starred?: boolean }) => void;
+};
 
 function formatSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
@@ -19,8 +52,12 @@ function formatSize(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function MessageView({ id }: { id: string }) {
-  const [msg, setMsg] = useState<MessageDetail | null>(cache.get(id) ?? null);
+export function MessageView({ id, userLabels, actions }: {
+  id: string;
+  userLabels: Label[];
+  actions: MessageActions;
+}) {
+  const [msg, setMsg] = useState<MessageDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [allowRemote, setAllowRemote] = useState(false);
   const [remoteCount, setRemoteCount] = useState(0);
@@ -29,18 +66,10 @@ export function MessageView({ id }: { id: string }) {
     setAllowRemote(false);
     setRemoteCount(0);
     setError(null);
-    const cached = cache.get(id);
-    setMsg(cached ?? null);
-    if (cached) return;
-
+    setMsg(null);
     let cancelled = false;
     const call = MailService.GetMessage(id);
-    call
-      .then((m) => {
-        cache.set(id, m);
-        if (!cancelled) setMsg(m);
-      })
-      .catch((e) => !cancelled && setError(errorMessage(e)));
+    call.then((m) => !cancelled && setMsg(m)).catch((e) => !cancelled && setError(errorMessage(e)));
     return () => {
       cancelled = true;
       call.cancel?.();
@@ -63,56 +92,198 @@ export function MessageView({ id }: { id: string }) {
     );
   }
 
+  const labels = msg.labels ?? [];
+  const inInbox = labels.includes("INBOX");
+  const inTrash = labels.includes("TRASH");
+
+  async function toggleStar() {
+    if (!msg) return;
+    const starred = !msg.starred;
+    setMsg({ ...msg, starred });
+    try {
+      await MailService.SetStarred([msg.id], starred);
+      actions.updated(msg.id, { starred });
+    } catch (e) {
+      setMsg({ ...msg, starred: !starred });
+      toast.error(errorMessage(e));
+    }
+  }
+
+  async function toggleLabel(labelId: string, on: boolean) {
+    if (!msg) return;
+    const before = msg.labels ?? [];
+    const after = on ? [...before, labelId] : before.filter((l) => l !== labelId);
+    setMsg({ ...msg, labels: after });
+    try {
+      await MailService.ModifyLabels([msg.id], on ? [labelId] : [], on ? [] : [labelId]);
+    } catch (e) {
+      setMsg({ ...msg, labels: before });
+      toast.error(errorMessage(e));
+    }
+  }
+
+  const applied = userLabels.filter((l) => labels.includes(l.id));
+
   return (
-    <ScrollArea className="min-h-0 flex-1">
-      <div className="space-y-4 p-6">
-        <div className="flex items-start gap-2">
-          <h1 className="flex-1 text-xl font-semibold">{msg.subject || "(no subject)"}</h1>
-          {msg.starred && <Star className="mt-1 size-4 fill-yellow-400 text-yellow-400" />}
-        </div>
-
-        <div className="flex items-start gap-3">
-          <Avatar>
-            <AvatarFallback>{initials(msg.fromName)}</AvatarFallback>
-          </Avatar>
-          <div className="min-w-0 flex-1 text-sm">
-            <div>
-              <span className="font-medium">{msg.fromName}</span>{" "}
-              <span className="text-muted-foreground">&lt;{msg.fromEmail}&gt;</span>
-            </div>
-            {msg.to && <div className="truncate text-xs text-muted-foreground">To: {msg.to}</div>}
-            {msg.cc && <div className="truncate text-xs text-muted-foreground">Cc: {msg.cc}</div>}
-          </div>
-          <span className="shrink-0 text-xs text-muted-foreground">{new Date(msg.date).toLocaleString()}</span>
-        </div>
-
-        {remoteCount > 0 && !allowRemote && (
-          <div className="flex items-center gap-3 rounded-md border bg-muted/40 px-3 py-2 text-sm">
-            <ImageOff className="size-4 text-muted-foreground" />
-            <span className="flex-1 text-muted-foreground">Remote images are blocked to prevent tracking.</span>
-            <Button size="sm" variant="outline" onClick={() => setAllowRemote(true)}>
-              Show images
-            </Button>
-          </div>
-        )}
-
-        <EmailFrame html={msg.html} allowRemote={allowRemote} onRemoteCount={setRemoteCount} />
-
-        {msg.attachments && msg.attachments.length > 0 && (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* Toolbar */}
+      <div className="flex h-12 shrink-0 items-center gap-0.5 border-b px-3">
+        <ToolButton label="Reply" onClick={() => actions.compose("reply", msg.id)}>
+          <Reply />
+        </ToolButton>
+        <ToolButton label="Reply all" onClick={() => actions.compose("replyAll", msg.id)}>
+          <ReplyAll />
+        </ToolButton>
+        <ToolButton label="Forward" onClick={() => actions.compose("forward", msg.id)}>
+          <Forward />
+        </ToolButton>
+        <Separator orientation="vertical" className="mx-1 !h-5" />
+        {inTrash ? (
+          <ToolButton label="Restore from trash" onClick={() => actions.restore(msg.id)}>
+            <Undo2 />
+          </ToolButton>
+        ) : (
           <>
-            <Separator />
-            <div className="flex flex-wrap gap-2">
-              {msg.attachments.map((a, i) => (
-                <div key={i} className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm">
-                  <Paperclip className="size-4 text-muted-foreground" />
-                  <span className="max-w-56 truncate">{a.filename || "attachment"}</span>
-                  <span className="text-xs text-muted-foreground">{formatSize(a.size)}</span>
-                </div>
-              ))}
-            </div>
+            {inInbox ? (
+              <ToolButton label="Archive" onClick={() => actions.archive(msg.id)}>
+                <Archive />
+              </ToolButton>
+            ) : (
+              <ToolButton label="Move to inbox" onClick={() => actions.moveToInbox(msg.id)}>
+                <InboxIcon />
+              </ToolButton>
+            )}
+            <ToolButton label="Delete" onClick={() => actions.trash(msg.id)}>
+              <Trash2 />
+            </ToolButton>
           </>
         )}
+        <ToolButton label="Mark as unread" onClick={() => actions.markUnread(msg.id)}>
+          <MailOpen />
+        </ToolButton>
+        <ToolButton label={msg.starred ? "Unstar" : "Star"} onClick={toggleStar}>
+          <Star className={cn(msg.starred && "fill-yellow-400 text-yellow-400")} />
+        </ToolButton>
+        <DropdownMenu>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon-sm" aria-label="Labels">
+                  <Tag />
+                </Button>
+              </DropdownMenuTrigger>
+            </TooltipTrigger>
+            <TooltipContent>Labels</TooltipContent>
+          </Tooltip>
+          <DropdownMenuContent align="start" className="max-h-80 w-56 overflow-y-auto">
+            <DropdownMenuLabel>Labels</DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            {userLabels.length === 0 && (
+              <p className="px-2 py-1.5 text-sm text-muted-foreground">No labels yet. Create them in Gmail.</p>
+            )}
+            {userLabels.map((l) => (
+              <DropdownMenuCheckboxItem
+                key={l.id}
+                checked={labels.includes(l.id)}
+                onCheckedChange={(on) => toggleLabel(l.id, on === true)}
+                onSelect={(e) => e.preventDefault()}
+              >
+                <LabelDot label={l} />
+                <span className="truncate">{l.name}</span>
+              </DropdownMenuCheckboxItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
-    </ScrollArea>
+
+      <ScrollArea className="min-h-0 flex-1">
+        <div className="space-y-4 p-6">
+          <div className="space-y-2">
+            <h1 className="text-xl font-semibold">{msg.subject || "(no subject)"}</h1>
+            {applied.length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {applied.map((l) => (
+                  <span
+                    key={l.id}
+                    className="rounded px-1.5 py-0.5 text-xs"
+                    style={{
+                      background: l.background || "var(--muted)",
+                      color: l.textColor || "var(--muted-foreground)",
+                    }}
+                  >
+                    {l.name}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-start gap-3">
+            <Avatar>
+              <AvatarFallback>{initials(msg.fromName)}</AvatarFallback>
+            </Avatar>
+            <div className="min-w-0 flex-1 text-sm">
+              <div>
+                <span className="font-medium">{msg.fromName}</span>{" "}
+                <span className="text-muted-foreground">&lt;{msg.fromEmail}&gt;</span>
+              </div>
+              {msg.to && <div className="truncate text-xs text-muted-foreground">To: {msg.to}</div>}
+              {msg.cc && <div className="truncate text-xs text-muted-foreground">Cc: {msg.cc}</div>}
+            </div>
+            <span className="shrink-0 text-xs text-muted-foreground">{new Date(msg.date).toLocaleString()}</span>
+          </div>
+
+          {remoteCount > 0 && !allowRemote && (
+            <div className="flex items-center gap-3 rounded-md border bg-muted/40 px-3 py-2 text-sm">
+              <ImageOff className="size-4 text-muted-foreground" />
+              <span className="flex-1 text-muted-foreground">Remote images are blocked to prevent tracking.</span>
+              <Button size="sm" variant="outline" onClick={() => setAllowRemote(true)}>
+                Show images
+              </Button>
+            </div>
+          )}
+
+          <EmailFrame html={msg.html} allowRemote={allowRemote} onRemoteCount={setRemoteCount} />
+
+          {msg.attachments && msg.attachments.length > 0 && (
+            <>
+              <Separator />
+              <div className="flex flex-wrap gap-2">
+                {msg.attachments.map((a, i) => (
+                  <div key={i} className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm">
+                    <Paperclip className="size-4 text-muted-foreground" />
+                    <span className="max-w-56 truncate">{a.filename || "attachment"}</span>
+                    <span className="text-xs text-muted-foreground">{formatSize(a.size)}</span>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      </ScrollArea>
+    </div>
+  );
+}
+
+export function LabelDot({ label }: { label: Label }) {
+  return (
+    <span
+      className="size-2.5 shrink-0 rounded-full border border-foreground/20"
+      style={{ background: label.background || "transparent" }}
+      aria-hidden="true"
+    />
+  );
+}
+
+function ToolButton({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button variant="ghost" size="icon-sm" onClick={onClick} aria-label={label}>
+          {children}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
   );
 }
