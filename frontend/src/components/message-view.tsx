@@ -1,9 +1,11 @@
 import { useEffect, useState, type RefObject } from "react";
 import {
   Archive,
+  Download,
   Forward,
   ImageOff,
   Inbox as InboxIcon,
+  Loader2,
   MailOpen,
   Paperclip,
   Reply,
@@ -72,10 +74,12 @@ export function MessageView({ id, userLabels, actions, handle }: {
   const [allowRemote, setAllowRemote] = useState(false);
   const [remoteCount, setRemoteCount] = useState(0);
   const [showSummary, setShowSummary] = useState(false);
+  const [saving, setSaving] = useState<Set<number>>(new Set());
   if (handle) handle.current = null; // set again below once the message has loaded
 
   useEffect(() => {
     setShowSummary(false);
+    setSaving(new Set());
     setAllowRemote(false);
     setRemoteCount(0);
     setError(null);
@@ -132,6 +136,32 @@ export function MessageView({ id, userLabels, actions, handle }: {
     } catch (e) {
       setMsg({ ...msg, labels: before });
       toast.error(errorMessage(e));
+    }
+  }
+
+  async function saveAttachment(index: number, name: string) {
+    if (!msg) return;
+    setSaving((s) => new Set(s).add(index));
+    try {
+      const path = await MailService.SaveAttachment(msg.id, index);
+      if (path) {
+        toast(`Saved ${name}`, {
+          action: {
+            label: "Show in folder",
+            onClick: () => {
+              MailService.ShowSavedFile(path).catch((e) => toast.error(errorMessage(e)));
+            },
+          },
+        });
+      }
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setSaving((s) => {
+        const next = new Set(s);
+        next.delete(index);
+        return next;
+      });
     }
   }
 
@@ -281,11 +311,23 @@ export function MessageView({ id, userLabels, actions, handle }: {
               <Separator />
               <div className="flex flex-wrap gap-2">
                 {msg.attachments.map((a, i) => (
-                  <div key={i} className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm">
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => saveAttachment(i, a.filename || "attachment")}
+                    disabled={saving.has(i)}
+                    title={`Save ${a.filename || "attachment"}…`}
+                    className="group flex items-center gap-2 rounded-md border px-3 py-2 text-left text-sm transition-colors hover:bg-accent disabled:opacity-60"
+                  >
                     <Paperclip className="size-4 text-muted-foreground" />
                     <span className="max-w-56 truncate">{a.filename || "attachment"}</span>
                     <span className="text-xs text-muted-foreground">{formatSize(a.size)}</span>
-                  </div>
+                    {saving.has(i) ? (
+                      <Loader2 className="size-4 animate-spin text-muted-foreground" />
+                    ) : (
+                      <Download className="size-4 text-muted-foreground group-hover:text-foreground" />
+                    )}
+                  </button>
                 ))}
               </div>
             </>

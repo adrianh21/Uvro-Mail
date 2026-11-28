@@ -37,6 +37,7 @@ TS bindings in `frontend/bindings` are regenerated from the Go services on every
 | `internal/mail/store.go` | SQLite cache (`%LOCALAPPDATA%\UvroMail\mail.db`): messages, labels, bodies, FTS5 search |
 | `internal/mail/sync.go` | Background sync: resumable first sync, then `history.list` every 30s; rate-limited with retries |
 | `internal/mail/actions.go` | Archive, trash/restore, star, read/unread, labels; view listing + first-open backfill |
+| `internal/mail/attachments.go` | Save attachments via the native Save dialog (sanitized file names; files are never opened or run) |
 | `internal/mail/compose.go` | Send (HTML + text, attachments up to 25 MB, media upload), Gmail drafts (save/open/send/discard), reply/reply-all/forward with threading headers |
 | `frontend/src/components/compose-dialog.tsx` | Compose dialog: attachments (button or drag-and-drop), draft autosave, Ctrl+Enter to send |
 | `frontend/src/components/rich-editor.tsx` | Tiptap rich-text editor + plain-text conversion |

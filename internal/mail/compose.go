@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"mime"
 	"net/http"
 	netmail "net/mail"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -364,21 +366,9 @@ func (m *MailService) ReplyDraft(ctx context.Context, id string, replyAll bool) 
 // ForwardDraft prepares a forward that includes the original text and its
 // attachments.
 func (m *MailService) ForwardDraft(ctx context.Context, id string) (Draft, error) {
-	gm, err := m.client()
-	if err != nil {
-		return Draft{}, err
-	}
-	msg, err := gm.Users.Messages.Get("me", id).Format("raw").Context(ctx).Do()
+	msg, env, err := m.fetchEnvelope(ctx, id)
 	if err != nil {
 		return Draft{}, fmt.Errorf("load original message: %w", err)
-	}
-	raw, err := decodeBase64URL(msg.Raw)
-	if err != nil {
-		return Draft{}, err
-	}
-	env, err := enmime.ReadEnvelope(bytes.NewReader(raw))
-	if err != nil {
-		return Draft{}, err
 	}
 	orig := buildDetail(msg, env)
 
@@ -403,18 +393,36 @@ func (m *MailService) ForwardDraft(ctx context.Context, id string) (Draft, error
 	}, nil
 }
 
+// envelopeAttachments returns a message's attachments plus its inline images
+// (pictures embedded in the body with cid: links). The forward's body is
+// rebuilt from the plain text, so inline images travel as attachments
+// instead of being lost.
 func envelopeAttachments(env *enmime.Envelope) []DraftAttachment {
 	out := []DraftAttachment{}
-	for _, p := range env.Attachments {
-		name := p.FileName
-		if name == "" {
-			name = "attachment"
-		}
+	add := func(p *enmime.Part, name string) {
 		out = append(out, DraftAttachment{
 			Filename:    name,
 			ContentType: p.ContentType,
 			Data:        base64.StdEncoding.EncodeToString(p.Content),
 		})
+	}
+	for i, p := range env.Attachments {
+		add(p, safeFilename(p.FileName, p.ContentType, i))
+	}
+	n := 0
+	for _, p := range slices.Concat(env.Inlines, env.OtherParts) {
+		if !strings.HasPrefix(p.ContentType, "image/") || len(p.Content) == 0 {
+			continue
+		}
+		n++
+		name := p.FileName
+		if name == "" {
+			name = fmt.Sprintf("image-%d", n)
+			if exts, _ := mime.ExtensionsByType(p.ContentType); len(exts) > 0 {
+				name += exts[0]
+			}
+		}
+		add(p, safeFilename(name, p.ContentType, n-1))
 	}
 	return out
 }

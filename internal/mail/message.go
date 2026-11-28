@@ -1,10 +1,8 @@
 package mail
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
-	"fmt"
 	"html"
 	"log"
 	netmail "net/mail"
@@ -18,7 +16,8 @@ import (
 // Inline (cid:) images larger than this, in total, are left out of the HTML.
 const maxInlineImageBytes = 8 << 20
 
-// Attachment describes a file attached to a message (download comes later).
+// Attachment describes a file attached to a message; its position in
+// MessageDetail.Attachments is the index SaveAttachment takes.
 type Attachment struct {
 	Filename    string `json:"filename"`
 	ContentType string `json:"contentType"`
@@ -66,21 +65,9 @@ func (m *MailService) GetMessage(ctx context.Context, id string) (MessageDetail,
 
 // fetchMessage downloads one message and parses its MIME structure.
 func (m *MailService) fetchMessage(ctx context.Context, id string) (MessageDetail, error) {
-	gm, err := m.client()
+	msg, env, err := m.fetchEnvelope(ctx, id)
 	if err != nil {
 		return MessageDetail{}, err
-	}
-	msg, err := gm.Users.Messages.Get("me", id).Format("raw").Context(ctx).Do()
-	if err != nil {
-		return MessageDetail{}, fmt.Errorf("get message: %w", err)
-	}
-	raw, err := decodeBase64URL(msg.Raw)
-	if err != nil {
-		return MessageDetail{}, fmt.Errorf("decode message: %w", err)
-	}
-	env, err := enmime.ReadEnvelope(bytes.NewReader(raw))
-	if err != nil {
-		return MessageDetail{}, fmt.Errorf("parse message: %w", err)
 	}
 	return buildDetail(msg, env), nil
 }

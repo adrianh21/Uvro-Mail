@@ -75,7 +75,8 @@ type MailService struct {
 	syncDone chan struct{}
 	trigger  chan struct{}
 
-	aiOpts []aopt.RequestOption // test hook: extra Claude client options (base URL)
+	aiOpts     []aopt.RequestOption              // test hook: extra Claude client options (base URL)
+	choosePath func(name string) (string, error) // test hook: replaces the Save dialog
 }
 
 func NewService() *MailService { return &MailService{} }

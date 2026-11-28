@@ -176,6 +176,15 @@ export function ReplyDraft(id: string, replyAll: boolean): $CancellablePromise<$
 }
 
 /**
+ * SaveAttachment downloads attachment number index of a message and writes
+ * it where the user chooses in a Save dialog. It returns the saved path, or
+ * "" if the dialog was cancelled. Attachments are never opened or run.
+ */
+export function SaveAttachment(messageID: string, index: number): $CancellablePromise<string> {
+    return $Call.ByID(2946723378, messageID, index);
+}
+
+/**
  * SaveDraft creates or updates a Gmail draft and returns its draft id.
  * Drafts may be incomplete (no recipients or subject).
  */
@@ -218,6 +227,13 @@ export function SetStarred(ids: string[], starred: boolean): $CancellablePromise
  */
 export function SetUnread(ids: string[], unread: boolean): $CancellablePromise<void> {
     return $Call.ByID(2404318217, ids, unread);
+}
+
+/**
+ * ShowSavedFile opens the folder containing a file saved by SaveAttachment.
+ */
+export function ShowSavedFile(path: string): $CancellablePromise<void> {
+    return $Call.ByID(2064985916, path);
 }
 
 /**

@@ -34,7 +34,8 @@ export class AIStatus {
 }
 
 /**
- * Attachment describes a file attached to a message (download comes later).
+ * Attachment describes a file attached to a message; its position in
+ * MessageDetail.Attachments is the index SaveAttachment takes.
  */
 export class Attachment {
     "filename": string;
