@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Archive, Inbox as InboxIcon, Loader2, LogOut, Mail, RefreshCw, Send, Star } from "lucide-react";
+import { Archive, Inbox as InboxIcon, Loader2, LogOut, RefreshCw, Send, Star } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
@@ -8,6 +8,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { errorMessage, formatMailDate } from "@/lib/format";
 import { MessageView } from "@/components/message-view";
+import { Logo } from "@/components/logo";
 import { MailService } from "../../bindings/uvromail/internal/mail";
 import type { MessageSummary } from "../../bindings/uvromail/internal/mail/models";
 
@@ -75,9 +76,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
       {/* Sidebar */}
       <aside className="flex w-56 shrink-0 flex-col border-r bg-sidebar p-3">
         <div className="flex items-center gap-2 px-2 py-2">
-          <div className="flex size-7 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-            <Mail className="size-4" />
-          </div>
+          <Logo className="size-7" />
           <span className="font-semibold">Uvro Mail</span>
         </div>
         <nav className="mt-4 space-y-0.5">

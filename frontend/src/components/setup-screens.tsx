@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { FolderOpen, Loader2, Mail, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Logo } from "@/components/logo";
 import { MailService } from "../../bindings/uvromail/internal/mail";
 import type { Status } from "../../bindings/uvromail/internal/mail/models";
 import { errorMessage } from "@/lib/format";
@@ -10,9 +11,7 @@ function Shell({ children }: { children: React.ReactNode }) {
     <div className="flex h-screen items-center justify-center bg-background p-8 text-foreground">
       <div className="w-full max-w-lg space-y-6">
         <div className="flex items-center gap-3">
-          <div className="flex size-10 items-center justify-center rounded-xl bg-primary text-primary-foreground">
-            <Mail className="size-5" />
-          </div>
+          <Logo className="size-10" />
           <h1 className="text-2xl font-semibold tracking-tight">Uvro Mail</h1>
         </div>
         {children}
