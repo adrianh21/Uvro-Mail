@@ -9,7 +9,7 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Create } from "@wailsio/runtime";
+import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wailsio/runtime";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -21,9 +21,7 @@ import * as $models from "./models.js";
  * window opens with it so the user can edit before sending.
  */
 export function AIReplyDraft(id: string, replyAll: boolean, instructions: string): $CancellablePromise<$models.Draft> {
-    return $Call.ByID(2302921311, id, replyAll, instructions).then(($result: any) => {
-        return $$createType0($result);
-    });
+    return $Call.ByID(2302921311, id, replyAll, instructions);
 }
 
 /**
@@ -31,16 +29,14 @@ export function AIReplyDraft(id: string, replyAll: boolean, instructions: string
  * turns it into keyword searches over the local cache, then ranks the
  * candidates by relevance. Only subjects, senders and previews are sent.
  */
-export function AISearch(question: string): $CancellablePromise<$models.SearchResult[]> {
-    return $Call.ByID(2006883812, question).then(($result: any) => {
-        return $$createType2($result);
-    });
+export function AISearch(question: string): $CancellablePromise<$models.SearchResult[] | null> {
+    return $Call.ByID(2006883812, question);
 }
 
 /**
  * Archive removes messages from the inbox.
  */
-export function Archive(ids: string[]): $CancellablePromise<void> {
+export function Archive(ids: string[] | null): $CancellablePromise<void> {
     return $Call.ByID(4213085408, ids);
 }
 
@@ -62,7 +58,7 @@ export function DiscardDraft(draftID: string): $CancellablePromise<void> {
  * DiscardDraftMessages deletes the drafts behind messages listed in the
  * Drafts view. Drafts are deleted permanently (Gmail has no draft trash).
  */
-export function DiscardDraftMessages(messageIDs: string[]): $CancellablePromise<void> {
+export function DiscardDraftMessages(messageIDs: string[] | null): $CancellablePromise<void> {
     return $Call.ByID(545774407, messageIDs);
 }
 
@@ -71,54 +67,42 @@ export function DiscardDraftMessages(messageIDs: string[]): $CancellablePromise<
  * attachments.
  */
 export function ForwardDraft(id: string): $CancellablePromise<$models.Draft> {
-    return $Call.ByID(1741340466, id).then(($result: any) => {
-        return $$createType0($result);
-    });
+    return $Call.ByID(1741340466, id);
 }
 
 /**
  * GetAIStatus reports whether an Anthropic API key is saved.
  */
 export function GetAIStatus(): $CancellablePromise<$models.AIStatus> {
-    return $Call.ByID(2385728894).then(($result: any) => {
-        return $$createType3($result);
-    });
+    return $Call.ByID(2385728894);
 }
 
 /**
  * GetMessage returns a parsed message, from the cache when possible.
  */
 export function GetMessage(id: string): $CancellablePromise<$models.MessageDetail> {
-    return $Call.ByID(1692376245, id).then(($result: any) => {
-        return $$createType4($result);
-    });
+    return $Call.ByID(1692376245, id);
 }
 
 /**
  * GetStatus reports whether credentials exist and whether we're signed in.
  */
 export function GetStatus(): $CancellablePromise<$models.Status> {
-    return $Call.ByID(964708632).then(($result: any) => {
-        return $$createType5($result);
-    });
+    return $Call.ByID(964708632);
 }
 
 /**
  * GetSyncStatus returns the current sync state.
  */
 export function GetSyncStatus(): $CancellablePromise<$models.SyncStatus> {
-    return $Call.ByID(4253817183).then(($result: any) => {
-        return $$createType6($result);
-    });
+    return $Call.ByID(4253817183);
 }
 
 /**
  * ListLabels returns all Gmail labels (system and user), from the cache.
  */
-export function ListLabels(): $CancellablePromise<$models.Label[]> {
-    return $Call.ByID(2906959261).then(($result: any) => {
-        return $$createType8($result);
-    });
+export function ListLabels(): $CancellablePromise<$models.Label[] | null> {
+    return $Call.ByID(2906959261);
 }
 
 /**
@@ -128,23 +112,21 @@ export function ListLabels(): $CancellablePromise<$models.Label[]> {
  * recent messages in the background.
  */
 export function ListMessages(view: string, cursor: string, limit: number): $CancellablePromise<$models.InboxPage> {
-    return $Call.ByID(3008545618, view, cursor, limit).then(($result: any) => {
-        return $$createType9($result);
-    });
+    return $Call.ByID(3008545618, view, cursor, limit);
 }
 
 /**
  * ModifyLabels adds and removes labels on messages in Gmail, then updates
  * the local cache immediately (the next history sync confirms it).
  */
-export function ModifyLabels(ids: string[], add: string[], remove: string[]): $CancellablePromise<void> {
+export function ModifyLabels(ids: string[] | null, add: string[] | null, remove: string[] | null): $CancellablePromise<void> {
     return $Call.ByID(2649160423, ids, add, remove);
 }
 
 /**
  * MoveToInbox puts messages back in the inbox (undo for Archive).
  */
-export function MoveToInbox(ids: string[]): $CancellablePromise<void> {
+export function MoveToInbox(ids: string[] | null): $CancellablePromise<void> {
     return $Call.ByID(3723222570, ids);
 }
 
@@ -160,9 +142,7 @@ export function OpenConfigFolder(): $CancellablePromise<void> {
  * in the Drafts view) so it can be edited.
  */
 export function OpenDraft(messageID: string): $CancellablePromise<$models.Draft> {
-    return $Call.ByID(2696537377, messageID).then(($result: any) => {
-        return $$createType0($result);
-    });
+    return $Call.ByID(2696537377, messageID);
 }
 
 /**
@@ -170,9 +150,7 @@ export function OpenDraft(messageID: string): $CancellablePromise<$models.Draft>
  * threading headers and a quoted copy of the original filled in.
  */
 export function ReplyDraft(id: string, replyAll: boolean): $CancellablePromise<$models.Draft> {
-    return $Call.ByID(2935387141, id, replyAll).then(($result: any) => {
-        return $$createType0($result);
-    });
+    return $Call.ByID(2935387141, id, replyAll);
 }
 
 /**
@@ -195,10 +173,8 @@ export function SaveDraft(d: $models.Draft): $CancellablePromise<string> {
 /**
  * Search finds cached messages by subject, sender or snippet.
  */
-export function Search(query: string): $CancellablePromise<$models.MessageSummary[]> {
-    return $Call.ByID(2048964018, query).then(($result: any) => {
-        return $$createType11($result);
-    });
+export function Search(query: string): $CancellablePromise<$models.MessageSummary[] | null> {
+    return $Call.ByID(2048964018, query);
 }
 
 /**
@@ -218,14 +194,14 @@ export function SetAIKey(key: string): $CancellablePromise<void> {
 /**
  * SetStarred stars or unstars messages.
  */
-export function SetStarred(ids: string[], starred: boolean): $CancellablePromise<void> {
+export function SetStarred(ids: string[] | null, starred: boolean): $CancellablePromise<void> {
     return $Call.ByID(2493298449, ids, starred);
 }
 
 /**
  * SetUnread marks messages read or unread.
  */
-export function SetUnread(ids: string[], unread: boolean): $CancellablePromise<void> {
+export function SetUnread(ids: string[] | null, unread: boolean): $CancellablePromise<void> {
     return $Call.ByID(2404318217, ids, unread);
 }
 
@@ -240,9 +216,7 @@ export function ShowSavedFile(path: string): $CancellablePromise<void> {
  * SignIn opens the system browser for Google sign-in and waits for consent.
  */
 export function SignIn(): $CancellablePromise<$models.Status> {
-    return $Call.ByID(1138460076).then(($result: any) => {
-        return $$createType5($result);
-    });
+    return $Call.ByID(1138460076);
 }
 
 /**
@@ -256,9 +230,7 @@ export function SignOut(): $CancellablePromise<void> {
  * Summarize returns a short AI summary of a message, cached after the first call.
  */
 export function Summarize(id: string, refresh: boolean): $CancellablePromise<$models.Summary> {
-    return $Call.ByID(3400454387, id, refresh).then(($result: any) => {
-        return $$createType12($result);
-    });
+    return $Call.ByID(3400454387, id, refresh);
 }
 
 /**
@@ -271,7 +243,7 @@ export function SyncNow(): $CancellablePromise<void> {
 /**
  * Trash moves messages to the trash.
  */
-export function Trash(ids: string[]): $CancellablePromise<void> {
+export function Trash(ids: string[] | null): $CancellablePromise<void> {
     return $Call.ByID(307875552, ids);
 }
 
@@ -279,33 +251,14 @@ export function Trash(ids: string[]): $CancellablePromise<void> {
  * Triage sorts recent inbox messages into categories and suggests an action
  * for each. Results are cached per message, so only new mail is sent.
  */
-export function Triage(): $CancellablePromise<$models.TriageItem[]> {
-    return $Call.ByID(3769916434).then(($result: any) => {
-        return $$createType14($result);
-    });
+export function Triage(): $CancellablePromise<$models.TriageItem[] | null> {
+    return $Call.ByID(3769916434);
 }
 
 /**
  * Untrash restores messages from the trash (undo for Trash). Gmail decides
  * which labels come back, so the messages are re-fetched afterwards.
  */
-export function Untrash(ids: string[]): $CancellablePromise<void> {
+export function Untrash(ids: string[] | null): $CancellablePromise<void> {
     return $Call.ByID(3342361769, ids);
 }
-
-// Private type creation functions
-const $$createType0 = $models.Draft.createFrom;
-const $$createType1 = $models.SearchResult.createFrom;
-const $$createType2 = $Create.Array($$createType1);
-const $$createType3 = $models.AIStatus.createFrom;
-const $$createType4 = $models.MessageDetail.createFrom;
-const $$createType5 = $models.Status.createFrom;
-const $$createType6 = $models.SyncStatus.createFrom;
-const $$createType7 = $models.Label.createFrom;
-const $$createType8 = $Create.Array($$createType7);
-const $$createType9 = $models.InboxPage.createFrom;
-const $$createType10 = $models.MessageSummary.createFrom;
-const $$createType11 = $Create.Array($$createType10);
-const $$createType12 = $models.Summary.createFrom;
-const $$createType13 = $models.TriageItem.createFrom;
-const $$createType14 = $Create.Array($$createType13);

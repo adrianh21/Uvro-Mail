@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net/http"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -23,10 +26,26 @@ const (
 
 	pollInterval = 30 * time.Second
 
-	// messages.get costs 5 quota units; Gmail allows 250 units/sec per user.
-	// 40 req/s = 200 units/s leaves headroom for interactive calls.
-	requestsPerSecond = 40
-	fetchConcurrency  = 8
+	// Gmail meters each user in quota units: 6,000 units per minute by
+	// default (100/s). The sync loop spends at most 80% of that, so reading,
+	// sending and actions in the UI still have room.
+	quotaUnitsPerSecond = 80
+	quotaBurst          = 100
+	fetchConcurrency    = 8
+
+	// Quota cost of each Gmail call the syncer makes.
+	costMessagesGet  = 5
+	costMessagesList = 5
+	costHistoryList  = 2
+	costLabelsList   = 1
+)
+
+// Rate-limit retries back off from retryBase, doubling up to retryMax, for
+// about two minutes in total: enough to outlast Gmail's per-minute window.
+var (
+	retryBase     = 2 * time.Second
+	retryMax      = 30 * time.Second
+	retryAttempts = 7
 )
 
 // SyncStatus is pushed to the frontend as the "sync:status" event.
@@ -57,7 +76,7 @@ func newSyncer(gm *gmail.Service, store *Store, onStatus func(SyncStatus), onCha
 	s := &syncer{
 		gm:       gm,
 		store:    store,
-		limiter:  rate.NewLimiter(requestsPerSecond, requestsPerSecond),
+		limiter:  rate.NewLimiter(quotaUnitsPerSecond, quotaBurst),
 		onStatus: onStatus,
 		onChange: onChange,
 	}
@@ -203,7 +222,7 @@ func (s *syncer) listIDs(ctx context.Context, label string, limit int) ([]string
 	var ids []string
 	pageToken := ""
 	for len(ids) < limit {
-		if err := s.limiter.Wait(ctx); err != nil {
+		if err := s.limiter.WaitN(ctx, costMessagesList); err != nil {
 			return nil, err
 		}
 		call := s.gm.Users.Messages.List("me").MaxResults(int64(min(500, limit-len(ids)))).Context(ctx)
@@ -236,7 +255,7 @@ func (s *syncer) incrementalSync(ctx context.Context, hid uint64) error {
 		pageToken string
 	)
 	for {
-		if err := s.limiter.Wait(ctx); err != nil {
+		if err := s.limiter.WaitN(ctx, costHistoryList); err != nil {
 			return err
 		}
 		call := s.gm.Users.History.List("me").StartHistoryId(hid).
@@ -352,7 +371,7 @@ func (s *syncer) fetchAndStore(ctx context.Context, ids []string, phase string) 
 	g.SetLimit(fetchConcurrency)
 	for _, id := range ids {
 		g.Go(func() error {
-			if err := s.limiter.Wait(gctx); err != nil {
+			if err := s.limiter.WaitN(gctx, costMessagesGet); err != nil {
 				return err
 			}
 			msg, err := withRetry(gctx, s.gm.Users.Messages.Get("me", id).
@@ -382,21 +401,41 @@ func (s *syncer) fetchAndStore(ctx context.Context, ids []string, phase string) 
 	return nil
 }
 
-// withRetry retries rate-limit and server errors with exponential backoff.
+// withRetry retries rate-limit and server errors with exponential backoff
+// (jittered, so parallel fetches don't retry in lockstep), honouring a
+// Retry-After header when Gmail sends one.
 func withRetry[T any](ctx context.Context, do func(...googleapi.CallOption) (T, error)) (T, error) {
-	delay := 500 * time.Millisecond
-	for attempt := 0; ; attempt++ {
+	delay := retryBase
+	for attempt := 1; ; attempt++ {
 		v, err := do()
-		if err == nil || attempt >= 4 || !isRetryable(err) {
+		if err == nil || attempt >= retryAttempts || !isRetryable(err) {
 			return v, err
+		}
+		wait := retryAfter(err)
+		if wait <= 0 {
+			// 75–125% of the current delay.
+			wait = delay*3/4 + time.Duration(rand.Int64N(int64(delay)/2+1))
 		}
 		select {
 		case <-ctx.Done():
 			return v, ctx.Err()
-		case <-time.After(delay):
+		case <-time.After(wait):
 		}
-		delay *= 2
+		delay = min(delay*2, retryMax)
 	}
+}
+
+// retryAfter returns the server's requested wait, capped at retryMax, or 0.
+func retryAfter(err error) time.Duration {
+	var gerr *googleapi.Error
+	if !errors.As(err, &gerr) || gerr.Header == nil {
+		return 0
+	}
+	secs, convErr := strconv.Atoi(strings.TrimSpace(gerr.Header.Get("Retry-After")))
+	if convErr != nil || secs <= 0 {
+		return 0
+	}
+	return min(time.Duration(secs)*time.Second, retryMax)
 }
 
 func isRetryable(err error) bool {
@@ -436,7 +475,7 @@ func dedupe(ids []string) []string {
 
 // syncLabels refreshes the label list (1 quota unit) and notifies on change.
 func (s *syncer) syncLabels(ctx context.Context) error {
-	if err := s.limiter.Wait(ctx); err != nil {
+	if err := s.limiter.WaitN(ctx, costLabelsList); err != nil {
 		return err
 	}
 	resp, err := withRetry(ctx, s.gm.Users.Labels.List("me").Context(ctx).Do)
