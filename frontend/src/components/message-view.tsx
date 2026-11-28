@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import {
   Archive,
   Forward,
@@ -46,21 +46,26 @@ export type MessageActions = {
   updated: (id: string, change: { starred?: boolean }) => void;
 };
 
+/** Lets keyboard shortcuts act on the open message through its own state. */
+export type MessageViewHandle = { id: string; toggleStar: () => void };
+
 function formatSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function MessageView({ id, userLabels, actions }: {
+export function MessageView({ id, userLabels, actions, handle }: {
   id: string;
   userLabels: Label[];
   actions: MessageActions;
+  handle?: RefObject<MessageViewHandle | null>;
 }) {
   const [msg, setMsg] = useState<MessageDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [allowRemote, setAllowRemote] = useState(false);
   const [remoteCount, setRemoteCount] = useState(0);
+  if (handle) handle.current = null; // set again below once the message has loaded
 
   useEffect(() => {
     setAllowRemote(false);
@@ -121,6 +126,8 @@ export function MessageView({ id, userLabels, actions }: {
       toast.error(errorMessage(e));
     }
   }
+
+  if (handle) handle.current = { id: msg.id, toggleStar };
 
   const applied = userLabels.filter((l) => labels.includes(l.id));
 

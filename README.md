@@ -40,7 +40,8 @@ TS bindings in `frontend/bindings` are regenerated from the Go services on every
 | `internal/mail/compose.go` | Send (HTML + text, attachments up to 25 MB, media upload), Gmail drafts (save/open/send/discard), reply/reply-all/forward with threading headers |
 | `frontend/src/components/compose-dialog.tsx` | Compose dialog: attachments (button or drag-and-drop), draft autosave, Ctrl+Enter to send |
 | `frontend/src/components/rich-editor.tsx` | Tiptap rich-text editor + plain-text conversion |
-| `frontend/src/components/inbox.tsx` | Sidebar, message list with multi-select + bulk actions, reading pane |
+| `frontend/src/components/inbox.tsx` | Sidebar, virtualized message list (loads more as you scroll) with multi-select + bulk actions, reading pane, keyboard shortcuts |
+| `frontend/src/lib/shortcuts.ts` | Gmail-style shortcut dispatcher (`j`/`k`, `e`, `#`, `s`, `g i`, …); press `?` in the app for the full list |
 | `frontend/src/components/email-frame.tsx` | Safe email renderer: DOMPurify + sandboxed iframe + CSP, remote images opt-in |
 
 ## Roadmap
@@ -49,5 +50,5 @@ TS bindings in `frontend/bindings` are regenerated from the Go services on every
 2. ~~Full message view: MIME parsing (`enmime`), sandboxed iframe + DOMPurify, remote images blocked by default~~
 3. ~~SQLite cache (`modernc.org/sqlite` + FTS5) and incremental sync via `history.list`~~
 4. ~~Actions: archive, star, read/unread, labels, compose/reply/send with proper threading headers~~
-5. Keyboard shortcuts, virtualized list
+5. ~~Keyboard shortcuts, virtualized list~~
 6. AI features: summaries, triage, reply drafts, semantic search (confirm any AI-initiated action)

@@ -20,7 +20,7 @@ import (
 
 const (
 	defaultPageSize = 50
-	maxPageSize     = 500
+	maxPageSize     = 5000 // the list reloads every loaded row after a sync
 	searchLimit     = 100
 
 	EventSyncStatus  = "sync:status"

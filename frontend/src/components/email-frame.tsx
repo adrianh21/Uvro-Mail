@@ -99,6 +99,23 @@ export function EmailFrame({ html, allowRemote, onRemoteCount }: {
       observer = new ResizeObserver(measure);
       observer.observe(d.body);
 
+      // Keystrokes inside the frame never reach the app window; re-dispatch
+      // them on the iframe element so keyboard shortcuts keep working.
+      d.addEventListener("keydown", (e) => {
+        const copy = new KeyboardEvent("keydown", {
+          key: e.key,
+          code: e.code,
+          ctrlKey: e.ctrlKey,
+          shiftKey: e.shiftKey,
+          altKey: e.altKey,
+          metaKey: e.metaKey,
+          repeat: e.repeat,
+          bubbles: true,
+          cancelable: true,
+        });
+        if (!iframe.dispatchEvent(copy)) e.preventDefault();
+      });
+
       d.addEventListener("click", (e) => {
         const a = (e.target as Element | null)?.closest?.("a[href]");
         if (!a) return;

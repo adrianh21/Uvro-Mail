@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Events } from "@wailsio/runtime";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   AlertCircle,
   Archive,
   FileText,
   Inbox as InboxIcon,
+  Keyboard,
   Loader2,
   LogOut,
   Mail,
@@ -39,8 +41,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { errorMessage, formatMailDate } from "@/lib/format";
-import { LabelDot, MessageView, type MessageActions } from "@/components/message-view";
+import { useShortcuts, type ShortcutMap } from "@/lib/shortcuts";
+import { LabelDot, MessageView, type MessageActions, type MessageViewHandle } from "@/components/message-view";
 import { ComposeDialog, EMPTY_DRAFT, type ComposeMode } from "@/components/compose-dialog";
+import { ShortcutsDialog } from "@/components/shortcuts-dialog";
 import { Logo } from "@/components/logo";
 import { MailService } from "../../bindings/uvromail/internal/mail";
 import type { Draft, Label, MessageSummary, SyncStatus } from "../../bindings/uvromail/internal/mail/models";
@@ -57,6 +61,7 @@ const SYSTEM_VIEWS = [
 ];
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const isDraft = (m: MessageSummary) => !!m.labels?.includes("DRAFT") && !m.labels?.includes("SENT");
 
 export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => void }) {
   const [view, setView] = useState("INBOX");
@@ -72,12 +77,21 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<MessageSummary[] | null>(null);
   const [compose, setCompose] = useState<{ mode: ComposeMode; draft: Draft | null }>({ mode: "new", draft: null });
+  const [helpOpen, setHelpOpen] = useState(false);
 
   const viewRef = useRef(view);
   const countRef = useRef(PAGE_SIZE); // rows to keep when reloading after a sync
   const queryRef = useRef("");
   const reloadSeq = useRef(0);
   const anchor = useRef<number | null>(null); // for shift-click ranges
+  const loadingMoreRef = useRef(false);
+  const lastUndo = useRef<{ run: () => void; toastId: string | number } | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const viewHandle = useRef<MessageViewHandle | null>(null);
+  // The open message, readable before React re-renders (fast key repeat).
+  const cursor = useRef<string | null>(null);
+  cursor.current = selectedId;
 
   useEffect(() => {
     countRef.current = Math.max(PAGE_SIZE, messages.length);
@@ -139,6 +153,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     setSelectedId(null);
     setChecked(new Set());
     anchor.current = null;
+    scrollRef.current?.scrollTo({ top: 0 });
     reload();
   }, [view, reload]);
 
@@ -169,30 +184,44 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     });
   }, [list]);
 
-  // Escape clears the selection (outside text fields and dialogs).
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      const t = e.target as HTMLElement;
-      if (e.key !== "Escape" || t.closest("input, textarea, [contenteditable], [role=dialog], [role=menu]")) return;
-      setChecked(new Set());
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
   async function loadMore() {
-    if (!nextPage) return;
+    if (!nextPage || loadingMoreRef.current) return;
+    loadingMoreRef.current = true;
     setLoadingMore(true);
+    const forView = view;
+    const seq = reloadSeq.current;
     try {
-      const page = await MailService.ListMessages(view, nextPage, PAGE_SIZE);
-      setMessages((m) => [...m, ...(page.messages ?? [])]);
+      const page = await MailService.ListMessages(forView, nextPage, PAGE_SIZE);
+      // Drop the page if the view changed or a reload replaced the list meanwhile.
+      if (viewRef.current !== forView || reloadSeq.current !== seq) return;
+      setMessages((m) => {
+        const have = new Set(m.map((x) => x.id));
+        return [...m, ...(page.messages ?? []).filter((x) => !have.has(x.id))];
+      });
       setNextPage(page.nextPageToken);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
+      loadingMoreRef.current = false;
       setLoadingMore(false);
     }
   }
+
+  // Only the rows on screen are rendered; more pages load as you near the end.
+  const virtualizer = useVirtualizer({
+    count: list.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => 84,
+    overscan: 10,
+    getItemKey: (i) => list[i].id,
+  });
+  const virtualRows = virtualizer.getVirtualItems();
+  const lastVisible = virtualRows.length ? virtualRows[virtualRows.length - 1].index : -1;
+  useEffect(() => {
+    if (!searching && loaded && nextPage && lastVisible >= list.length - 15) loadMore();
+    // loadMore reads the latest state itself; re-run only when these change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastVisible, list.length, nextPage, loaded, searching]);
 
   function patch(ids: string[], change: (m: MessageSummary) => Partial<MessageSummary>) {
     const set = new Set(ids);
@@ -201,8 +230,10 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     setResults((r) => (r ? update(r) : r));
   }
 
+  /** Opens a message: drafts go to the editor, everything else to the reading pane. */
   async function openMessage(m: MessageSummary) {
-    if (m.labels?.includes("DRAFT") && !m.labels?.includes("SENT")) {
+    if (isDraft(m)) {
+      setSelectedId(m.id);
       try {
         setCompose({ mode: "draft", draft: await MailService.OpenDraft(m.id) });
       } catch (e) {
@@ -210,8 +241,14 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
       }
       return;
     }
+    select(m);
+  }
+
+  /** Shows a message in the reading pane (drafts are shown read-only). */
+  function select(m: MessageSummary, markRead = true) {
+    cursor.current = m.id;
     setSelectedId(m.id);
-    if (m.unread) {
+    if (markRead && m.unread) {
       patch([m.id], () => ({ unread: false }));
       MailService.SetUnread([m.id], false).catch((e) => {
         patch([m.id], () => ({ unread: true }));
@@ -228,7 +265,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
       const after = list.slice(idx + 1).find((m) => !gone.has(m.id));
       const before = list.slice(0, idx).reverse().find((m) => !gone.has(m.id));
       const next = ids.length === 1 ? (after ?? before) : undefined;
-      if (next) openMessage(next);
+      if (next) select(next);
       else setSelectedId(null);
     }
     const drop = (l: MessageSummary[]) => l.filter((x) => !gone.has(x.id));
@@ -248,14 +285,15 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     setChecked(new Set());
     try {
       await opts.run();
-      toast(opts.message, {
-        action: {
-          label: "Undo",
-          onClick: () => {
-            opts.undo().catch((e) => toast.error(errorMessage(e)));
-          },
-        },
+      const undo = () => {
+        lastUndo.current = null;
+        opts.undo().catch((e) => toast.error(errorMessage(e)));
+      };
+      const toastId = toast(opts.message, {
+        description: "Press Z to undo",
+        action: { label: "Undo", onClick: undo },
       });
+      lastUndo.current = { run: undo, toastId };
     } catch (e) {
       toast.error(errorMessage(e));
       reload();
@@ -398,6 +436,108 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   const downloading = syncing && (sync?.phase === "initial" || sync?.phase === "backfill");
   const checkedIds = list.filter((m) => checked.has(m.id)).map((m) => m.id);
 
+  const newCompose = () => setCompose({ mode: "new", draft: { ...EMPTY_DRAFT } });
+
+  /** Moves the cursor (the open message) up or down; `extend` also checks rows. */
+  function move(delta: number, extend = false) {
+    if (list.length === 0) return;
+    const cur = list.findIndex((m) => m.id === cursor.current);
+    const next = cur < 0 ? 0 : Math.min(list.length - 1, Math.max(0, cur + delta));
+    if (extend) {
+      setChecked((prev) => {
+        const s = new Set(prev);
+        if (cur >= 0) s.add(list[cur].id);
+        s.add(list[next].id);
+        return s;
+      });
+    }
+    anchor.current = next;
+    if (next !== cur) select(list[next], !extend);
+    virtualizer.scrollToIndex(next, { align: "auto" });
+  }
+
+  /** Selected messages, or the open one when nothing is checked. */
+  const targets = () => (checkedIds.length > 0 ? checkedIds : selectedId ? [selectedId] : []);
+  const onTargets = (fn: (ids: string[], msgs: MessageSummary[]) => boolean | void) => () => {
+    const ids = targets();
+    if (ids.length === 0) return false;
+    return fn(ids, list.filter((m) => ids.includes(m.id)));
+  };
+  const onOpen = (fn: (id: string) => void) => () => {
+    if (!selectedId) return false;
+    fn(selectedId);
+  };
+  const remove = onTargets((ids) => {
+    if (view === "DRAFT") bulk.discardDrafts(ids);
+    else if (view === "TRASH") return false; // no permanent delete
+    else bulk.trash(ids);
+  });
+
+  const shortcuts: ShortcutMap = {
+    j: () => move(1),
+    ArrowDown: () => move(1),
+    k: () => move(-1),
+    ArrowUp: () => move(-1),
+    "shift+j": () => move(1, true),
+    "shift+ArrowDown": () => move(1, true),
+    "shift+k": () => move(-1, true),
+    "shift+ArrowUp": () => move(-1, true),
+    Enter: () => {
+      const m = list.find((x) => x.id === selectedId);
+      if (!m || !isDraft(m)) return false;
+      openMessage(m);
+    },
+    x: () => {
+      const i = list.findIndex((m) => m.id === selectedId);
+      if (i < 0) return false;
+      toggleCheck(i, { shiftKey: false });
+    },
+    "ctrl+a": () => {
+      if (list.length === 0) return false;
+      setChecked(new Set(list.map((m) => m.id)));
+    },
+    Escape: () => {
+      if (checked.size === 0) return false;
+      setChecked(new Set());
+    },
+    "/": () => {
+      searchRef.current?.focus();
+      searchRef.current?.select();
+    },
+    c: newCompose,
+    r: onOpen((id) => actions.compose("reply", id)),
+    a: onOpen((id) => actions.compose("replyAll", id)),
+    f: onOpen((id) => actions.compose("forward", id)),
+    e: onTargets((ids, msgs) => {
+      if (view === "TRASH" || view === "DRAFT") return false;
+      if (view !== "INBOX" && !msgs.some((m) => m.labels?.includes("INBOX"))) return false;
+      bulk.archive(ids);
+    }),
+    "#": remove,
+    Delete: remove,
+    s: onTargets((ids, msgs) => {
+      if (view === "DRAFT") return false;
+      const h = viewHandle.current;
+      if (checkedIds.length === 0 && h && h.id === selectedId) h.toggleStar();
+      else bulk.setStarred(ids, !msgs.every((m) => m.starred));
+    }),
+    "shift+i": onTargets((ids) => bulk.setUnread(ids, false)),
+    "shift+u": onTargets((ids) => bulk.setUnread(ids, true)),
+    z: () => {
+      const u = lastUndo.current;
+      if (!u) return false;
+      toast.dismiss(u.toastId);
+      u.run();
+    },
+    "?": () => setHelpOpen(true),
+    "g i": () => switchView("INBOX"),
+    "g s": () => switchView("STARRED"),
+    "g t": () => switchView("SENT"),
+    "g d": () => switchView("DRAFT"),
+    "g a": () => switchView("ALL"),
+  };
+  useShortcuts(shortcuts, compose.draft === null && !helpOpen);
+
   return (
     <div className="flex h-screen bg-background text-foreground">
       {/* Sidebar */}
@@ -406,7 +546,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
           <Logo className="size-7" />
           <span className="font-semibold">Uvro Mail</span>
         </div>
-        <Button className="mt-3" onClick={() => setCompose({ mode: "new", draft: { ...EMPTY_DRAFT } })}>
+        <Button className="mt-3" onClick={newCompose}>
           <PenSquare /> Compose
         </Button>
         <ScrollArea className="mt-3 min-h-0 flex-1">
@@ -438,6 +578,14 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
             <span className="flex-1 truncate text-xs text-muted-foreground" title={email}>
               {email}
             </span>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button variant="ghost" size="icon-sm" onClick={() => setHelpOpen(true)} aria-label="Keyboard shortcuts">
+                  <Keyboard />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Keyboard shortcuts (?)</TooltipContent>
+            </Tooltip>
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button variant="ghost" size="icon-sm" onClick={onSignOut} aria-label="Sign out">
@@ -488,10 +636,21 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
         <div className="relative border-b p-2">
           <SearchIcon className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
+            ref={searchRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => e.key === "Escape" && setQuery("")}
-            placeholder="Search mail"
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                if (query) setQuery("");
+                else e.currentTarget.blur();
+              } else if (e.key === "Enter" || e.key === "ArrowDown") {
+                // Jump from the search box into the results.
+                e.preventDefault();
+                e.currentTarget.blur();
+                if (list.length > 0) move(1);
+              }
+            }}
+            placeholder="Search mail  ( / )"
             className="pl-8"
             aria-label="Search mail"
           />
@@ -499,7 +658,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
 
         {error && <p className="m-3 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
 
-        <ScrollArea className="min-h-0 flex-1">
+        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
           {!loaded && !searching ? (
             <ListSkeleton />
           ) : list.length === 0 ? (
@@ -513,34 +672,37 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
                     : "Nothing here."}
             </p>
           ) : (
-            <ul>
-              {list.map((m, i) => (
-                <MessageRow
-                  key={m.id}
-                  msg={m}
-                  selected={m.id === selectedId}
-                  checked={checked.has(m.id)}
-                  onClick={(e) => onRowClick(i, e)}
-                  onCheck={(e) => toggleCheck(i, e)}
-                />
-              ))}
+            <ul className="relative" style={{ height: virtualizer.getTotalSize() }}>
+              {virtualRows.map((row) => {
+                const m = list[row.index];
+                return (
+                  <MessageRow
+                    key={row.key}
+                    index={row.index}
+                    measureRef={virtualizer.measureElement}
+                    top={row.start}
+                    msg={m}
+                    selected={m.id === selectedId}
+                    checked={checked.has(m.id)}
+                    onClick={(e) => onRowClick(row.index, e)}
+                    onCheck={(e) => toggleCheck(row.index, e)}
+                  />
+                );
+              })}
             </ul>
           )}
-          {!searching && nextPage && loaded && (
-            <div className="p-3">
-              <Button variant="outline" className="w-full" onClick={loadMore} disabled={loadingMore}>
-                {loadingMore && <Loader2 className="animate-spin" />}
-                Load more
-              </Button>
+          {loadingMore && (
+            <div className="flex items-center justify-center gap-2 p-3 text-xs text-muted-foreground">
+              <Loader2 className="size-3.5 animate-spin" /> Loading more…
             </div>
           )}
-        </ScrollArea>
+        </div>
       </section>
 
       {/* Reading pane */}
       <main className="flex min-w-0 flex-1 flex-col">
         {selectedId ? (
-          <MessageView id={selectedId} userLabels={userLabels} actions={actions} />
+          <MessageView id={selectedId} userLabels={userLabels} actions={actions} handle={viewHandle} />
         ) : (
           <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
             {checkedIds.length > 0 ? `${plural(checkedIds.length, "message")} selected` : "Select a message to read"}
@@ -553,6 +715,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
         draft={compose.draft}
         onClose={() => setCompose((c) => ({ ...c, draft: null }))}
       />
+      <ShortcutsDialog open={helpOpen} onOpenChange={setHelpOpen} />
     </div>
   );
 }
@@ -730,20 +893,28 @@ function SyncIndicator({ sync }: { sync: SyncStatus | null }) {
   return null;
 }
 
-function MessageRow({ msg, selected, checked, onClick, onCheck }: {
+function MessageRow({ index, measureRef, top, msg, selected, checked, onClick, onCheck }: {
+  index: number;
+  measureRef: (el: HTMLElement | null) => void;
+  top: number;
   msg: MessageSummary;
   selected: boolean;
   checked: boolean;
   onClick: (e: React.MouseEvent) => void;
   onCheck: (e: { shiftKey: boolean }) => void;
 }) {
-  const isDraft = msg.labels?.includes("DRAFT") && !msg.labels?.includes("SENT");
+  const draft = isDraft(msg);
   return (
     <li
+      ref={measureRef}
+      data-index={index}
+      style={{ transform: `translateY(${top}px)` }}
+      aria-current={selected || undefined}
       className={cn(
-        "group flex items-start gap-2 border-b pl-3 transition-colors hover:bg-accent/50",
+        "group absolute top-0 left-0 flex w-full items-start gap-2 border-b pl-3 transition-colors hover:bg-accent/50",
         selected && "bg-accent",
         checked && "bg-primary/10 hover:bg-primary/15",
+        selected && "shadow-[inset_2px_0_0_var(--primary)]",
       )}
     >
       <Checkbox
@@ -759,7 +930,7 @@ function MessageRow({ msg, selected, checked, onClick, onCheck }: {
         <div className="flex items-center gap-2">
           {msg.unread && <span className="size-2 shrink-0 rounded-full bg-blue-500" aria-label="Unread" />}
           <span className={cn("flex-1 truncate text-sm", msg.unread ? "font-semibold" : "text-foreground/80")}>
-            {isDraft ? <span className="text-destructive">Draft</span> : msg.fromName}
+            {draft ? <span className="text-destructive">Draft</span> : msg.fromName}
           </span>
           {msg.starred && <Star className="size-3.5 fill-yellow-400 text-yellow-400" />}
           <span className="shrink-0 text-xs text-muted-foreground">{formatMailDate(msg.date)}</span>
