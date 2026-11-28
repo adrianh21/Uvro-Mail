@@ -355,3 +355,67 @@ func TestAISearch(t *testing.T) {
 		t.Fatalf("empty search: %v, %v, requests = %d", res, err, fc.count())
 	}
 }
+
+func TestComposeAI(t *testing.T) {
+	m := &MailService{}
+	fc := withClaude(t, m, func(system, prompt string) (string, string) {
+		return mustJSON(ComposeAIResult{Text: "  Hi Bob,\n\nFriday works.  ", Subject: "Friday"}), ""
+	})
+	ctx := context.Background()
+
+	got, err := m.ComposeAI(ctx, ComposeAIRequest{Action: "write", Instructions: "tell bob friday works", To: "bob@example.com",
+		Context: "> original <b>quoted</b> email"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Text != "Hi Bob,\n\nFriday works." || got.Subject != "Friday" {
+		t.Fatalf("write = %+v", got)
+	}
+	req, _ := fc.last()
+	system, prompt := requestText(req)
+	if !strings.Contains(prompt, "<instructions>tell bob friday works</instructions>") ||
+		!strings.Contains(prompt, "<to>bob@example.com</to>") ||
+		!strings.Contains(prompt, "<context>\n&gt; original &lt;b&gt;quoted&lt;/b&gt; email\n</context>") ||
+		!strings.Contains(system, untrustedNote) {
+		t.Errorf("prompt = %q", prompt)
+	}
+	if req["output_config"].(map[string]any)["effort"] != "medium" {
+		t.Errorf("effort = %v", req["output_config"])
+	}
+
+	// Rewrites never change the subject; proofreading runs at low effort.
+	got, err = m.ComposeAI(ctx, ComposeAIRequest{Action: "proofread", Text: "teh plan", Subject: "Plan"})
+	if err != nil || got.Subject != "" {
+		t.Fatalf("proofread = %+v, %v", got, err)
+	}
+	req, _ = fc.last()
+	if _, prompt := requestText(req); !strings.Contains(prompt, "<text>\nteh plan\n</text>") {
+		t.Errorf("proofread prompt = %q", prompt)
+	}
+	if req["output_config"].(map[string]any)["effort"] != "low" {
+		t.Errorf("proofread effort = %v", req["output_config"])
+	}
+
+	before := fc.count()
+	for name, bad := range map[string]ComposeAIRequest{
+		"write without instructions":  {Action: "write"},
+		"rewrite without text":        {Action: "shorter"},
+		"custom rewrite without asks": {Action: "rewrite", Text: "x"},
+		"unknown action":              {Action: "translate-to-klingon", Text: "x"},
+		"too much text":               {Action: "shorter", Text: strings.Repeat("a", maxComposeChars+1)},
+	} {
+		if _, err := m.ComposeAI(ctx, bad); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+	if fc.count() != before {
+		t.Errorf("invalid requests reached the API (%d calls)", fc.count()-before)
+	}
+
+	fc.mu.Lock()
+	fc.reply = func(string, string) (string, string) { return mustJSON(ComposeAIResult{Text: "  "}), "" }
+	fc.mu.Unlock()
+	if _, err := m.ComposeAI(ctx, ComposeAIRequest{Action: "friendly", Text: "Send it."}); err == nil {
+		t.Error("expected an error for an empty answer")
+	}
+}

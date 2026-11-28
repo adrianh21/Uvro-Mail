@@ -8,6 +8,7 @@ import {
   Loader2,
   MailOpen,
   Paperclip,
+  PenSquare,
   Reply,
   ReplyAll,
   Sparkles,
@@ -50,6 +51,8 @@ export type MessageActions = {
   aiReply: (id: string) => void;
   /** Returns false (and opens AI settings) when AI isn't set up. */
   requireAI: () => boolean;
+  editDraft: (id: string) => void;
+  discardDraft: (id: string) => void;
   /** Called after star/label changes succeed so the list can update. */
   updated: (id: string, change: { starred?: boolean }) => void;
 };
@@ -112,6 +115,7 @@ export function MessageView({ id, userLabels, actions, handle }: {
   const labels = msg.labels ?? [];
   const inInbox = labels.includes("INBOX");
   const inTrash = labels.includes("TRASH");
+  const isDraft = labels.includes("DRAFT") && !labels.includes("SENT");
 
   async function toggleStar() {
     if (!msg) return;
@@ -176,6 +180,18 @@ export function MessageView({ id, userLabels, actions, handle }: {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* Toolbar */}
+      {isDraft ? (
+        <div className="flex h-12 shrink-0 items-center gap-2 border-b px-3">
+          <Button size="sm" onClick={() => actions.editDraft(msg.id)}>
+            <PenSquare /> Edit draft
+          </Button>
+          <span className="text-xs text-muted-foreground">or press Enter, or double-click it in the list</span>
+          <ToolButton label="Discard draft" onClick={() => actions.discardDraft(msg.id)}>
+            <Trash2 />
+          </ToolButton>
+          <span className="ml-auto rounded bg-destructive/15 px-1.5 py-0.5 text-xs font-medium text-destructive">Draft</span>
+        </div>
+      ) : (
       <div className="flex h-12 shrink-0 items-center gap-0.5 border-b px-3">
         <ToolButton label="Reply" onClick={() => actions.compose("reply", msg.id)}>
           <Reply />
@@ -254,6 +270,7 @@ export function MessageView({ id, userLabels, actions, handle }: {
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+      )}
 
       <ScrollArea className="min-h-0 flex-1">
         <div className="space-y-4 p-6">

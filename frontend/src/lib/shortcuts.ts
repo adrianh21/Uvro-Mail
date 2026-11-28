@@ -86,7 +86,7 @@ export const SHORTCUT_HELP: { group: string; items: [keys: string, description: 
     items: [
       ["j / ↓", "Next message"],
       ["k / ↑", "Previous message"],
-      ["Enter", "Open (drafts open in the editor)"],
+      ["Enter", "Edit the selected draft"],
       ["/", "Search"],
       ["g then i", "Go to Inbox"],
       ["g then s", "Go to Starred"],

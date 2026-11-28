@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { RichEditor, editorPlainText } from "@/components/rich-editor";
+import { ComposeAssist } from "@/components/ai";
 import { cn } from "@/lib/utils";
 import { errorMessage } from "@/lib/format";
 import { MailService } from "../../bindings/uvromail/internal/mail";
@@ -69,11 +70,14 @@ function readFile(file: File): Promise<DraftAttachment> {
   });
 }
 
-export function ComposeDialog({ mode, draft, onClose }: {
+export function ComposeDialog({ mode, draft, onClose, aiReady, onNeedAI }: {
   mode: ComposeMode;
   draft: Draft | null; // null = closed
   onClose: () => void;
+  aiReady: boolean;
+  onNeedAI: () => void;
 }) {
+  const [aiPanel, setAIPanel] = useState<"write" | "rewrite" | null>(null);
   const [d, setD] = useState<EditDraft>(EMPTY_DRAFT);
   const [showCcBcc, setShowCcBcc] = useState(false);
   const [sending, setSending] = useState(false);
@@ -108,6 +112,7 @@ export function ComposeDialog({ mode, draft, onClose }: {
     setShowCcBcc(Boolean(initial.cc || initial.bcc));
     setError(null);
     setSending(false);
+    setAIPanel(null);
     setSaveState(initial.draftId ? "saved" : "idle");
     setSession((s) => s + 1);
     // Fallback for when Radix skips its open auto-focus (e.g. reopening
@@ -282,6 +287,13 @@ export function ComposeDialog({ mode, draft, onClose }: {
           e.preventDefault();
           focusInitial();
         }}
+        onEscapeKeyDown={(e) => {
+          // Esc closes the AI prompt first, then the window.
+          if (aiPanel) {
+            e.preventDefault();
+            setAIPanel(null);
+          }
+        }}
         onKeyDown={(e) => {
           if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
             e.preventDefault();
@@ -368,7 +380,7 @@ export function ComposeDialog({ mode, draft, onClose }: {
 
         {error && <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button onClick={send} disabled={sending}>
             {sending ? <Loader2 className="animate-spin" /> : <Send />}
             Send
@@ -381,6 +393,19 @@ export function ComposeDialog({ mode, draft, onClose }: {
             </TooltipTrigger>
             <TooltipContent>Attach files (or drop them here)</TooltipContent>
           </Tooltip>
+          <ComposeAssist
+            editor={() => editorRef.current}
+            to={[d.to, d.cc].filter(Boolean).join(", ")}
+            subject={d.subject}
+            onSubject={(subject) => {
+              setD((prev) => ({ ...prev, subject }));
+              changed();
+            }}
+            aiReady={aiReady}
+            onNeedAI={onNeedAI}
+            panel={aiPanel}
+            setPanel={setAIPanel}
+          />
           <input
             ref={fileRef}
             type="file"

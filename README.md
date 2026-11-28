@@ -42,8 +42,8 @@ TS bindings in `frontend/bindings` are regenerated from the Go services on every
 | `frontend/src/components/compose-dialog.tsx` | Compose dialog: attachments (button or drag-and-drop), draft autosave, Ctrl+Enter to send |
 | `frontend/src/components/rich-editor.tsx` | Tiptap rich-text editor + plain-text conversion |
 | `frontend/src/components/inbox.tsx` | Sidebar, virtualized message list (loads more as you scroll) with multi-select + bulk actions, reading pane, keyboard shortcuts |
-| `internal/mail/ai.go` | AI with your Anthropic API key (Claude Opus 5.5): summaries, reply drafts, inbox triage, natural-language search; results cached in SQLite |
-| `frontend/src/components/ai.tsx` | AI settings, summary card, AI reply dialog, triage dialog (suggestions only run when you apply them) |
+| `internal/mail/ai.go` | AI with your Anthropic API key (Claude Opus 5.5): summaries, reply drafts, writing help in compose (write / rewrite / proofread), inbox triage, natural-language search; results cached in SQLite |
+| `frontend/src/components/ai.tsx` | AI settings, summary card, AI reply dialog, compose AI menu, triage dialog (suggestions only run when you apply them) |
 | `frontend/src/lib/shortcuts.ts` | Gmail-style shortcut dispatcher (`j`/`k`, `e`, `#`, `s`, `g i`, …); press `?` in the app for the full list |
 | `frontend/src/components/email-frame.tsx` | Safe email renderer: DOMPurify + sandboxed iframe + CSP, remote images opt-in |
 

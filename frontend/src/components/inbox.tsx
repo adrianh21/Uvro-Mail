@@ -256,18 +256,19 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     );
   }
 
-  /** Opens a message: drafts go to the editor, everything else to the reading pane. */
-  async function openMessage(m: MessageSummary) {
-    if (isDraft(m)) {
-      setSelectedId(m.id);
-      try {
-        setCompose({ mode: "draft", draft: await MailService.OpenDraft(m.id) });
-      } catch (e) {
-        toast.error(errorMessage(e));
-      }
-      return;
-    }
+  /** Opens a message in the reading pane (drafts too, read-only). */
+  function openMessage(m: MessageSummary) {
     select(m);
+  }
+
+  /** Opens a draft in the editor. */
+  async function editDraft(id: string) {
+    setSelectedId(id);
+    try {
+      setCompose({ mode: "draft", draft: await MailService.OpenDraft(id) });
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
   }
 
   /** Shows a message in the reading pane (drafts are shown read-only). */
@@ -452,6 +453,8 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
 
   const actions: MessageActions = {
     requireAI,
+    editDraft: (id) => editDraft(id),
+    discardDraft: (id) => bulk.discardDrafts([id]),
     aiReply: (id) => {
       if (requireAI()) setAIReplyFor(id);
     },
@@ -566,7 +569,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     Enter: () => {
       const m = list.find((x) => x.id === selectedId);
       if (!m || !isDraft(m)) return false;
-      openMessage(m);
+      editDraft(m.id);
     },
     x: () => {
       const i = list.findIndex((m) => m.id === selectedId);
@@ -815,6 +818,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
                     selected={m.id === selectedId}
                     checked={checked.has(m.id)}
                     onClick={(e) => onRowClick(row.index, e)}
+                    onDoubleClick={isDraft(m) ? () => editDraft(m.id) : undefined}
                     onCheck={(e) => toggleCheck(row.index, e)}
                   />
                 );
@@ -844,6 +848,8 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
         mode={compose.mode}
         draft={compose.draft}
         onClose={() => setCompose((c) => ({ ...c, draft: null }))}
+        aiReady={!!ai?.configured}
+        onNeedAI={() => setAISettingsOpen(true)}
       />
       <ShortcutsDialog open={helpOpen} onOpenChange={setHelpOpen} />
       <AISettingsDialog open={aiSettingsOpen} onOpenChange={setAISettingsOpen} status={ai} onStatus={setAI} />
@@ -1033,7 +1039,7 @@ function SyncIndicator({ sync }: { sync: SyncStatus | null }) {
   return null;
 }
 
-function MessageRow({ index, measureRef, top, msg, note, selected, checked, onClick, onCheck }: {
+function MessageRow({ index, measureRef, top, msg, note, selected, checked, onClick, onDoubleClick, onCheck }: {
   index: number;
   measureRef: (el: HTMLElement | null) => void;
   top: number;
@@ -1042,6 +1048,7 @@ function MessageRow({ index, measureRef, top, msg, note, selected, checked, onCl
   selected: boolean;
   checked: boolean;
   onClick: (e: React.MouseEvent) => void;
+  onDoubleClick?: () => void;
   onCheck: (e: { shiftKey: boolean }) => void;
 }) {
   const draft = isDraft(msg);
@@ -1067,7 +1074,12 @@ function MessageRow({ index, measureRef, top, msg, note, selected, checked, onCl
         }}
         aria-label={`Select message from ${msg.fromName}`}
       />
-      <button onClick={onClick} className="flex min-w-0 flex-1 flex-col gap-0.5 py-3 pr-4 text-left">
+      <button
+        onClick={onClick}
+        onDoubleClick={onDoubleClick}
+        title={onDoubleClick ? "Double-click to edit" : undefined}
+        className="flex min-w-0 flex-1 flex-col gap-0.5 py-3 pr-4 text-left"
+      >
         <div className="flex items-center gap-2">
           {msg.unread && <span className="size-2 shrink-0 rounded-full bg-blue-500" aria-label="Unread" />}
           <span className={cn("flex-1 truncate text-sm", msg.unread ? "font-semibold" : "text-foreground/80")}>

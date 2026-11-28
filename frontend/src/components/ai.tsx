@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { KeyRound, Loader2, RefreshCw, Sparkles, X } from "lucide-react";
+import type { Editor } from "@tiptap/react";
+import { KeyRound, Loader2, PenLine, RefreshCw, Sparkles, Wand2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -11,9 +12,18 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { errorMessage, formatMailDate } from "@/lib/format";
 import { MailService } from "../../bindings/uvromail/internal/mail";
@@ -450,4 +460,214 @@ export function TriageDialog({ open, onOpenChange, onApply, onOpenMessage }: {
 export function CategoryBadge({ category }: { category: string }) {
   const info = CATEGORY_INFO[category] ?? { label: category, className: "bg-muted" };
   return <span className={cn("rounded px-1.5 py-0.5 text-xs font-medium", info.className)}>{info.label}</span>;
+}
+
+/* ------------------------------------------------------------------ */
+/* Writing help in the compose window                                  */
+/* ------------------------------------------------------------------ */
+
+type RewriteAction = "proofread" | "shorter" | "formal" | "friendly";
+
+const REWRITES: { action: RewriteAction; label: string }[] = [
+  { action: "proofread", label: "Fix spelling & grammar" },
+  { action: "shorter", label: "Make shorter" },
+  { action: "formal", label: "More formal" },
+  { action: "friendly", label: "More friendly" },
+];
+
+/** Where the quoted part of a reply or forward starts (top-level node offset). */
+function quoteStart(ed: Editor): number {
+  let cut = ed.state.doc.content.size;
+  let found = false;
+  ed.state.doc.forEach((node, offset) => {
+    if (found) return;
+    const text = node.textContent.trim();
+    if (
+      node.type.name === "blockquote" ||
+      text.startsWith("---------- Forwarded message") ||
+      /^On .+ wrote:$/.test(text)
+    ) {
+      cut = offset;
+      found = true;
+    }
+  });
+  return cut;
+}
+
+function escapeHTML(s: string) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/** Plain text (blank line between paragraphs) as editor HTML. */
+function textToHTML(text: string, inline: boolean) {
+  const paras = text.split(/\n{2,}/).map((p) => escapeHTML(p).replace(/\n/g, "<br>"));
+  return inline && paras.length === 1 ? paras[0] : paras.map((p) => `<p>${p}</p>`).join("");
+}
+
+/**
+ * The AI menu and prompt panel of the compose window. Results only change the
+ * text in the editor (undo with Ctrl+Z); nothing is sent automatically.
+ */
+export function ComposeAssist({ editor, to, subject, onSubject, aiReady, onNeedAI, panel, setPanel }: {
+  editor: () => Editor | null;
+  to: string;
+  subject: string;
+  onSubject: (subject: string) => void;
+  aiReady: boolean;
+  onNeedAI: () => void;
+  panel: "write" | "rewrite" | null;
+  setPanel: (p: "write" | "rewrite" | null) => void;
+}) {
+  const [prompt, setPrompt] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => setPrompt(""), [panel]);
+
+  /** The text an action works on: the selection, else your own text above any quote. */
+  function target(ed: Editor) {
+    const { from, to: end, empty } = ed.state.selection;
+    const size = ed.state.doc.content.size;
+    const cut = quoteStart(ed);
+    if (!empty) {
+      return { from, to: end, selection: true, text: ed.state.doc.textBetween(from, end, "\n\n", "\n"), cut };
+    }
+    return { from: 0, to: cut, selection: false, text: ed.state.doc.textBetween(0, cut, "\n\n", "\n"), cut, size };
+  }
+
+  async function run(action: "write" | "rewrite" | RewriteAction, instructions = "") {
+    if (!aiReady) {
+      onNeedAI();
+      return;
+    }
+    const ed = editor();
+    if (!ed || ed.isDestroyed) return;
+    const t = target(ed);
+    const size = ed.state.doc.content.size;
+    const context = ed.state.doc.textBetween(t.cut, size, "\n\n", "\n");
+    if (action !== "write" && !t.text.trim()) {
+      toast.error("Write or select some text first.");
+      return;
+    }
+    setBusy(true);
+    ed.setEditable(false); // keep positions valid while Claude works
+    try {
+      const res = await MailService.ComposeAI({
+        action,
+        instructions,
+        to,
+        subject,
+        text: action === "write" ? "" : t.text,
+        context,
+      });
+      if (ed.isDestroyed) return;
+      ed.setEditable(true);
+      // "write" fills your empty area, or goes at the cursor / over the selection.
+      let range = { from: t.from, to: t.to };
+      if (action === "write" && !t.selection && t.text.trim() !== "") {
+        const pos = ed.state.selection.from;
+        range = { from: pos, to: pos };
+      }
+      const inline = t.selection && ed.state.doc.resolve(range.from).sameParent(ed.state.doc.resolve(range.to));
+      let html = textToHTML(res.text, inline);
+      // Keep a blank line between your text and the quoted message.
+      if (!t.selection && range.to === t.cut && t.cut < size) html += "<p></p>";
+      ed.chain().focus().insertContentAt(range, html).run();
+      if (action === "write" && res.subject && !subject.trim()) onSubject(res.subject);
+      setPanel(null);
+      toast(action === "write" ? "Draft written" : "Text rewritten", { description: "Press Ctrl+Z to undo" });
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      if (!ed.isDestroyed) ed.setEditable(true);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <DropdownMenu>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="sm" disabled={busy} aria-label="AI writing help">
+                {busy ? <Loader2 className="animate-spin" /> : <Sparkles />} AI
+              </Button>
+            </DropdownMenuTrigger>
+          </TooltipTrigger>
+          <TooltipContent>Write or improve with AI</TooltipContent>
+        </Tooltip>
+        <DropdownMenuContent
+          align="start"
+          className="w-60"
+          // Don't refocus the AI button (its tooltip would then catch the next Esc).
+          onCloseAutoFocus={(e) => e.preventDefault()}
+        >
+          <DropdownMenuItem onSelect={() => (aiReady ? setPanel("write") : onNeedAI())}>
+            <PenLine /> Write with AI…
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+            Rewrite the selection (or all your text)
+          </DropdownMenuLabel>
+          {REWRITES.map((r) => (
+            <DropdownMenuItem key={r.action} onSelect={() => run(r.action)}>
+              <Wand2 /> {r.label}
+            </DropdownMenuItem>
+          ))}
+          <DropdownMenuItem onSelect={() => (aiReady ? setPanel("rewrite") : onNeedAI())}>
+            <Wand2 /> Custom rewrite…
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      {panel && (
+        <form
+          className="order-first basis-full space-y-2 rounded-md border border-primary/30 bg-primary/5 p-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (prompt.trim()) run(panel, prompt);
+          }}
+        >
+          <div className="flex items-center gap-2 text-sm font-medium">
+            <Sparkles className="size-4" />
+            {panel === "write" ? "Write with AI" : "Rewrite with AI"}
+            <Button type="button" variant="ghost" size="icon-sm" className="ml-auto" aria-label="Close" onClick={() => setPanel(null)}>
+              <X />
+            </Button>
+          </div>
+          <Textarea
+            autoFocus
+            rows={2}
+            value={prompt}
+            disabled={busy}
+            onChange={(e) => setPrompt(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                // Enter (or Ctrl+Enter) runs the prompt instead of sending the email.
+                e.preventDefault();
+                e.stopPropagation();
+                if (prompt.trim()) run(panel, prompt);
+              }
+            }}
+            placeholder={
+              panel === "write"
+                ? "What should the email say? e.g. “Ask Sam to move Thursday's call to 3pm.”"
+                : "How should the text change? e.g. “Make it sound more confident.”"
+            }
+          />
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-muted-foreground">
+              {panel === "write"
+                ? "Fills in your message (or inserts at the cursor). Enter to run, Shift+Enter for a new line."
+                : "Applies to the selection, or all your text above any quoted message."}
+            </span>
+            <Button type="submit" size="sm" className="ml-auto" disabled={busy || !prompt.trim()}>
+              {busy ? <Loader2 className="animate-spin" /> : <Sparkles />}
+              {busy ? "Working…" : panel === "write" ? "Write" : "Rewrite"}
+            </Button>
+          </div>
+        </form>
+      )}
+    </>
+  );
 }

@@ -523,3 +523,118 @@ func formatEmail(msg MessageDetail, body string, truncated bool) string {
 	b.WriteString("</email>")
 	return b.String()
 }
+
+// --- writing help in the compose window ---
+
+// ComposeAIRequest asks Claude to write or rewrite text in the compose window.
+type ComposeAIRequest struct {
+	// Action is "write" (new text from Instructions) or a rewrite of Text:
+	// "rewrite" (follow Instructions), "proofread", "shorter", "formal", "friendly".
+	Action       string `json:"action"`
+	Instructions string `json:"instructions"`
+	To           string `json:"to"`
+	Subject      string `json:"subject"`
+	// Text is the user's own text to rewrite (the selection, or everything
+	// above the quoted message). Empty for "write".
+	Text string `json:"text"`
+	// Context is the rest of the message, e.g. the quoted email being
+	// replied to or forwarded. Third-party content: treated as untrusted.
+	Context string `json:"context"`
+}
+
+// ComposeAIResult is plain text (paragraphs separated by blank lines) and,
+// for "write", a suggested subject.
+type ComposeAIResult struct {
+	Text    string `json:"text"`
+	Subject string `json:"subject"`
+}
+
+const maxComposeChars = 20_000
+
+var rewriteGoals = map[string]string{
+	"rewrite":   "Rewrite the text following the user's instructions.",
+	"proofread": "Fix spelling, grammar and punctuation only. Keep the wording, tone and structure; change as little as possible.",
+	"shorter":   "Make the text noticeably shorter and clearer while keeping every fact, request and date.",
+	"formal":    "Make the tone more formal and professional, keeping the meaning.",
+	"friendly":  "Make the tone warmer and friendlier, keeping the meaning and staying natural.",
+}
+
+// ComposeAI writes or rewrites email text. The result only replaces text in
+// the editor; the user reviews it (and can undo) before anything is sent.
+func (m *MailService) ComposeAI(ctx context.Context, req ComposeAIRequest) (ComposeAIResult, error) {
+	if _, err := m.savedAIClient(); err != nil {
+		return ComposeAIResult{}, err
+	}
+	instructions := strings.TrimSpace(truncate(req.Instructions, 2000))
+	text := strings.TrimSpace(req.Text)
+	if len([]rune(text)) > maxComposeChars {
+		return ComposeAIResult{}, errors.New("that's too much text to rewrite at once; select a smaller part")
+	}
+
+	var system string
+	switch {
+	case req.Action == "write":
+		if instructions == "" {
+			return ComposeAIResult{}, errors.New("describe what the email should say")
+		}
+		system = "You write emails on behalf of the user from their instructions in <instructions>. " +
+			"Write only the body as plain text with blank lines between paragraphs: include a greeting if fitting, " +
+			"but no subject line and no signature or name at the end. Don't invent facts, commitments, dates or " +
+			"numbers the user didn't give; leave a clear [placeholder] instead. Write in the language of the instructions " +
+			"unless they ask otherwise. If <context> holds an email being replied to or forwarded, use it for context. " +
+			"subject: a short subject line for the email."
+	case rewriteGoals[req.Action] != "":
+		if text == "" {
+			return ComposeAIResult{}, errors.New("there's no text to rewrite yet")
+		}
+		if req.Action == "rewrite" && instructions == "" {
+			return ComposeAIResult{}, errors.New("say how the text should change")
+		}
+		system = "You edit part of an email the user is writing. " + rewriteGoals[req.Action] + " " +
+			"The text to edit is in <text>; return only its replacement as plain text with blank lines between " +
+			"paragraphs, in the same language. Don't add a subject, greeting or signature that wasn't there, and don't " +
+			"add facts. <context> is the rest of the message, for reference only. subject: always an empty string."
+	default:
+		return ComposeAIResult{}, fmt.Errorf("unknown writing action %q", req.Action)
+	}
+
+	var b strings.Builder
+	if req.To != "" {
+		fmt.Fprintf(&b, "<to>%s</to>\n", html.EscapeString(truncate(req.To, 1000)))
+	}
+	if req.Subject != "" {
+		fmt.Fprintf(&b, "<subject>%s</subject>\n", html.EscapeString(truncate(req.Subject, 500)))
+	}
+	if instructions != "" {
+		fmt.Fprintf(&b, "<instructions>%s</instructions>\n", html.EscapeString(instructions))
+	}
+	if text != "" {
+		fmt.Fprintf(&b, "<text>\n%s\n</text>\n", html.EscapeString(text))
+	}
+	if c := strings.TrimSpace(req.Context); c != "" {
+		r := []rune(c)
+		if len(r) > maxComposeChars {
+			c = string(r[:maxComposeChars]) + "\n[rest omitted]"
+		}
+		fmt.Fprintf(&b, "<context>\n%s\n</context>\n", html.EscapeString(c))
+	}
+
+	effort := anthropic.BetaOutputConfigEffortMedium
+	if req.Action == "proofread" {
+		effort = anthropic.BetaOutputConfigEffortLow
+	}
+	var out ComposeAIResult
+	if err := m.askJSON(ctx, effort, system, b.String(),
+		object(map[string]any{"text": str, "subject": str}), 8000, &out); err != nil {
+		return ComposeAIResult{}, err
+	}
+	out.Text = strings.TrimSpace(out.Text)
+	out.Subject = strings.TrimSpace(out.Subject)
+	if req.Action != "write" {
+		out.Subject = ""
+	}
+	if out.Text == "" {
+		return ComposeAIResult{}, errors.New("Claude returned no text; try rephrasing")
+	}
+	return out, nil
+}
