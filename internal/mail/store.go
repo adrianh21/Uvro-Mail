@@ -15,10 +15,10 @@ import (
 	_ "modernc.org/sqlite" // pure-Go SQLite driver (includes FTS5)
 )
 
-const schemaVersion = 2
+const schemaVersion = 3
 
 // Every statement is idempotent, so applying the schema also migrates
-// older caches (v2 added the labels table).
+// older caches (v2 added the labels table, v3 the AI results cache).
 const schema = `
 CREATE TABLE IF NOT EXISTS labels (
 	id         TEXT PRIMARY KEY,
@@ -27,6 +27,14 @@ CREATE TABLE IF NOT EXISTS labels (
 	background TEXT NOT NULL DEFAULT '',
 	text_color TEXT NOT NULL DEFAULT ''
 );
+
+CREATE TABLE IF NOT EXISTS ai_results (
+	message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+	kind       TEXT NOT NULL,
+	result     TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	PRIMARY KEY (message_id, kind)
+) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS meta (
 	key   TEXT PRIMARY KEY,
@@ -211,6 +219,7 @@ func (s *Store) Reset() error {
 	}
 	defer tx.Rollback()
 	for _, q := range []string{
+		`DELETE FROM ai_results`,
 		`DELETE FROM message_bodies`,
 		`DELETE FROM message_labels`,
 		`DELETE FROM messages`,
@@ -563,4 +572,51 @@ func labelsEqual(a, b []Label) bool {
 		}
 	}
 	return true
+}
+
+// --- AI results ---
+
+// GetAIResults returns cached AI results of one kind (JSON) for the given
+// message ids that have one.
+func (s *Store) GetAIResults(kind string, ids []string) (map[string]string, error) {
+	out := make(map[string]string, len(ids))
+	for _, id := range ids {
+		var result string
+		err := s.db.QueryRow(`SELECT result FROM ai_results WHERE message_id = ? AND kind = ?`, id, kind).Scan(&result)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		out[id] = result
+	}
+	return out, nil
+}
+
+// PutAIResult caches an AI result for a message. Messages that are no longer
+// cached are skipped (the foreign key would reject them).
+func (s *Store) PutAIResult(kind, id, result string) error {
+	_, err := s.db.Exec(`INSERT INTO ai_results(message_id, kind, result, created_at)
+		SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM messages WHERE id = ?)
+		ON CONFLICT(message_id, kind) DO UPDATE SET result = excluded.result, created_at = excluded.created_at`,
+		id, kind, result, time.Now().UnixMilli(), id)
+	return err
+}
+
+// GetSummaries returns cached summaries for message ids.
+func (s *Store) GetSummaries(ids []string) ([]MessageSummary, error) {
+	out := make([]MessageSummary, 0, len(ids))
+	for _, id := range ids {
+		rows, err := s.db.Query(`SELECT `+summaryColumns+` FROM messages m WHERE m.id = ?`, id)
+		if err != nil {
+			return nil, err
+		}
+		got, err := scanSummaries(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, got...)
+	}
+	return out, nil
 }

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	aopt "github.com/anthropics/anthropic-sdk-go/v2/option"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"golang.org/x/oauth2"
 	"google.golang.org/api/gmail/v1"
@@ -73,6 +74,8 @@ type MailService struct {
 	stopSync context.CancelFunc
 	syncDone chan struct{}
 	trigger  chan struct{}
+
+	aiOpts []aopt.RequestOption // test hook: extra Claude client options (base URL)
 }
 
 func NewService() *MailService { return &MailService{} }

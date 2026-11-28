@@ -6,7 +6,8 @@ export {
     MailService
 };
 
-export type {
+export {
+    AIStatus,
     Attachment,
     Draft,
     DraftAttachment,
@@ -14,6 +15,9 @@ export type {
     Label,
     MessageDetail,
     MessageSummary,
+    SearchResult,
     Status,
-    SyncStatus
+    Summary,
+    SyncStatus,
+    TriageItem
 } from "./models.js";

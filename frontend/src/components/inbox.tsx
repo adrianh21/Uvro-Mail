@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Events } from "@wailsio/runtime";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -16,6 +16,7 @@ import {
   RefreshCw,
   Search as SearchIcon,
   Send,
+  Sparkles,
   Star,
   StarOff,
   Tag,
@@ -45,9 +46,17 @@ import { useShortcuts, type ShortcutMap } from "@/lib/shortcuts";
 import { LabelDot, MessageView, type MessageActions, type MessageViewHandle } from "@/components/message-view";
 import { ComposeDialog, EMPTY_DRAFT, type ComposeMode } from "@/components/compose-dialog";
 import { ShortcutsDialog } from "@/components/shortcuts-dialog";
+import { AIReplyDialog, AISettingsDialog, TriageDialog, type TriagePlan } from "@/components/ai";
 import { Logo } from "@/components/logo";
 import { MailService } from "../../bindings/uvromail/internal/mail";
-import type { Draft, Label, MessageSummary, SyncStatus } from "../../bindings/uvromail/internal/mail/models";
+import type {
+  AIStatus,
+  Draft,
+  Label,
+  MessageSummary,
+  SearchResult,
+  SyncStatus,
+} from "../../bindings/uvromail/internal/mail/models";
 
 const PAGE_SIZE = 50;
 
@@ -78,6 +87,13 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   const [results, setResults] = useState<MessageSummary[] | null>(null);
   const [compose, setCompose] = useState<{ mode: ComposeMode; draft: Draft | null }>({ mode: "new", draft: null });
   const [helpOpen, setHelpOpen] = useState(false);
+  const [ai, setAI] = useState<AIStatus | null>(null);
+  const [aiSettingsOpen, setAISettingsOpen] = useState(false);
+  const [aiReplyFor, setAIReplyFor] = useState<string | null>(null);
+  const [triageOpen, setTriageOpen] = useState(false);
+  const [aiMode, setAIMode] = useState(false); // search box asks Claude instead of keyword search
+  const [aiResults, setAIResults] = useState<SearchResult[] | null>(null);
+  const [aiSearching, setAISearching] = useState(false);
 
   const viewRef = useRef(view);
   const countRef = useRef(PAGE_SIZE); // rows to keep when reloading after a sync
@@ -129,6 +145,9 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
 
   // Live updates from the sync engine (and from our own actions).
   useEffect(() => {
+    MailService.GetAIStatus()
+      .then(setAI)
+      .catch(() => {});
     loadLabels();
     MailService.GetSyncStatus().then(setSync);
     const offChanged = Events.On("mail:changed", () => {
@@ -165,14 +184,18 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     anchor.current = null;
     if (!q) {
       setResults(null);
+      setAIResults(null);
       return;
     }
+    if (aiMode) return; // AI search runs on Enter, not on every keystroke
     const timer = setTimeout(() => runSearch(q), 200);
     return () => clearTimeout(timer);
-  }, [query, runSearch]);
+  }, [query, runSearch, aiMode]);
 
-  const searching = results !== null;
-  const list = searching ? results : messages;
+  const searching = results !== null || aiResults !== null;
+  const aiList = useMemo(() => aiResults?.map((r) => r.message) ?? null, [aiResults]);
+  const list = aiList ?? results ?? messages;
+  const aiNotes = useMemo(() => new Map((aiResults ?? []).map((r) => [r.message.id, r.reason])), [aiResults]);
 
   // Drop checks for rows that disappeared (e.g. after a sync).
   useEffect(() => {
@@ -228,6 +251,9 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     const update = (l: MessageSummary[]) => l.map((x) => (set.has(x.id) ? { ...x, ...change(x) } : x));
     setMessages(update);
     setResults((r) => (r ? update(r) : r));
+    setAIResults((r) =>
+      r ? r.map((x) => (set.has(x.message.id) ? { ...x, message: { ...x.message, ...change(x.message) } } : x)) : r,
+    );
   }
 
   /** Opens a message: drafts go to the editor, everything else to the reading pane. */
@@ -271,6 +297,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     const drop = (l: MessageSummary[]) => l.filter((x) => !gone.has(x.id));
     setMessages(drop);
     setResults((r) => (r ? drop(r) : r));
+    setAIResults((r) => (r ? r.filter((x) => !gone.has(x.message.id)) : r));
   }
 
   /** Runs an action with an optimistic list update and an Undo toast. */
@@ -373,7 +400,61 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     },
   };
 
+  /** True when AI is set up; otherwise opens AI settings. */
+  function requireAI() {
+    if (ai?.configured) return true;
+    setAISettingsOpen(true);
+    return false;
+  }
+
+  async function runAISearch() {
+    const q = query.trim();
+    if (!q || !requireAI()) return;
+    setAISearching(true);
+    setError(null);
+    try {
+      const found = await MailService.AISearch(q);
+      if (queryRef.current === q) {
+        setAIResults(found ?? []);
+        setResults(null);
+        scrollRef.current?.scrollTo({ top: 0 });
+      }
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setAISearching(false);
+    }
+  }
+
+  function toggleAIMode() {
+    if (!aiMode && !requireAI()) return;
+    setAIMode(!aiMode);
+    setAIResults(null);
+    searchRef.current?.focus();
+  }
+
+  function applyTriage(plan: TriagePlan) {
+    if (plan.archive.length) bulk.archive(plan.archive);
+    if (plan.star.length) bulk.setStarred(plan.star, true);
+    if (plan.markRead.length) bulk.setUnread(plan.markRead, false);
+  }
+
+  function openById(id: string) {
+    const m = list.find((x) => x.id === id);
+    if (m) {
+      openMessage(m);
+      const i = list.indexOf(m);
+      setTimeout(() => virtualizer.scrollToIndex(i, { align: "auto" }), 0);
+    } else {
+      setSelectedId(id);
+    }
+  }
+
   const actions: MessageActions = {
+    requireAI,
+    aiReply: (id) => {
+      if (requireAI()) setAIReplyFor(id);
+    },
     archive: (id) => bulk.archive([id]),
     moveToInbox: (id) => bulk.moveToInbox([id]),
     trash: (id) => bulk.trash([id]),
@@ -521,6 +602,12 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
       if (checkedIds.length === 0 && h && h.id === selectedId) h.toggleStar();
       else bulk.setStarred(ids, !msgs.every((m) => m.starred));
     }),
+    "shift+s": () => {
+      const h = viewHandle.current;
+      if (!h || h.id !== selectedId) return false;
+      h.summarize();
+    },
+    "shift+r": onOpen((id) => actions.aiReply(id)),
     "shift+i": onTargets((ids) => bulk.setUnread(ids, false)),
     "shift+u": onTargets((ids) => bulk.setUnread(ids, true)),
     z: () => {
@@ -580,6 +667,14 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
             </span>
             <Tooltip>
               <TooltipTrigger asChild>
+                <Button variant="ghost" size="icon-sm" onClick={() => setAISettingsOpen(true)} aria-label="AI settings">
+                  <Sparkles className={cn(ai?.configured && "text-primary")} />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{ai?.configured ? "AI settings" : "Set up AI features"}</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
                 <Button variant="ghost" size="icon-sm" onClick={() => setHelpOpen(true)} aria-label="Keyboard shortcuts">
                   <Keyboard />
                 </Button>
@@ -611,14 +706,24 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
           />
         ) : (
           <header className="flex h-12 items-center gap-2 border-b px-4">
-            <h2 className="truncate font-semibold">{searching ? "Search" : viewName}</h2>
+            <h2 className="truncate font-semibold">{aiResults ? "AI search" : searching ? "Search" : viewName}</h2>
             <SyncIndicator sync={sync} />
+            {view === "INBOX" && !searching && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="ml-auto"
+                onClick={() => requireAI() && setTriageOpen(true)}
+              >
+                <Sparkles /> Triage
+              </Button>
+            )}
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  className="ml-auto"
+                  className={cn(!(view === "INBOX" && !searching) && "ml-auto")}
                   onClick={() => MailService.SyncNow()}
                   disabled={syncing}
                   aria-label="Sync now"
@@ -634,7 +739,11 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
         )}
 
         <div className="relative border-b p-2">
-          <SearchIcon className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          {aiMode ? (
+            <Sparkles className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-primary" />
+          ) : (
+            <SearchIcon className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          )}
           <Input
             ref={searchRef}
             value={query}
@@ -643,6 +752,9 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
               if (e.key === "Escape") {
                 if (query) setQuery("");
                 else e.currentTarget.blur();
+              } else if (e.key === "Enter" && aiMode) {
+                e.preventDefault();
+                runAISearch();
               } else if (e.key === "Enter" || e.key === "ArrowDown") {
                 // Jump from the search box into the results.
                 e.preventDefault();
@@ -650,10 +762,25 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
                 if (list.length > 0) move(1);
               }
             }}
-            placeholder="Search mail  ( / )"
-            className="pl-8"
-            aria-label="Search mail"
+            placeholder={aiMode ? "Ask about your mail, then press Enter" : "Search mail  ( / )"}
+            className={cn("pr-9 pl-8", aiMode && "border-primary/50")}
+            aria-label={aiMode ? "Ask AI about your mail" : "Search mail"}
           />
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="absolute top-1/2 right-3 size-7 -translate-y-1/2"
+                onClick={toggleAIMode}
+                aria-label={aiMode ? "Switch to keyword search" : "Ask AI instead"}
+                aria-pressed={aiMode}
+              >
+                {aiSearching ? <Loader2 className="animate-spin" /> : <Sparkles className={cn(aiMode && "text-primary")} />}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{aiMode ? "Switch to keyword search" : "Ask AI: search in plain language"}</TooltipContent>
+          </Tooltip>
         </div>
 
         {error && <p className="m-3 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
@@ -663,7 +790,9 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
             <ListSkeleton />
           ) : list.length === 0 ? (
             <p className="p-8 text-center text-sm text-muted-foreground">
-              {searching
+              {aiResults
+                ? "Claude didn't find any matching messages."
+                : searching
                 ? "No messages match."
                 : downloading
                   ? `Downloading your mail… ${sync?.total ? `${sync.done} of ${sync.total}` : ""}`
@@ -682,6 +811,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
                     measureRef={virtualizer.measureElement}
                     top={row.start}
                     msg={m}
+                    note={aiNotes.get(m.id)}
                     selected={m.id === selectedId}
                     checked={checked.has(m.id)}
                     onClick={(e) => onRowClick(row.index, e)}
@@ -716,6 +846,16 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
         onClose={() => setCompose((c) => ({ ...c, draft: null }))}
       />
       <ShortcutsDialog open={helpOpen} onOpenChange={setHelpOpen} />
+      <AISettingsDialog open={aiSettingsOpen} onOpenChange={setAISettingsOpen} status={ai} onStatus={setAI} />
+      <AIReplyDialog
+        messageId={aiReplyFor}
+        onClose={() => setAIReplyFor(null)}
+        onDraft={(draft, all) => {
+          setAIReplyFor(null);
+          setCompose({ mode: all ? "replyAll" : "reply", draft });
+        }}
+      />
+      <TriageDialog open={triageOpen} onOpenChange={setTriageOpen} onApply={applyTriage} onOpenMessage={openById} />
     </div>
   );
 }
@@ -893,11 +1033,12 @@ function SyncIndicator({ sync }: { sync: SyncStatus | null }) {
   return null;
 }
 
-function MessageRow({ index, measureRef, top, msg, selected, checked, onClick, onCheck }: {
+function MessageRow({ index, measureRef, top, msg, note, selected, checked, onClick, onCheck }: {
   index: number;
   measureRef: (el: HTMLElement | null) => void;
   top: number;
   msg: MessageSummary;
+  note?: string;
   selected: boolean;
   checked: boolean;
   onClick: (e: React.MouseEvent) => void;
@@ -939,6 +1080,12 @@ function MessageRow({ index, measureRef, top, msg, selected, checked, onClick, o
           {msg.subject || "(no subject)"}
         </div>
         <div className="line-clamp-2 text-xs text-muted-foreground">{msg.snippet}</div>
+        {note && (
+          <div className="mt-0.5 flex items-start gap-1 text-xs text-primary">
+            <Sparkles className="mt-0.5 size-3 shrink-0" />
+            <span>{note}</span>
+          </div>
+        )}
       </button>
     </li>
   );

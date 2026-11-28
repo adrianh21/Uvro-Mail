@@ -8,6 +8,7 @@ import {
   Paperclip,
   Reply,
   ReplyAll,
+  Sparkles,
   Star,
   Tag,
   Trash2,
@@ -29,6 +30,7 @@ import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { EmailFrame } from "@/components/email-frame";
+import { SummaryCard } from "@/components/ai";
 import type { ComposeMode } from "@/components/compose-dialog";
 import { cn } from "@/lib/utils";
 import { errorMessage, initials } from "@/lib/format";
@@ -42,12 +44,16 @@ export type MessageActions = {
   restore: (id: string) => void;
   markUnread: (id: string) => void;
   compose: (mode: ComposeMode, id: string) => void;
+  /** Opens the AI reply dialog (or AI settings when no key is saved). */
+  aiReply: (id: string) => void;
+  /** Returns false (and opens AI settings) when AI isn't set up. */
+  requireAI: () => boolean;
   /** Called after star/label changes succeed so the list can update. */
   updated: (id: string, change: { starred?: boolean }) => void;
 };
 
 /** Lets keyboard shortcuts act on the open message through its own state. */
-export type MessageViewHandle = { id: string; toggleStar: () => void };
+export type MessageViewHandle = { id: string; toggleStar: () => void; summarize: () => void };
 
 function formatSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
@@ -65,9 +71,11 @@ export function MessageView({ id, userLabels, actions, handle }: {
   const [error, setError] = useState<string | null>(null);
   const [allowRemote, setAllowRemote] = useState(false);
   const [remoteCount, setRemoteCount] = useState(0);
+  const [showSummary, setShowSummary] = useState(false);
   if (handle) handle.current = null; // set again below once the message has loaded
 
   useEffect(() => {
+    setShowSummary(false);
     setAllowRemote(false);
     setRemoteCount(0);
     setError(null);
@@ -127,7 +135,11 @@ export function MessageView({ id, userLabels, actions, handle }: {
     }
   }
 
-  if (handle) handle.current = { id: msg.id, toggleStar };
+  function summarize() {
+    if (actions.requireAI()) setShowSummary(true);
+  }
+
+  if (handle) handle.current = { id: msg.id, toggleStar, summarize };
 
   const applied = userLabels.filter((l) => labels.includes(l.id));
 
@@ -143,6 +155,16 @@ export function MessageView({ id, userLabels, actions, handle }: {
         </ToolButton>
         <ToolButton label="Forward" onClick={() => actions.compose("forward", msg.id)}>
           <Forward />
+        </ToolButton>
+        <Separator orientation="vertical" className="mx-1 !h-5" />
+        <ToolButton label="Summarize with AI (Shift+S)" onClick={summarize}>
+          <Sparkles className={cn(showSummary && "text-primary")} />
+        </ToolButton>
+        <ToolButton label="Draft a reply with AI (Shift+R)" onClick={() => actions.aiReply(msg.id)}>
+          <span className="relative">
+            <Reply />
+            <Sparkles className="absolute -top-1.5 -right-1.5 size-2.5!" />
+          </span>
         </ToolButton>
         <Separator orientation="vertical" className="mx-1 !h-5" />
         {inTrash ? (
@@ -239,6 +261,8 @@ export function MessageView({ id, userLabels, actions, handle }: {
             </div>
             <span className="shrink-0 text-xs text-muted-foreground">{new Date(msg.date).toLocaleString()}</span>
           </div>
+
+          {showSummary && <SummaryCard id={msg.id} onClose={() => setShowSummary(false)} />}
 
           {remoteCount > 0 && !allowRemote && (
             <div className="flex items-center gap-3 rounded-md border bg-muted/40 px-3 py-2 text-sm">
