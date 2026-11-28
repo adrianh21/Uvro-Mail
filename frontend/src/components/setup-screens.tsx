@@ -8,7 +8,7 @@ import { errorMessage } from "@/lib/format";
 
 function Shell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex h-screen items-center justify-center bg-background p-8 text-foreground">
+    <div className="flex h-full items-center justify-center bg-background p-8 text-foreground">
       <div className="w-full max-w-lg space-y-6">
         <div className="flex items-center gap-3">
           <Logo className="size-10" />

@@ -298,12 +298,12 @@ export function AIReplyDialog({ messageId, onClose, onDraft }: {
 /* ------------------------------------------------------------------ */
 
 export const CATEGORY_INFO: Record<string, { label: string; className: string }> = {
-  needs_reply: { label: "Needs reply", className: "bg-red-500/15 text-red-300" },
-  important: { label: "Important", className: "bg-amber-500/15 text-amber-300" },
-  fyi: { label: "FYI", className: "bg-sky-500/15 text-sky-300" },
-  newsletter: { label: "Newsletter", className: "bg-violet-500/15 text-violet-300" },
-  promotion: { label: "Promotion", className: "bg-fuchsia-500/15 text-fuchsia-300" },
-  notification: { label: "Notification", className: "bg-zinc-500/20 text-zinc-300" },
+  needs_reply: { label: "Needs reply", className: "bg-red-500/15 text-red-700 dark:text-red-300" },
+  important: { label: "Important", className: "bg-amber-500/15 text-amber-700 dark:text-amber-300" },
+  fyi: { label: "FYI", className: "bg-sky-500/15 text-sky-700 dark:text-sky-300" },
+  newsletter: { label: "Newsletter", className: "bg-violet-500/15 text-violet-700 dark:text-violet-300" },
+  promotion: { label: "Promotion", className: "bg-fuchsia-500/15 text-fuchsia-700 dark:text-fuchsia-300" },
+  notification: { label: "Notification", className: "bg-zinc-500/20 text-zinc-700 dark:text-zinc-300" },
 };
 
 const CATEGORY_ORDER = ["needs_reply", "important", "fyi", "notification", "newsletter", "promotion"];

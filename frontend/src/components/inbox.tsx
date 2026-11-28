@@ -46,8 +46,8 @@ import { useShortcuts, type ShortcutMap } from "@/lib/shortcuts";
 import { LabelDot, MessageView, type MessageActions, type MessageViewHandle } from "@/components/message-view";
 import { ComposeDialog, EMPTY_DRAFT, type ComposeMode } from "@/components/compose-dialog";
 import { ShortcutsDialog } from "@/components/shortcuts-dialog";
+import { confirmDialog } from "@/components/app-dialogs";
 import { AIReplyDialog, AISettingsDialog, TriageDialog, type TriagePlan } from "@/components/ai";
-import { Logo } from "@/components/logo";
 import { MailService } from "../../bindings/uvromail/internal/mail";
 import type {
   AIStatus,
@@ -388,7 +388,13 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
       });
     },
     discardDrafts: async (ids: string[]) => {
-      if (!confirm(`Discard ${plural(ids.length, "draft")}? This can't be undone.`)) return;
+      const ok = await confirmDialog({
+        title: ids.length === 1 ? "Discard this draft?" : `Discard ${plural(ids.length, "draft")}?`,
+        description: `${ids.length === 1 ? "It" : "They"}'ll be deleted from Gmail. This can't be undone.`,
+        confirmLabel: "Discard",
+        destructive: true,
+      });
+      if (!ok) return;
       removeFromList(ids);
       setChecked(new Set());
       try {
@@ -629,14 +635,10 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   useShortcuts(shortcuts, compose.draft === null && !helpOpen);
 
   return (
-    <div className="flex h-screen bg-background text-foreground">
+    <div className="flex h-full bg-background text-foreground">
       {/* Sidebar */}
       <aside className="flex w-56 shrink-0 flex-col border-r bg-sidebar p-3">
-        <div className="flex items-center gap-2 px-2 py-2">
-          <Logo className="size-7" />
-          <span className="font-semibold">Uvro Mail</span>
-        </div>
-        <Button className="mt-3" onClick={newCompose}>
+        <Button onClick={newCompose}>
           <PenSquare /> Compose
         </Button>
         <ScrollArea className="mt-3 min-h-0 flex-1">

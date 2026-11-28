@@ -6,7 +6,7 @@ export {
     MailService
 };
 
-export {
+export type {
     AIStatus,
     Attachment,
     ComposeAIRequest,

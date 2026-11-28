@@ -67,7 +67,11 @@ function buildDocument(clean: string, allowRemote: boolean) {
     `<meta http-equiv="Content-Security-Policy" content="${csp}">` +
     `<style>html,body{margin:0;padding:16px;background:#fff;color:#1f1f1f;` +
     `font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-wrap:anywhere}` +
-    `img{max-width:100%;height:auto}table{max-width:100%}</style>`;
+    `img{max-width:100%;height:auto}table{max-width:100%}` +
+    // Wide emails scroll sideways; match the app's slim scrollbars.
+    `::-webkit-scrollbar{width:12px;height:12px}::-webkit-scrollbar-track{background:transparent}` +
+    `::-webkit-scrollbar-thumb{background:rgba(0,0,0,.2);border:3px solid transparent;border-radius:9999px;background-clip:content-box}` +
+    `::-webkit-scrollbar-thumb:hover{background-color:rgba(0,0,0,.35)}</style>`;
   return `<!doctype html><html><head>${head}</head>${clean.replace(/^<html[^>]*>|<\/html>$/gi, "")}</html>`;
 }
 

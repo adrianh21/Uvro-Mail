@@ -185,7 +185,9 @@ export function MessageView({ id, userLabels, actions, handle }: {
           <Button size="sm" onClick={() => actions.editDraft(msg.id)}>
             <PenSquare /> Edit draft
           </Button>
-          <span className="text-xs text-muted-foreground">or press Enter, or double-click it in the list</span>
+          <span className="hidden truncate text-xs text-muted-foreground xl:inline">
+            or press Enter, or double-click it in the list
+          </span>
           <ToolButton label="Discard draft" onClick={() => actions.discardDraft(msg.id)}>
             <Trash2 />
           </ToolButton>

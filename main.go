@@ -29,13 +29,23 @@ func main() {
 		},
 	})
 
+	// Shown before the page paints; matches the app background for the
+	// Windows light/dark setting (the "system" theme default).
+	background := application.NewRGB(255, 255, 255)
+	if systemPrefersDark() {
+		background = application.NewRGB(10, 10, 10)
+	}
+
 	app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:            "Uvro Mail",
-		Width:            1200,
-		Height:           780,
-		MinWidth:         800,
-		MinHeight:        500,
-		BackgroundColour: application.NewRGB(10, 10, 10),
+		Title:     "Uvro Mail",
+		Width:     1200,
+		Height:    780,
+		MinWidth:  800,
+		MinHeight: 500,
+		// The app draws its own title bar (frontend/src/components/title-bar.tsx).
+		// Windows still provides resize edges, the shadow and rounded corners.
+		Frameless:        true,
+		BackgroundColour: background,
 		URL:              "/",
 	})
 

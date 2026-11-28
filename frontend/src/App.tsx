@@ -4,6 +4,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { Toaster } from "@/components/ui/sonner";
 import { CredentialsSetup, SignInScreen } from "@/components/setup-screens";
 import { Inbox } from "@/components/inbox";
+import { TitleBar } from "@/components/title-bar";
+import { AppDialogs } from "@/components/app-dialogs";
 import { MailService } from "../bindings/uvromail/internal/mail";
 import type { Status } from "../bindings/uvromail/internal/mail/models";
 
@@ -26,7 +28,7 @@ export default function App() {
   let screen: React.ReactNode;
   if (!status) {
     screen = (
-      <div className="flex h-screen items-center justify-center bg-background">
+      <div className="flex h-full items-center justify-center bg-background">
         <Loader2 className="size-6 animate-spin text-muted-foreground" />
       </div>
     );
@@ -40,8 +42,12 @@ export default function App() {
 
   return (
     <TooltipProvider>
-      {screen}
-      <Toaster theme="dark" position="bottom-left" />
+      <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
+        <TitleBar />
+        <div className="min-h-0 flex-1">{screen}</div>
+      </div>
+      <AppDialogs />
+      <Toaster position="bottom-left" />
     </TooltipProvider>
   );
 }

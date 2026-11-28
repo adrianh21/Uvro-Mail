@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { RichEditor, editorPlainText } from "@/components/rich-editor";
 import { ComposeAssist } from "@/components/ai";
+import { confirmDialog } from "@/components/app-dialogs";
 import { cn } from "@/lib/utils";
 import { errorMessage } from "@/lib/format";
 import { MailService } from "../../bindings/uvromail/internal/mail";
@@ -220,7 +221,16 @@ export function ComposeDialog({ mode, draft, onClose, aiReady, onNeedAI }: {
       setError("Add at least one recipient.");
       return;
     }
-    if (!s.subject.trim() && !confirm("Send without a subject?")) return;
+    if (
+      !s.subject.trim() &&
+      !(await confirmDialog({
+        title: "Send without a subject?",
+        description: "The subject line is empty.",
+        confirmLabel: "Send anyway",
+      }))
+    ) {
+      return;
+    }
     clearTimeout(timer.current);
     setSending(true);
     setError(null);
@@ -247,7 +257,14 @@ export function ComposeDialog({ mode, draft, onClose, aiReady, onNeedAI }: {
     try {
       await save();
     } catch (e) {
-      if (!confirm(`Couldn't save the draft (${errorMessage(e)}). Close anyway and lose your changes?`)) return;
+      const discard = await confirmDialog({
+        title: "Couldn't save the draft",
+        description: `${errorMessage(e)}. Close anyway and lose your changes?`,
+        confirmLabel: "Close without saving",
+        cancelLabel: "Keep editing",
+        destructive: true,
+      });
+      if (!discard) return;
       onClose();
       return;
     }

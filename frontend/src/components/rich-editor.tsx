@@ -16,6 +16,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { promptDialog } from "@/components/app-dialogs";
 
 /**
  * Rich-text body editor for compose. Content is set once from `initialHTML`
@@ -74,9 +75,16 @@ function FormatBar({ editor }: { editor: Editor }) {
     }),
   });
 
-  function editLink() {
+  async function editLink() {
     const current = editor.getAttributes("link").href as string | undefined;
-    const url = prompt("Link URL (leave empty to remove)", current ?? "https://");
+    const url = await promptDialog({
+      title: current ? "Edit link" : "Add link",
+      label: "Link URL",
+      defaultValue: current ?? "https://",
+      placeholder: "https://example.com",
+      confirmLabel: "Save",
+      clearLabel: current ? "Remove link" : undefined,
+    });
     if (url === null) return;
     const chain = editor.chain().focus().extendMarkRange("link");
     if (url.trim() === "") chain.unsetLink().run();
