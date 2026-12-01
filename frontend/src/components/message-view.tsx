@@ -1,6 +1,8 @@
-import { useEffect, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { Events } from "@wailsio/runtime";
 import {
   Archive,
+  ArrowLeft,
   Download,
   Forward,
   ImageOff,
@@ -37,6 +39,7 @@ import { SummaryCard } from "@/components/ai";
 import type { ComposeMode } from "@/components/compose-dialog";
 import { cn } from "@/lib/utils";
 import { errorMessage, initials } from "@/lib/format";
+import { notifyError } from "@/lib/notify";
 import { MailService } from "../../bindings/uvromail/internal/mail";
 import type { Label, MessageDetail } from "../../bindings/uvromail/internal/mail/models";
 
@@ -66,11 +69,13 @@ function formatSize(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function MessageView({ id, userLabels, actions, handle }: {
+export function MessageView({ id, userLabels, actions, handle, onBack }: {
   id: string;
   userLabels: Label[];
   actions: MessageActions;
   handle?: RefObject<MessageViewHandle | null>;
+  /** Set when the message covers the list: shows a Back button. */
+  onBack?: () => void;
 }) {
   const [msg, setMsg] = useState<MessageDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -78,6 +83,8 @@ export function MessageView({ id, userLabels, actions, handle }: {
   const [remoteCount, setRemoteCount] = useState(0);
   const [showSummary, setShowSummary] = useState(false);
   const [saving, setSaving] = useState<Set<number>>(new Set());
+  const [attempt, setAttempt] = useState(0); // bumped by Retry
+  const pending = useRef(0); // our own star/label changes still being saved
   if (handle) handle.current = null; // set again below once the message has loaded
 
   useEffect(() => {
@@ -94,14 +101,53 @@ export function MessageView({ id, userLabels, actions, handle }: {
       cancelled = true;
       call.cancel?.();
     };
+  }, [id, attempt]);
+
+  // Keep the labels, star and toolbar current when the message changes
+  // elsewhere: bulk actions, undo, or a sync from another device.
+  const seq = useRef(0);
+  const refresh = useCallback(async () => {
+    const n = ++seq.current;
+    if (pending.current > 0) return; // refreshed when those finish
+    try {
+      const labels = (await MailService.GetMessageLabels([id]))?.[id];
+      if (!labels || n !== seq.current || pending.current > 0) return;
+      setMsg((m) => (m && m.id === id ? { ...m, labels, starred: labels.includes("STARRED") } : m));
+    } catch {
+      /* keep what's shown; the next change tries again */
+    }
   }, [id]);
+  useEffect(() => {
+    const off = Events.On("mail:changed", () => void refresh());
+    return () => {
+      seq.current++;
+      off();
+    };
+  }, [refresh]);
+
+  const back = onBack && (
+    <ToolButton label="Back to list (Esc)" onClick={onBack}>
+      <ArrowLeft />
+    </ToolButton>
+  );
 
   if (error) {
-    return <p className="m-6 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>;
+    return (
+      <div className="space-y-3 p-4">
+        {back}
+        <div role="alert" className="flex items-center gap-3 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
+          <span className="flex-1">{error}</span>
+          <Button size="sm" variant="outline" onClick={() => setAttempt((n) => n + 1)}>
+            Retry
+          </Button>
+        </div>
+      </div>
+    );
   }
   if (!msg) {
     return (
-      <div className="space-y-4 p-6">
+      <div className="space-y-4 p-4">
+        {back}
         <Skeleton className="h-7 w-2/3" />
         <div className="flex items-center gap-3">
           <Skeleton className="size-8 rounded-full" />
@@ -119,27 +165,42 @@ export function MessageView({ id, userLabels, actions, handle }: {
 
   async function toggleStar() {
     if (!msg) return;
+    const { id } = msg;
     const starred = !msg.starred;
-    setMsg({ ...msg, starred });
+    const show = (on: boolean) => setMsg((m) => (m?.id === id ? { ...m, starred: on } : m));
+    show(starred);
+    pending.current++;
     try {
-      await MailService.SetStarred([msg.id], starred);
-      actions.updated(msg.id, { starred });
+      await MailService.SetStarred([id], starred);
+      actions.updated(id, { starred });
     } catch (e) {
-      setMsg({ ...msg, starred: !starred });
-      toast.error(errorMessage(e));
+      show(!starred);
+      notifyError(e);
+    } finally {
+      pending.current--;
+      refresh();
     }
   }
 
   async function toggleLabel(labelId: string, on: boolean) {
     if (!msg) return;
-    const before = msg.labels ?? [];
-    const after = on ? [...before, labelId] : before.filter((l) => l !== labelId);
-    setMsg({ ...msg, labels: after });
+    const { id } = msg;
+    const show = (add: boolean) =>
+      setMsg((m) => {
+        if (m?.id !== id) return m;
+        const rest = (m.labels ?? []).filter((l) => l !== labelId);
+        return { ...m, labels: add ? [...rest, labelId] : rest };
+      });
+    show(on);
+    pending.current++;
     try {
-      await MailService.ModifyLabels([msg.id], on ? [labelId] : [], on ? [] : [labelId]);
+      await MailService.ModifyLabels([id], on ? [labelId] : [], on ? [] : [labelId]);
     } catch (e) {
-      setMsg({ ...msg, labels: before });
-      toast.error(errorMessage(e));
+      show(!on);
+      notifyError(e);
+    } finally {
+      pending.current--;
+      refresh();
     }
   }
 
@@ -159,7 +220,7 @@ export function MessageView({ id, userLabels, actions, handle }: {
         });
       }
     } catch (e) {
-      toast.error(errorMessage(e));
+      notifyError(e, () => saveAttachment(index, name));
     } finally {
       setSaving((s) => {
         const next = new Set(s);
@@ -182,6 +243,7 @@ export function MessageView({ id, userLabels, actions, handle }: {
       {/* Toolbar */}
       {isDraft ? (
         <div className="flex h-12 shrink-0 items-center gap-2 border-b px-3">
+          {back}
           <Button size="sm" onClick={() => actions.editDraft(msg.id)}>
             <PenSquare /> Edit draft
           </Button>
@@ -195,6 +257,7 @@ export function MessageView({ id, userLabels, actions, handle }: {
         </div>
       ) : (
       <div className="flex h-12 shrink-0 items-center gap-0.5 border-b px-3">
+        {back}
         <ToolButton label="Reply" onClick={() => actions.compose("reply", msg.id)}>
           <Reply />
         </ToolButton>
@@ -275,9 +338,9 @@ export function MessageView({ id, userLabels, actions, handle }: {
       )}
 
       <ScrollArea className="min-h-0 flex-1">
-        <div className="space-y-4 p-6">
+        <div className="space-y-4 p-4">
           <div className="space-y-2">
-            <h1 className="text-xl font-semibold">{msg.subject || "(no subject)"}</h1>
+            <h1 className="text-xl font-semibold wrap-anywhere">{msg.subject || "(no subject)"}</h1>
             {applied.length > 0 && (
               <div className="flex flex-wrap gap-1">
                 {applied.map((l) => (

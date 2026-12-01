@@ -447,6 +447,13 @@ func ftsQuery(q string) string {
 
 // --- bodies ---
 
+// HasMessage reports whether a message is in the local cache.
+func (s *Store) HasMessage(id string) (bool, error) {
+	var ok bool
+	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM messages WHERE id = ?)`, id).Scan(&ok)
+	return ok, err
+}
+
 // GetBody returns a cached parsed message with current labels applied.
 func (s *Store) GetBody(id string) (MessageDetail, bool, error) {
 	var raw string

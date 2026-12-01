@@ -93,6 +93,7 @@ export const SHORTCUT_HELP: { group: string; items: [keys: string, description: 
       ["g then t", "Go to Sent"],
       ["g then d", "Go to Drafts"],
       ["g then a", "Go to All Mail"],
+      ["Ctrl + B", "Collapse or expand the sidebar"],
     ],
   },
   {
@@ -101,7 +102,7 @@ export const SHORTCUT_HELP: { group: string; items: [keys: string, description: 
       ["x", "Select or deselect message"],
       ["Shift + j / k", "Extend selection"],
       ["Ctrl + A", "Select all loaded messages"],
-      ["Esc", "Clear selection"],
+      ["Esc", "Clear selection, or go back to the list"],
     ],
   },
   {

@@ -5,7 +5,8 @@ import { Toaster } from "@/components/ui/sonner";
 import { CredentialsSetup, SignInScreen } from "@/components/setup-screens";
 import { Inbox } from "@/components/inbox";
 import { TitleBar } from "@/components/title-bar";
-import { AppDialogs } from "@/components/app-dialogs";
+import { AppDialogs, confirmDialog } from "@/components/app-dialogs";
+import { notifyError } from "@/lib/notify";
 import { MailService } from "../bindings/uvromail/internal/mail";
 import type { Status } from "../bindings/uvromail/internal/mail/models";
 
@@ -21,8 +22,20 @@ export default function App() {
   }, [recheck]);
 
   async function signOut() {
-    await MailService.SignOut();
-    await recheck();
+    const ok = await confirmDialog({
+      title: "Sign out of Uvro Mail?",
+      description:
+        "The copy of your mail saved on this computer will be deleted and downloaded again the next time you sign in. Nothing is deleted from Gmail.",
+      confirmLabel: "Sign out",
+      destructive: true,
+    });
+    if (!ok) return;
+    try {
+      await MailService.SignOut();
+      await recheck();
+    } catch (e) {
+      notifyError(e);
+    }
   }
 
   let screen: React.ReactNode;
@@ -47,7 +60,8 @@ export default function App() {
         <div className="min-h-0 flex-1">{screen}</div>
       </div>
       <AppDialogs />
-      <Toaster position="bottom-left" />
+      {/* Bottom right, clear of the sidebar's account menu. */}
+      <Toaster position="bottom-right" />
     </TooltipProvider>
   );
 }
