@@ -8,17 +8,22 @@ import {
   ImageOff,
   Inbox as InboxIcon,
   Loader2,
-  MailOpen,
+  Mail,
+  Moon,
   Paperclip,
   PenSquare,
   Reply,
   ReplyAll,
   Sparkles,
+  ShieldAlert,
+  ShieldCheck,
   Star,
+  Sun,
   Tag,
   Trash2,
   Undo2,
 } from "lucide-react";
+import { useTheme } from "next-themes";
 import { toast } from "sonner";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -40,6 +45,7 @@ import type { ComposeMode } from "@/components/compose-dialog";
 import { cn } from "@/lib/utils";
 import { errorMessage, initials } from "@/lib/format";
 import { notifyError } from "@/lib/notify";
+import { getPrefs, setPrefs, usePrefs } from "@/lib/prefs";
 import { MailService } from "../../bindings/uvromail/internal/mail";
 import type { Label, MessageDetail } from "../../bindings/uvromail/internal/mail/models";
 
@@ -49,6 +55,9 @@ export type MessageActions = {
   trash: (id: string) => void;
   restore: (id: string) => void;
   markUnread: (id: string) => void;
+  spam: (id: string) => void;
+  notSpam: (id: string) => void;
+  mailto: (href: string) => void;
   compose: (mode: ComposeMode, id: string) => void;
   /** Opens the AI reply dialog (or AI settings when no key is saved). */
   aiReply: (id: string) => void;
@@ -79,7 +88,11 @@ export function MessageView({ id, userLabels, actions, handle, onBack }: {
 }) {
   const [msg, setMsg] = useState<MessageDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [allowRemote, setAllowRemote] = useState(false);
+  const prefs = usePrefs();
+  const { resolvedTheme } = useTheme();
+  const [darkChoice, setDarkChoice] = useState<boolean | null>(null); // for this message only
+  const dark = resolvedTheme === "dark" && (darkChoice ?? prefs.darkEmails);
+  const [showImages, setShowImages] = useState(false);
   const [remoteCount, setRemoteCount] = useState(0);
   const [showSummary, setShowSummary] = useState(false);
   const [saving, setSaving] = useState<Set<number>>(new Set());
@@ -90,7 +103,8 @@ export function MessageView({ id, userLabels, actions, handle, onBack }: {
   useEffect(() => {
     setShowSummary(false);
     setSaving(new Set());
-    setAllowRemote(false);
+    setDarkChoice(null);
+    setShowImages(false);
     setRemoteCount(0);
     setError(null);
     setMsg(null);
@@ -161,6 +175,10 @@ export function MessageView({ id, userLabels, actions, handle, onBack }: {
   const labels = msg.labels ?? [];
   const inInbox = labels.includes("INBOX");
   const inTrash = labels.includes("TRASH");
+  const inSpam = labels.includes("SPAM");
+  const sender = msg.fromEmail.toLowerCase();
+  // Never automatic in spam, whoever it claims to be from.
+  const allowRemote = showImages || (!inSpam && prefs.imageSenders.includes(sender));
   const isDraft = labels.includes("DRAFT") && !labels.includes("SENT");
 
   async function toggleStar() {
@@ -258,16 +276,16 @@ export function MessageView({ id, userLabels, actions, handle, onBack }: {
       ) : (
       <div className="flex h-12 shrink-0 items-center gap-0.5 border-b px-3">
         {back}
-        <ToolButton label="Reply" onClick={() => actions.compose("reply", msg.id)}>
+        <ToolButton label="Reply (R)" onClick={() => actions.compose("reply", msg.id)}>
           <Reply />
         </ToolButton>
-        <ToolButton label="Reply all" onClick={() => actions.compose("replyAll", msg.id)}>
+        <ToolButton label="Reply all (A)" onClick={() => actions.compose("replyAll", msg.id)}>
           <ReplyAll />
         </ToolButton>
-        <ToolButton label="Forward" onClick={() => actions.compose("forward", msg.id)}>
+        <ToolButton label="Forward (F)" onClick={() => actions.compose("forward", msg.id)}>
           <Forward />
         </ToolButton>
-        <Separator orientation="vertical" className="mx-1 !h-5" />
+        <Separator orientation="vertical" className="mx-1 h-5! self-center!" />
         <ToolButton label="Summarize with AI (Shift+S)" onClick={summarize}>
           <Sparkles className={cn(showSummary && "text-primary")} />
         </ToolButton>
@@ -277,15 +295,15 @@ export function MessageView({ id, userLabels, actions, handle, onBack }: {
             <Sparkles className="absolute -top-1.5 -right-1.5 size-2.5!" />
           </span>
         </ToolButton>
-        <Separator orientation="vertical" className="mx-1 !h-5" />
+        <Separator orientation="vertical" className="mx-1 h-5! self-center!" />
         {inTrash ? (
           <ToolButton label="Restore from trash" onClick={() => actions.restore(msg.id)}>
             <Undo2 />
           </ToolButton>
         ) : (
           <>
-            {inInbox ? (
-              <ToolButton label="Archive" onClick={() => actions.archive(msg.id)}>
+            {inSpam ? null : inInbox ? (
+              <ToolButton label="Archive (E)" onClick={() => actions.archive(msg.id)}>
                 <Archive />
               </ToolButton>
             ) : (
@@ -293,15 +311,26 @@ export function MessageView({ id, userLabels, actions, handle, onBack }: {
                 <InboxIcon />
               </ToolButton>
             )}
-            <ToolButton label="Delete" onClick={() => actions.trash(msg.id)}>
+            <ToolButton label="Delete (#)" onClick={() => actions.trash(msg.id)}>
               <Trash2 />
             </ToolButton>
+            {inSpam ? (
+              <ToolButton label="Not spam" onClick={() => actions.notSpam(msg.id)}>
+                <ShieldCheck />
+              </ToolButton>
+            ) : (
+              !labels.includes("SENT") && (
+                <ToolButton label="Report spam (!)" onClick={() => actions.spam(msg.id)}>
+                  <ShieldAlert />
+                </ToolButton>
+              )
+            )}
           </>
         )}
-        <ToolButton label="Mark as unread" onClick={() => actions.markUnread(msg.id)}>
-          <MailOpen />
+        <ToolButton label="Mark as unread (Shift+U)" onClick={() => actions.markUnread(msg.id)}>
+          <Mail />
         </ToolButton>
-        <ToolButton label={msg.starred ? "Unstar" : "Star"} onClick={toggleStar}>
+        <ToolButton label={msg.starred ? "Unstar (S)" : "Star (S)"} onClick={toggleStar}>
           <Star className={cn(msg.starred && "fill-yellow-400 text-yellow-400")} />
         </ToolButton>
         <DropdownMenu>
@@ -319,7 +348,7 @@ export function MessageView({ id, userLabels, actions, handle, onBack }: {
             <DropdownMenuLabel>Labels</DropdownMenuLabel>
             <DropdownMenuSeparator />
             {userLabels.length === 0 && (
-              <p className="px-2 py-1.5 text-sm text-muted-foreground">No labels yet. Create them in Gmail.</p>
+              <p className="px-2 py-1.5 text-sm text-muted-foreground">No labels yet. Create one in the sidebar.</p>
             )}
             {userLabels.map((l) => (
               <DropdownMenuCheckboxItem
@@ -371,26 +400,42 @@ export function MessageView({ id, userLabels, actions, handle, onBack }: {
               {msg.to && <div className="truncate text-xs text-muted-foreground">To: {msg.to}</div>}
               {msg.cc && <div className="truncate text-xs text-muted-foreground">Cc: {msg.cc}</div>}
             </div>
-            <span className="shrink-0 text-xs text-muted-foreground">{new Date(msg.date).toLocaleString()}</span>
+            <div className="flex shrink-0 items-center gap-1">
+              <span className="text-xs text-muted-foreground">{new Date(msg.date).toLocaleString()}</span>
+              {resolvedTheme === "dark" && (
+                <ToolButton
+                  label={dark ? "Show in original colors" : "Show in dark colors"}
+                  onClick={() => setDarkChoice(!dark)}
+                >
+                  {dark ? <Sun /> : <Moon />}
+                </ToolButton>
+              )}
+            </div>
           </div>
 
           {showSummary && <SummaryCard id={msg.id} onClose={() => setShowSummary(false)} />}
 
           {remoteCount > 0 && !allowRemote && (
-            <div className="flex items-center gap-3 rounded-md border bg-muted/40 px-3 py-2 text-sm">
-              <ImageOff className="size-4 text-muted-foreground" />
-              <span className="flex-1 text-muted-foreground">Remote images are blocked to prevent tracking.</span>
-              <Button size="sm" variant="outline" onClick={() => setAllowRemote(true)}>
+            <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/40 px-3 py-2 text-sm">
+              <ImageOff className="size-4 shrink-0 text-muted-foreground" />
+              <span className="min-w-40 flex-1 text-muted-foreground">Remote images are blocked to prevent tracking.</span>
+              <Button size="sm" variant="outline" onClick={() => setShowImages(true)}>
                 Show images
               </Button>
+              {!inSpam && sender && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  title={`Always show images from ${sender}`}
+                  onClick={() => setPrefs({ imageSenders: [...new Set([...getPrefs().imageSenders, sender])] })}
+                >
+                  Always from this sender
+                </Button>
+              )}
             </div>
           )}
 
-          <EmailFrame html={msg.html} allowRemote={allowRemote} onRemoteCount={setRemoteCount} />
-
           {msg.attachments && msg.attachments.length > 0 && (
-            <>
-              <Separator />
               <div className="flex flex-wrap gap-2">
                 {msg.attachments.map((a, i) => (
                   <button
@@ -412,8 +457,15 @@ export function MessageView({ id, userLabels, actions, handle, onBack }: {
                   </button>
                 ))}
               </div>
-            </>
           )}
+
+          <EmailFrame
+            html={msg.html}
+            allowRemote={allowRemote}
+            dark={dark}
+            onRemoteCount={setRemoteCount}
+            onMailto={actions.mailto}
+          />
         </div>
       </ScrollArea>
     </div>

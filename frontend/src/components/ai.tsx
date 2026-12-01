@@ -487,6 +487,11 @@ const REWRITES: { action: RewriteAction; label: string }[] = [
 ];
 
 /** Where the quoted part of a reply or forward starts (top-level node offset). */
+/** A "-- " line starts the signature, as in plain-text email. */
+function isSignature(node: Editor["state"]["doc"]) {
+  return node.type.name === "paragraph" && node.firstChild?.text?.trim() === "--";
+}
+
 function quoteStart(ed: Editor): number {
   let cut = ed.state.doc.content.size;
   let found = false;
@@ -496,6 +501,7 @@ function quoteStart(ed: Editor): number {
     if (
       node.type.name === "blockquote" ||
       text.startsWith("---------- Forwarded message") ||
+      isSignature(node) ||
       /^On .+ wrote:$/.test(text)
     ) {
       cut = offset;

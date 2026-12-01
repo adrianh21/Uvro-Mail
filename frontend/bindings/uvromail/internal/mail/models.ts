@@ -185,6 +185,11 @@ export interface MessageSummary {
     "starred": boolean;
 
     /**
+     * To lists the recipients of sent mail (names where known).
+     */
+    "to": string;
+
+    /**
      * Labels is filled when reading from the cache.
      */
     "labels": string[] | null;

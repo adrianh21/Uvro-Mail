@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Events } from "@wailsio/runtime";
+import { Events, Window } from "@wailsio/runtime";
+import { useTheme } from "next-themes";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   AlertCircle,
   Archive,
+  ChevronRight,
   ChevronsUpDown,
+  Command as CommandIcon,
   FileText,
+  Forward,
   Inbox as InboxIcon,
   Keyboard,
   Loader2,
@@ -15,10 +19,17 @@ import {
   Mails,
   PanelLeft,
   PenSquare,
+  Plus,
   RefreshCw,
+  Reply,
+  ReplyAll,
   Search as SearchIcon,
   Send,
+  Settings,
+  ShieldAlert,
+  ShieldCheck,
   Sparkles,
+  SquareCheck,
   Star,
   StarOff,
   Tag,
@@ -30,6 +41,17 @@ import { toast } from "sonner";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  ContextMenu,
+  ContextMenuCheckboxItem,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -45,20 +67,32 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { errorMessage, formatMailDate, initials } from "@/lib/format";
+import {
+  dateGroup,
+  hasOperators,
+  labelTree,
+  parseMailto,
+  searchTerms,
+  splitMatches,
+  withSignature,
+} from "@/lib/mail-text";
 import { notifyError } from "@/lib/notify";
 import { LIST, SIDEBAR, usePanes } from "@/lib/panes";
-import { useShortcuts, type ShortcutMap } from "@/lib/shortcuts";
+import { getPrefs, setPrefs, usePrefs } from "@/lib/prefs";
+import { overlayOpen, useShortcuts, type ShortcutMap } from "@/lib/shortcuts";
 import { LabelDot, MessageView, type MessageActions, type MessageViewHandle } from "@/components/message-view";
 import {
-  ComposeDialog,
+  ComposeWindow,
   EMPTY_DRAFT,
   type ComposeHandle,
   type ComposeMode,
   type EditDraft,
 } from "@/components/compose-dialog";
+import { CommandPalette, type Command } from "@/components/command-palette";
+import { SettingsDialog } from "@/components/settings-dialog";
 import { PaneResizer } from "@/components/pane-resizer";
 import { ShortcutsDialog } from "@/components/shortcuts-dialog";
-import { confirmDialog } from "@/components/app-dialogs";
+import { confirmDialog, promptDialog } from "@/components/app-dialogs";
 import { AIReplyDialog, AISettingsDialog, TriageDialog, type TriagePlan } from "@/components/ai";
 import { MailService } from "../../bindings/uvromail/internal/mail";
 import type {
@@ -72,6 +106,15 @@ import type {
 } from "../../bindings/uvromail/internal/mail/models";
 
 const PAGE_SIZE = 50;
+const SEARCH_LIMIT = 100; // most results a search returns
+
+/** Search filters offered under the search box. */
+const FILTERS = [
+  { token: "has:attachment", label: "Has attachment" },
+  { token: "is:unread", label: "Unread" },
+  { token: "is:starred", label: "Starred" },
+  { token: "newer_than:7d", label: "Last 7 days" },
+];
 
 // How long a message must stay open before it counts as read, when you got
 // there with the keyboard or because the previous message was removed.
@@ -83,6 +126,7 @@ const SYSTEM_VIEWS = [
   { id: "SENT", name: "Sent", icon: Send },
   { id: "DRAFT", name: "Drafts", icon: FileText },
   { id: "ALL", name: "All Mail", icon: Mails },
+  { id: "SPAM", name: "Spam", icon: ShieldAlert },
   { id: "TRASH", name: "Trash", icon: Trash2 },
 ];
 
@@ -111,6 +155,15 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   const [aiMode, setAIMode] = useState(false); // search box asks Claude instead of keyword search
   const [aiResults, setAIResults] = useState<SearchResult[] | null>(null);
   const [aiSearching, setAISearching] = useState(false);
+  const [gmailSearch, setGmailSearch] = useState(false); // the results came from Gmail itself
+  const [gmailSearching, setGmailSearching] = useState(false);
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [unread, setUnread] = useState<Record<string, number>>({});
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [announcement, setAnnouncement] = useState(""); // for screen readers
+  const prefs = usePrefs();
+  const { setTheme } = useTheme();
 
   const viewRef = useRef(view);
   const countRef = useRef(PAGE_SIZE); // rows to keep when reloading after a sync
@@ -128,9 +181,11 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   const composeHandle = useRef<ComposeHandle>(null);
   const composeOpen = useRef(false);
   composeOpen.current = compose.draft !== null;
+  const opening = useRef<Promise<unknown>>(Promise.resolve()); // compose windows open one at a time
   const outgoing = useRef(new Map<string, Outgoing>()); // messages that can still be undone
   const readTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(readTimer.current), []);
+  const openRef = useRef<(id: string) => void>(() => {});
   const layoutRef = useRef<HTMLDivElement>(null);
   const panes = usePanes(layoutRef);
 
@@ -153,20 +208,37 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     }
   }, []);
 
+  const loadUnread = useCallback(() => {
+    MailService.UnreadCounts()
+      .then((c) => setUnread((c ?? {}) as Record<string, number>))
+      .catch(() => {});
+  }, []);
+
   const loadLabels = useCallback(() => {
     MailService.ListLabels()
       .then((l) => setLabels(l ?? []))
       .catch(() => {});
   }, []);
 
-  const runSearch = useCallback(async (q: string) => {
+  const searchSeq = useRef(0);
+  const searchKind = useRef<"local" | "gmail">("local"); // what Retry and refreshes run again
+  /** Searches the copy on this computer, or (with `gmail`) all mail on Gmail. */
+  const runSearch = useCallback(async (q: string, gmail: boolean) => {
+    const seq = ++searchSeq.current;
+    const current = () => seq === searchSeq.current && queryRef.current === q;
+    searchKind.current = gmail ? "gmail" : "local";
+    setGmailSearching(gmail);
     try {
-      const found = await MailService.Search(q);
-      if (queryRef.current !== q) return;
-      setResults(found ?? []);
+      const found = (await (gmail ? MailService.SearchGmail(q) : MailService.Search(q))) ?? [];
+      if (!current()) return;
+      setResults(found);
+      setGmailSearch(gmail);
       setError(null);
+      if (gmail) setAnnouncement(found.length === 1 ? "1 message found" : `${found.length} messages found`);
     } catch (e) {
-      if (queryRef.current === q) setError({ text: errorMessage(e), retry: "search" });
+      if (current()) setError({ text: errorMessage(e), retry: "search" });
+    } finally {
+      if (seq === searchSeq.current) setGmailSearching(false);
     }
   }, []);
 
@@ -176,22 +248,31 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
       .then(setAI)
       .catch(() => {});
     loadLabels();
+    loadUnread();
     MailService.GetSyncStatus().then(setSync);
     const offChanged = Events.On("mail:changed", () => {
       reload();
       loadLabels();
-      if (queryRef.current) runSearch(queryRef.current);
+      loadUnread();
+      // Gmail searches aren't repeated on every sync: they use up quota.
+      if (queryRef.current && searchKind.current === "local") runSearch(queryRef.current, false);
+    });
+    const offNew = Events.On("mail:new", (ev) => onNewMail(ev.data ?? []));
+    const offOpen = Events.On("notification:open", (ev) => {
+      if (ev.data) openRef.current(ev.data);
     });
     const offStatus = Events.On("sync:status", (ev) => setSync(ev.data));
     const offSent = Events.On("send:done", (ev) => onSendDone(ev.data));
     return () => {
       offSent();
+      offNew();
+      offOpen();
       offChanged();
       offStatus();
     };
-    // onSendDone only touches refs, setters and toasts.
+    // onSendDone and onNewMail only touch refs, setters and toasts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reload, loadLabels, runSearch]);
+  }, [reload, loadLabels, loadUnread, runSearch]);
 
   // Switching views.
   useEffect(() => {
@@ -213,14 +294,23 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     queryRef.current = q;
     setChecked(new Set());
     anchor.current = null;
+    searchSeq.current++; // drop a search still running for the old text
+    setGmailSearching(false);
     if (!q) {
+      searchKind.current = "local";
+      setGmailSearch(false);
       setError((e) => (e?.retry === "search" ? null : e));
       setResults(null);
       setAIResults(null);
       return;
     }
     if (aiMode) return; // AI search runs on Enter, not on every keystroke
-    const timer = setTimeout(() => runSearch(q), 200);
+    const gmail = hasOperators(q);
+    if (gmail) {
+      searchKind.current = "gmail";
+      setGmailSearching(true);
+    }
+    const timer = setTimeout(() => runSearch(q, gmail), gmail ? 600 : 200);
     return () => clearTimeout(timer);
   }, [query, runSearch, aiMode]);
 
@@ -270,10 +360,11 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   const virtualizer = useVirtualizer({
     count: list.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 84,
+    estimateSize: () => (prefs.density === "compact" ? 55 : 84),
     overscan: 10,
     getItemKey: (i) => list[i].id,
   });
+  useEffect(() => virtualizer.measure(), [prefs.density, virtualizer]);
   const virtualRows = virtualizer.getVirtualItems();
   const lastVisible = virtualRows.length ? virtualRows[virtualRows.length - 1].index : -1;
   useEffect(() => {
@@ -301,7 +392,10 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   async function editDraft(id: string) {
     setSelectedId(id);
     try {
-      setCompose({ mode: "draft", draft: await MailService.OpenDraft(id) });
+      const draft = await MailService.OpenDraft(id);
+      // Already being written: don't start over from the saved copy.
+      if (composeOpen.current && composeHandle.current?.draftId() === draft.draftId) composeHandle.current.show();
+      else await openCompose("draft", draft);
     } catch (e) {
       notifyError(e, () => editDraft(id));
     }
@@ -359,7 +453,12 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
       toast(message);
       return;
     }
-    const attempt = () => run().catch((e) => notifyError(e, attempt));
+    const attempt = () =>
+      run()
+        .then(() => {
+          if (queryRef.current && searchKind.current === "gmail") runSearch(queryRef.current, true);
+        })
+        .catch((e) => notifyError(e, attempt));
     const entry = {
       run: () => {
         if (lastUndo.current === entry) lastUndo.current = null;
@@ -443,9 +542,11 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
         undo: (had) => {
           const back = without(ids, had("TRASH"));
           const inbox = without(had("INBOX"), had("TRASH"));
+          const spam = without(had("SPAM"), had("TRASH"));
           if (!back.length) return null;
           return async () => {
             await MailService.Untrash(back);
+            if (spam.length) await MailService.ModifyLabels(spam, ["SPAM"], ["INBOX"]);
             // Gmail doesn't promise to bring the inbox label back.
             if (inbox.length) await MailService.MoveToInbox(inbox);
           };
@@ -462,6 +563,34 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
           return back.length ? () => MailService.Trash(back) : null;
         },
         message: count(ids, "Restored from trash"),
+      }),
+    spam: (ids: string[]) =>
+      withUndo({
+        ids,
+        removeFromView: view !== "SPAM",
+        run: () => MailService.ModifyLabels(ids, ["SPAM"], ["INBOX"]),
+        undo: (had) => {
+          const back = without(ids, had("SPAM"));
+          const inbox = without(had("INBOX"), had("SPAM"));
+          const rest = without(back, inbox);
+          if (!back.length) return null;
+          return async () => {
+            if (inbox.length) await MailService.ModifyLabels(inbox, ["INBOX"], ["SPAM"]);
+            if (rest.length) await MailService.ModifyLabels(rest, [], ["SPAM"]);
+          };
+        },
+        message: count(ids, "Moved to spam"),
+      }),
+    notSpam: (ids: string[]) =>
+      withUndo({
+        ids,
+        removeFromView: view === "SPAM",
+        run: () => MailService.ModifyLabels(ids, ["INBOX"], ["SPAM"]),
+        undo: (had) => {
+          const back = had("SPAM");
+          return back.length ? () => MailService.ModifyLabels(back, ["SPAM"], ["INBOX"]) : null;
+        },
+        message: count(ids, "Moved to inbox"),
       }),
     setUnread: (ids: string[], unread: boolean) => {
       patch(ids, () => ({ unread }));
@@ -507,17 +636,40 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     },
   };
 
-  /** Opens a message in the editor, first putting away one that's being written. */
+  /**
+   * Opens the compose window, first saving a message that's being written.
+   * Resolves to false if that one couldn't be put away.
+   */
+  function openCompose(mode: ComposeMode, draft: Draft): Promise<boolean> {
+    const next = opening.current.then(async () => {
+      if (composeOpen.current && !(await composeHandle.current?.close())) {
+        composeHandle.current?.show();
+        return false;
+      }
+      setCompose({ mode, draft });
+      composeOpen.current = true;
+      await new Promise((r) => setTimeout(r, 0)); // rendered, so it can be closed in turn
+      return true;
+    });
+    opening.current = next.catch(() => {});
+    return next;
+  }
+
+  /** A new message, reply or forward: adds the signature. */
+  const startCompose = (mode: ComposeMode, draft: Draft) =>
+    openCompose(mode, { ...draft, html: withSignature(draft.html, getPrefs().signature) });
+
+  const newCompose = () => void startCompose("new", { ...EMPTY_DRAFT });
+
+  /** Opens an undone or unsent message again. */
   async function reopen(draft: EditDraft, mode: ComposeMode) {
-    if (composeOpen.current && !(await composeHandle.current?.close())) {
+    if (!(await openCompose(mode, draft))) {
       toast("Your message is kept", {
         description: "Open it when you're done with this one. It's also in Drafts.",
         duration: Infinity,
         action: { label: "Open", onClick: () => reopen(draft, mode) },
       });
-      return;
     }
-    setCompose({ mode, draft });
   }
 
   /** Shows a queued message's toast: Undo, or send without waiting. */
@@ -686,13 +838,16 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     trash: (id) => bulk.trash([id]),
     restore: (id) => bulk.restore([id]),
     markUnread: (id) => bulk.setUnread([id], true),
+    spam: (id) => bulk.spam([id]),
+    notSpam: (id) => bulk.notSpam([id]),
+    mailto: (href) => void startCompose("new", { ...EMPTY_DRAFT, ...parseMailto(href) }),
     compose: async (mode, id) => {
       try {
         const draft =
           mode === "forward"
             ? await MailService.ForwardDraft(id)
             : await MailService.ReplyDraft(id, mode === "replyAll");
-        setCompose({ mode, draft });
+        await startCompose(mode, draft);
       } catch (e) {
         notifyError(e, () => actions.compose(mode, id));
       }
@@ -743,7 +898,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     const retry = error?.retry;
     setError(null);
     if (retry === "more") loadMore();
-    else if (retry === "search" && queryRef.current) runSearch(queryRef.current);
+    else if (retry === "search" && queryRef.current) runSearch(queryRef.current, searchKind.current === "gmail");
     else reload();
   }
 
@@ -753,8 +908,6 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   const syncing = sync?.state === "syncing";
   const downloading = syncing && (sync?.phase === "initial" || sync?.phase === "backfill");
   const checkedIds = list.filter((m) => checked.has(m.id)).map((m) => m.id);
-
-  const newCompose = () => setCompose({ mode: "new", draft: { ...EMPTY_DRAFT } });
 
   /** Moves the cursor (the open message) up or down; `extend` also checks rows. */
   function move(delta: number, extend = false) {
@@ -785,6 +938,13 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     if (!selectedId) return false;
     fn(selectedId);
   };
+  /** Through the open message when it's that one, so its star updates at once. */
+  function starTargets(ids: string[], msgs: MessageSummary[]) {
+    const h = viewHandle.current;
+    if (ids.length === 1 && h?.id === ids[0] && ids[0] === selectedId) h.toggleStar();
+    else bulk.setStarred(ids, !msgs.every((m) => m.starred));
+  }
+
   const remove = onTargets((ids) => {
     if (view === "DRAFT") bulk.discardDrafts(ids);
     else if (view === "TRASH") return false; // no permanent delete
@@ -835,7 +995,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     a: onOpen((id) => actions.compose("replyAll", id)),
     f: onOpen((id) => actions.compose("forward", id)),
     e: onTargets((ids, msgs) => {
-      if (view === "TRASH" || view === "DRAFT") return false;
+      if (view === "TRASH" || view === "DRAFT" || view === "SPAM") return false;
       if (view !== "INBOX" && !msgs.some((m) => m.labels?.includes("INBOX"))) return false;
       bulk.archive(ids);
     }),
@@ -843,10 +1003,13 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     Delete: remove,
     s: onTargets((ids, msgs) => {
       if (view === "DRAFT") return false;
-      const h = viewHandle.current;
-      if (checkedIds.length === 0 && h && h.id === selectedId) h.toggleStar();
-      else bulk.setStarred(ids, !msgs.every((m) => m.starred));
+      starTargets(ids, msgs);
     }),
+    "!": onTargets((ids, msgs) => {
+      if (!canSpam(msgs)) return false;
+      bulk.spam(ids);
+    }),
+    "ctrl+,": () => setSettingsOpen(true),
     "shift+s": () => {
       const h = viewHandle.current;
       if (!h || h.id !== selectedId) return false;
@@ -868,7 +1031,256 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     "g d": () => switchView("DRAFT"),
     "g a": () => switchView("ALL"),
   };
-  useShortcuts(shortcuts, compose.draft === null && !helpOpen);
+  useShortcuts(shortcuts);
+
+  // Works while typing too, unlike the other shortcuts.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "k" || e.defaultPrevented) return;
+      e.preventDefault();
+      if (!overlayOpen()) setPaletteOpen(true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  openRef.current = (id) => {
+    if (listRef.current.some((x) => x.id === id)) openById(id);
+    else {
+      setSelectedId(id);
+      markOpened(id);
+    }
+  };
+
+  function onNewMail(fresh: MessageSummary[]) {
+    if (fresh.length === 0) return;
+    setAnnouncement(fresh.length === 1 ? `New message from ${fresh[0].fromName}` : `${fresh.length} new messages`);
+    if (!getPrefs().notifications || document.hasFocus()) return;
+    const show = (title: string, body: string, id: string) =>
+      MailService.ShowNotification(title, body, id).catch(() => {}); // the mail itself is there
+    if (fresh.length <= 3) fresh.forEach((m) => show(m.fromName || m.fromEmail, m.subject || "(no subject)", m.id));
+    else show(`${fresh.length} new messages`, [...new Set(fresh.map((m) => m.fromName))].join(", "), "");
+  }
+
+  const inboxUnread = unread.INBOX ?? 0;
+  useEffect(() => {
+    Window.SetTitle(inboxUnread > 0 ? `(${inboxUnread}) Uvro Mail` : "Uvro Mail").catch(() => {});
+    return () => void Window.SetTitle("Uvro Mail").catch(() => {});
+  }, [inboxUnread]);
+
+  useEffect(() => {
+    if (sync?.state === "error") setAnnouncement(`Sync failed. ${sync.error}`);
+  }, [sync?.state, sync?.error]);
+
+  async function createLabel() {
+    const name = await promptDialog({
+      title: "New label",
+      description: "Use a slash to put it inside another label, like Work/Clients.",
+      label: "Label name",
+      placeholder: "Label name",
+      confirmLabel: "Create",
+    });
+    if (!name?.trim()) return;
+    try {
+      const l = await MailService.CreateLabel(name);
+      loadLabels();
+      toast(`Created label “${l.name}”`);
+    } catch (e) {
+      notifyError(e);
+    }
+  }
+
+  async function signOut() {
+    // Keeps what's being written as a draft before this screen goes away.
+    if (composeOpen.current && !(await composeHandle.current?.close())) return;
+    onSignOut();
+  }
+
+  function toggleFilter(token: string) {
+    const words = query.trim().split(/\s+/).filter(Boolean);
+    const next = words.includes(token) ? words.filter((w) => w !== token) : [...words, token];
+    setQuery(next.length ? next.join(" ") + " " : "");
+    searchRef.current?.focus();
+  }
+
+  /** Everything the command palette can do right now. */
+  function commands(): Command[] {
+    const ids = targets();
+    const msgs = list.filter((m) => ids.includes(m.id));
+    const what = ids.length > 1 ? plural(ids.length, "message") : "this message";
+    const out: Command[] = [];
+    const add = (group: string, label: string, icon: React.ReactNode, run: () => void, keys?: string, keywords?: string) =>
+      out.push({ id: `${group}:${out.length}`, group, label, icon, run, keys, keywords });
+    if (msgs.length > 0 && msgs.every(isDraft)) {
+      if (ids.length === 1) add("Message", "Edit draft", <PenSquare />, () => editDraft(ids[0]), "Enter");
+      add("Message", ids.length > 1 ? "Discard drafts" : "Discard draft", <Trash2 />, () => bulk.discardDrafts(ids), "#");
+    } else if (msgs.length > 0) {
+      const spam = msgs.every((m) => m.labels?.includes("SPAM"));
+      const trash = msgs.every((m) => m.labels?.includes("TRASH"));
+      if (ids.length === 1) {
+        add("Message", "Reply", <Reply />, () => actions.compose("reply", ids[0]), "R");
+        add("Message", "Reply all", <ReplyAll />, () => actions.compose("replyAll", ids[0]), "A");
+        add("Message", "Forward", <Forward />, () => actions.compose("forward", ids[0]), "F");
+        if (viewHandle.current?.id === ids[0])
+          add("Message", "Summarize with AI", <Sparkles />, () => viewHandle.current?.summarize(), "Shift+S");
+        add("Message", "Draft a reply with AI", <Sparkles />, () => actions.aiReply(ids[0]), "Shift+R");
+      }
+      if (trash) add("Message", `Restore ${what} from trash`, <Undo2 />, () => bulk.restore(ids));
+      else {
+        if (msgs.some((m) => m.labels?.includes("INBOX")))
+          add("Message", `Archive ${what}`, <Archive />, () => bulk.archive(ids), "E");
+        else if (!spam) add("Message", `Move ${what} to inbox`, <InboxIcon />, () => bulk.moveToInbox(ids));
+        add("Message", `Delete ${what}`, <Trash2 />, () => bulk.trash(ids), "#", "trash remove");
+        if (spam) add("Message", "Not spam", <ShieldCheck />, () => bulk.notSpam(ids));
+        else if (canSpam(msgs)) add("Message", "Report spam", <ShieldAlert />, () => bulk.spam(ids), "!", "junk");
+      }
+      const anyUnread = msgs.some((m) => m.unread);
+      if (anyUnread) add("Message", "Mark as read", <MailOpen />, () => bulk.setUnread(ids, false), "Shift+I");
+      else add("Message", "Mark as unread", <Mail />, () => bulk.setUnread(ids, true), "Shift+U");
+      const starred = msgs.every((m) => m.starred);
+      add("Message", starred ? "Remove star" : "Star", starred ? <StarOff /> : <Star />, () => starTargets(ids, msgs), "S");
+      for (const l of userLabels) {
+        const on = msgs.every((m) => m.labels?.includes(l.id));
+        add("Label", `${on ? "Remove label" : "Add label"} ${l.name}`, <LabelDot label={l} />, () =>
+          bulk.toggleLabel(ids, l.id, !on),
+        );
+      }
+    }
+    add("General", "Compose", <PenSquare />, newCompose, "C", "new message write");
+    if (compose.draft) add("General", "Back to the message you're writing", <PenSquare />, () => composeHandle.current?.show());
+    add("General", "Search mail", <SearchIcon />, () => void shortcuts["/"](), "/", "find");
+    add("General", "Sync now", <RefreshCw />, () => void MailService.SyncNow(), undefined, "refresh");
+    add("General", "Settings", <Settings />, () => setSettingsOpen(true), "Ctrl+,", "preferences signature notifications");
+    add("General", "AI settings", <Sparkles />, () => setAISettingsOpen(true));
+    add("General", "Keyboard shortcuts", <Keyboard />, () => setHelpOpen(true), "?", "help");
+    add("General", "New label", <Plus />, () => void createLabel(), undefined, "create");
+    add("General", "Collapse or expand the sidebar", <PanelLeft />, panes.toggleSidebar, "Ctrl+B");
+    if (view === "INBOX") add("General", "Triage inbox with AI", <Sparkles />, () => requireAI() && setTriageOpen(true));
+    const keys: Record<string, string> = { INBOX: "G I", STARRED: "G S", SENT: "G T", DRAFT: "G D", ALL: "G A" };
+    for (const { id, name, icon: Icon } of SYSTEM_VIEWS)
+      add("Go to", `Go to ${name}`, <Icon />, () => switchView(id), keys[id]);
+    for (const l of userLabels) add("Go to", `Go to ${l.name}`, <LabelDot label={l} />, () => switchView(l.id), undefined, "label");
+    for (const t of ["light", "dark", "system"])
+      add("Theme", `Use ${t} theme`, <Settings />, () => setTheme(t), undefined, "appearance mode");
+    const other = prefs.density === "compact" ? "comfortable" : "compact";
+    add("Theme", `Use ${other} message list`, <Mails />, () => setPrefs({ density: other }), undefined, "density");
+    return out;
+  }
+
+  const canSpam = (msgs: MessageSummary[]) =>
+    msgs.every((m) => !["SPAM", "TRASH", "SENT", "DRAFT"].some((l) => m.labels?.includes(l)));
+
+  /** The right-click menu of a row. It acts on the whole selection if the row is in it. */
+  function rowMenu(m: MessageSummary) {
+    const ids = checked.has(m.id) ? checkedIds : [m.id];
+    const msgs = list.filter((x) => ids.includes(x.id));
+    if (msgs.every(isDraft)) {
+      return (
+        <>
+          {ids.length === 1 && (
+            <ContextMenuItem onSelect={() => editDraft(m.id)}>
+              <PenSquare /> Edit draft
+            </ContextMenuItem>
+          )}
+          <ContextMenuItem onSelect={() => bulk.discardDrafts(ids)}>
+            <Trash2 /> {ids.length === 1 ? "Discard draft" : `Discard ${plural(ids.length, "draft")}`}
+          </ContextMenuItem>
+        </>
+      );
+    }
+    const every = (label: string) => msgs.every((x) => x.labels?.includes(label));
+    const anyUnread = msgs.some((x) => x.unread);
+    const allStarred = msgs.every((x) => x.starred);
+    return (
+      <>
+        {ids.length === 1 ? (
+          <>
+            <ContextMenuItem onSelect={() => actions.compose("reply", m.id)}>
+              <Reply /> Reply
+            </ContextMenuItem>
+            <ContextMenuItem onSelect={() => actions.compose("replyAll", m.id)}>
+              <ReplyAll /> Reply all
+            </ContextMenuItem>
+            <ContextMenuItem onSelect={() => actions.compose("forward", m.id)}>
+              <Forward /> Forward
+            </ContextMenuItem>
+          </>
+        ) : (
+          <p className="px-1.5 py-1 text-xs text-muted-foreground">{ids.length} selected</p>
+        )}
+        <ContextMenuSeparator />
+        {every("TRASH") ? (
+          <ContextMenuItem onSelect={() => bulk.restore(ids)}>
+            <Undo2 /> Restore from trash
+          </ContextMenuItem>
+        ) : (
+          <>
+            {every("SPAM") ? (
+              <ContextMenuItem onSelect={() => bulk.notSpam(ids)}>
+                <ShieldCheck /> Not spam
+              </ContextMenuItem>
+            ) : msgs.some((x) => x.labels?.includes("INBOX")) ? (
+              <ContextMenuItem onSelect={() => bulk.archive(ids)}>
+                <Archive /> Archive
+              </ContextMenuItem>
+            ) : (
+              <ContextMenuItem onSelect={() => bulk.moveToInbox(ids)}>
+                <InboxIcon /> Move to inbox
+              </ContextMenuItem>
+            )}
+            <ContextMenuItem onSelect={() => bulk.trash(ids)}>
+              <Trash2 /> Delete
+            </ContextMenuItem>
+            {canSpam(msgs) && (
+              <ContextMenuItem onSelect={() => bulk.spam(ids)}>
+                <ShieldAlert /> Report spam
+              </ContextMenuItem>
+            )}
+          </>
+        )}
+        <ContextMenuSeparator />
+        <ContextMenuItem onSelect={() => bulk.setUnread(ids, !anyUnread)}>
+          {anyUnread ? <MailOpen /> : <Mail />} {anyUnread ? "Mark as read" : "Mark as unread"}
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={() => starTargets(ids, msgs)}>
+          {allStarred ? <StarOff /> : <Star />} {allStarred ? "Remove star" : "Star"}
+        </ContextMenuItem>
+        {userLabels.length > 0 && (
+          <ContextMenuSub>
+            <ContextMenuSubTrigger>
+              <Tag /> Labels
+            </ContextMenuSubTrigger>
+            <ContextMenuSubContent className="max-h-80 w-56">
+              {userLabels.map((l) => (
+                <ContextMenuCheckboxItem
+                  key={l.id}
+                  checked={every(l.id)}
+                  onCheckedChange={() => bulk.toggleLabel(ids, l.id, !every(l.id))}
+                  onSelect={(e) => e.preventDefault()}
+                >
+                  <LabelDot label={l} />
+                  <span className="truncate">{l.name}</span>
+                </ContextMenuCheckboxItem>
+              ))}
+            </ContextMenuSubContent>
+          </ContextMenuSub>
+        )}
+        <ContextMenuSeparator />
+        <ContextMenuItem onSelect={() => toggleCheck(list.indexOf(m), { shiftKey: false })}>
+          <SquareCheck /> {checked.has(m.id) ? "Deselect" : "Select"}
+        </ContextMenuItem>
+      </>
+    );
+  }
+
+  const terms = useMemo(() => (results !== null && aiResults === null ? searchTerms(query) : []), [query, results, aiResults]);
+  const tree = useMemo(() => labelTree(userLabels, prefs.collapsedLabels), [labels, prefs.collapsedLabels]); // eslint-disable-line react-hooks/exhaustive-deps
+  const now = new Date();
+  const groupAt = (i: number) => {
+    if (aiResults) return undefined;
+    const group = dateGroup(list[i].date, now);
+    return i > 0 && dateGroup(list[i - 1].date, now) === group ? undefined : group;
+  };
 
   return (
     <div ref={layoutRef} className="flex h-full overflow-hidden bg-background text-foreground">
@@ -885,7 +1297,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
                   <PenSquare />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent side="right">Compose</TooltipContent>
+              <TooltipContent side="right">Compose (C)</TooltipContent>
             </Tooltip>
           ) : (
             <Button className="min-w-0 flex-1" onClick={newCompose}>
@@ -917,31 +1329,76 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
                 icon={<Icon className="size-4 shrink-0" />}
                 collapsed={panes.collapsed}
                 active={view === id && !searching}
+                count={id === "INBOX" || id === "SPAM" ? unread[id] : undefined}
+                quiet={id === "SPAM"}
                 onClick={() => switchView(id)}
               />
             ))}
           </nav>
-          {userLabels.length > 0 && (
-            <>
-              {panes.collapsed ? (
-                <div className="mx-2 my-3 border-t" />
-              ) : (
-                <p className="mt-4 px-2 pb-1 text-xs font-medium text-muted-foreground">Labels</p>
-              )}
-              <nav className="space-y-0.5" aria-label="Labels">
-                {userLabels.map((l) => (
+          {panes.collapsed ? (
+            userLabels.length > 0 && <div className="mx-2 my-3 border-t" />
+          ) : (
+            <div className="mt-4 flex items-center justify-between pr-1 pb-1 pl-2">
+              <p className="text-xs font-medium text-muted-foreground">Labels</p>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                className="hover:bg-sidebar-accent"
+                onClick={createLabel}
+                aria-label="New label"
+                title="New label"
+              >
+                <Plus />
+              </Button>
+            </div>
+          )}
+          <nav className="space-y-0.5" aria-label="Labels">
+            {panes.collapsed
+              ? userLabels.map((l) => (
                   <NavItem
                     key={l.id}
                     name={l.name}
-                    icon={panes.collapsed ? <LabelInitial label={l} /> : <LabelDot label={l} />}
-                    collapsed={panes.collapsed}
+                    icon={<LabelInitial label={l} />}
+                    collapsed
                     active={view === l.id && !searching}
+                    count={unread[l.id]}
                     onClick={() => switchView(l.id)}
                   />
-                ))}
-              </nav>
-            </>
-          )}
+                ))
+              : tree.map((n) => {
+                  const folded = prefs.collapsedLabels.includes(n.path);
+                  const toggle = () =>
+                    setPrefs({
+                      collapsedLabels: folded
+                        ? prefs.collapsedLabels.filter((p) => p !== n.path)
+                        : [...prefs.collapsedLabels, n.path],
+                    });
+                  const l = n.label;
+                  return (
+                    <div key={n.path} className="relative" style={{ paddingLeft: n.depth * 12 }}>
+                      <NavItem
+                        name={n.name}
+                        icon={l ? <LabelDot label={l} /> : <span className="size-2.5" />}
+                        collapsed={false}
+                        active={!!l && view === l.id && !searching}
+                        count={l && unread[l.id]}
+                        onClick={() => (l ? switchView(l.id) : toggle())}
+                        trailing={n.hasChildren}
+                      />
+                      {n.hasChildren && (
+                        <button
+                          onClick={toggle}
+                          aria-label={`${folded ? "Show" : "Hide"} labels in ${n.name}`}
+                          aria-expanded={!folded}
+                          className="absolute top-1 right-1 flex size-6 items-center justify-center rounded text-muted-foreground outline-none hover:bg-foreground/10 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <ChevronRight className={cn("size-3.5 transition-transform", !folded && "rotate-90")} />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+          </nav>
         </ScrollArea>
         <div className="w-full border-t pt-2">
           <DropdownMenu>
@@ -969,6 +1426,14 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
             <DropdownMenuContent side="top" align="start" className="w-56">
               <DropdownMenuLabel className="truncate text-xs font-normal text-muted-foreground">{email}</DropdownMenuLabel>
               <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
+                <Settings /> Settings
+                <kbd className="ml-auto font-mono text-xs text-muted-foreground">Ctrl+,</kbd>
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setPaletteOpen(true)}>
+                <CommandIcon /> Command palette
+                <kbd className="ml-auto font-mono text-xs text-muted-foreground">Ctrl+K</kbd>
+              </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setAISettingsOpen(true)}>
                 <Sparkles className={cn(ai?.configured && "text-primary")} />
                 {ai?.configured ? "AI settings" : "Set up AI features"}
@@ -978,7 +1443,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
                 <kbd className="ml-auto font-mono text-xs text-muted-foreground">?</kbd>
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={onSignOut}>
+              <DropdownMenuItem onSelect={() => void signOut()}>
                 <LogOut /> Sign out…
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -1048,11 +1513,12 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
             </header>
           )}
 
-          <div className="relative border-b p-2">
+          <div className="border-b p-2">
+            <div className="relative">
             {aiMode ? (
-              <Sparkles className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-primary" />
+              <Sparkles className="pointer-events-none absolute left-2 top-1/2 size-4 -translate-y-1/2 text-primary" />
             ) : (
-              <SearchIcon className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <SearchIcon className="pointer-events-none absolute left-2 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             )}
             <Input
               ref={searchRef}
@@ -1073,15 +1539,32 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
                 }
               }}
               placeholder={aiMode ? "Ask about your mail, then press Enter" : "Search mail  ( / )"}
-              className={cn("pr-9 pl-8", aiMode && "border-primary")}
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => setSearchFocused(false)}
+              className={cn("pr-16 pl-8", aiMode && "border-primary")}
               aria-label={aiMode ? "Ask AI about your mail" : "Search mail"}
             />
+            {query && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="absolute top-1/2 right-8 size-7 -translate-y-1/2"
+                onClick={() => {
+                  setQuery("");
+                  searchRef.current?.focus();
+                }}
+                aria-label="Clear search"
+                title="Clear search (Esc)"
+              >
+                <X />
+              </Button>
+            )}
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  className="absolute top-1/2 right-3 size-7 -translate-y-1/2"
+                  className="absolute top-1/2 right-0.5 size-7 -translate-y-1/2"
                   onClick={toggleAIMode}
                   aria-label={aiMode ? "Switch to keyword search" : "Ask AI instead"}
                   aria-pressed={aiMode}
@@ -1091,6 +1574,30 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
               </TooltipTrigger>
               <TooltipContent>{aiMode ? "Switch to keyword search" : "Ask AI: search in plain language"}</TooltipContent>
             </Tooltip>
+            </div>
+            {!aiMode && (searchFocused || query) && (
+              <div className="flex flex-wrap items-center gap-1 pt-2" role="group" aria-label="Search filters">
+                {FILTERS.map(({ token, label }) => {
+                  const on = query.split(/\s+/).includes(token);
+                  return (
+                    <button
+                      key={token}
+                      type="button"
+                      aria-pressed={on}
+                      title={token}
+                      onMouseDown={(e) => e.preventDefault()} // keep focus in the search box
+                      onClick={() => toggleFilter(token)}
+                      className={cn(
+                        "rounded-full border px-2 py-0.5 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                        on ? "border-primary bg-primary/12" : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                      )}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {error && (
@@ -1109,6 +1616,8 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
               <p className="p-8 text-center text-sm text-muted-foreground">
                 {aiResults
                   ? "Claude didn't find any matching messages."
+                  : gmailSearching
+                  ? "Searching Gmail…"
                   : searching
                   ? "No messages match."
                   : downloading
@@ -1131,6 +1640,14 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
                       note={aiNotes.get(m.id)}
                       selected={m.id === selectedId}
                       checked={checked.has(m.id)}
+                      group={groupAt(row.index)}
+                      compact={prefs.density === "compact"}
+                      sentView={view === "SENT" && !searching}
+                      chips={userLabels.filter((l) => (l.id !== view || searching) && m.labels?.includes(l.id))}
+                      terms={terms}
+                      menu={() => rowMenu(m)}
+                      bulk={bulk}
+                      onStar={() => starTargets([m.id], [m])}
                       onClick={(e) => onRowClick(row.index, e)}
                       onDoubleClick={isDraft(m) ? () => editDraft(m.id) : undefined}
                       onCheck={(e) => toggleCheck(row.index, e)}
@@ -1138,6 +1655,29 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
                   );
                 })}
               </ul>
+            )}
+            {results !== null && !aiResults && (
+              <div className="flex flex-col items-center gap-2 p-4 text-center text-xs text-muted-foreground">
+                {gmailSearching ? (
+                  list.length > 0 && (
+                    <span className="flex items-center gap-2">
+                      <Loader2 className="size-3.5 animate-spin" /> Searching Gmail…
+                    </span>
+                  )
+                ) : gmailSearch ? (
+                  list.length >= SEARCH_LIMIT && `Showing the newest ${SEARCH_LIMIT} matches. Add words or dates to narrow it down.`
+                ) : (
+                  <>
+                    <span>
+                      {list.length >= SEARCH_LIMIT && `Showing the newest ${SEARCH_LIMIT} matches. `}
+                      Searched senders, subjects and previews on this computer.
+                    </span>
+                    <Button size="sm" variant="outline" onClick={() => runSearch(query.trim(), true)}>
+                      <SearchIcon /> Search all of Gmail
+                    </Button>
+                  </>
+                )}
+              </div>
             )}
             {loadingMore && (
               <div className="flex items-center justify-center gap-2 p-3 text-xs text-muted-foreground">
@@ -1181,7 +1721,10 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
         </main>
       </div>
 
-      <ComposeDialog
+      <div role="status" aria-live="polite" className="sr-only">
+        {announcement}
+      </div>
+      <ComposeWindow
         ref={composeHandle}
         onQueued={onQueued}
         mode={compose.mode}
@@ -1190,6 +1733,16 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
         aiReady={!!ai?.configured}
         onNeedAI={() => setAISettingsOpen(true)}
       />
+      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} commands={paletteOpen ? commands() : NO_COMMANDS} />
+      <SettingsDialog
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        aiConfigured={!!ai?.configured}
+        onAISettings={() => {
+          setSettingsOpen(false);
+          setAISettingsOpen(true);
+        }}
+      />
       <ShortcutsDialog open={helpOpen} onOpenChange={setHelpOpen} />
       <AISettingsDialog open={aiSettingsOpen} onOpenChange={setAISettingsOpen} status={ai} onStatus={setAI} />
       <AIReplyDialog
@@ -1197,13 +1750,15 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
         onClose={() => setAIReplyFor(null)}
         onDraft={(draft, all) => {
           setAIReplyFor(null);
-          setCompose({ mode: all ? "replyAll" : "reply", draft });
+          void startCompose(all ? "replyAll" : "reply", draft);
         }}
       />
       <TriageDialog open={triageOpen} onOpenChange={setTriageOpen} onApply={applyTriage} onOpenMessage={openById} />
     </div>
   );
 }
+
+const NO_COMMANDS: Command[] = [];
 
 /** A message in its undo window. */
 type Outgoing = { run: () => void; toastId: string | number; draft: EditDraft; mode: ComposeMode };
@@ -1216,6 +1771,8 @@ type Bulk = {
   moveToInbox: (ids: string[]) => void;
   trash: (ids: string[]) => void;
   restore: (ids: string[]) => void;
+  spam: (ids: string[]) => void;
+  notSpam: (ids: string[]) => void;
   setUnread: (ids: string[], unread: boolean) => void;
   setStarred: (ids: string[], starred: boolean) => void;
   toggleLabel: (ids: string[], labelId: string, add: boolean) => void;
@@ -1248,7 +1805,7 @@ function BulkBar({ ids, list, view, userLabels, onSelectAll, bulk }: {
       <span className="mr-auto min-w-0 truncate text-sm font-medium">{ids.length} selected</span>
 
       {view === "DRAFT" ? (
-        <BarButton label="Discard drafts" onClick={() => bulk.discardDrafts(ids)}>
+        <BarButton label="Discard drafts (#)" onClick={() => bulk.discardDrafts(ids)}>
           <Trash2 />
         </BarButton>
       ) : view === "TRASH" ? (
@@ -1257,8 +1814,12 @@ function BulkBar({ ids, list, view, userLabels, onSelectAll, bulk }: {
         </BarButton>
       ) : (
         <>
-          {view === "INBOX" || anyInInbox ? (
-            <BarButton label="Archive" onClick={() => bulk.archive(ids)}>
+          {view === "SPAM" ? (
+            <BarButton label="Not spam" onClick={() => bulk.notSpam(ids)}>
+              <ShieldCheck />
+            </BarButton>
+          ) : view === "INBOX" || anyInInbox ? (
+            <BarButton label="Archive (E)" onClick={() => bulk.archive(ids)}>
               <Archive />
             </BarButton>
           ) : (
@@ -1266,7 +1827,7 @@ function BulkBar({ ids, list, view, userLabels, onSelectAll, bulk }: {
               <InboxIcon />
             </BarButton>
           )}
-          <BarButton label="Delete" onClick={() => bulk.trash(ids)}>
+          <BarButton label="Delete (#)" onClick={() => bulk.trash(ids)}>
             <Trash2 />
           </BarButton>
         </>
@@ -1274,15 +1835,15 @@ function BulkBar({ ids, list, view, userLabels, onSelectAll, bulk }: {
       {view !== "DRAFT" && (
         <>
           {anyUnread ? (
-            <BarButton label="Mark as read" onClick={() => bulk.setUnread(ids, false)}>
+            <BarButton label="Mark as read (Shift+I)" onClick={() => bulk.setUnread(ids, false)}>
               <MailOpen />
             </BarButton>
           ) : (
-            <BarButton label="Mark as unread" onClick={() => bulk.setUnread(ids, true)}>
+            <BarButton label="Mark as unread (Shift+U)" onClick={() => bulk.setUnread(ids, true)}>
               <Mail />
             </BarButton>
           )}
-          <BarButton label={allStarred ? "Remove star" : "Star"} onClick={() => bulk.setStarred(ids, !allStarred)}>
+          <BarButton label={allStarred ? "Remove star (S)" : "Star (S)"} onClick={() => bulk.setStarred(ids, !allStarred)}>
             {allStarred ? <StarOff /> : <Star />}
           </BarButton>
           <DropdownMenu>
@@ -1300,7 +1861,7 @@ function BulkBar({ ids, list, view, userLabels, onSelectAll, bulk }: {
               <DropdownMenuLabel>Label {plural(ids.length, "message")}</DropdownMenuLabel>
               <DropdownMenuSeparator />
               {userLabels.length === 0 && (
-                <p className="px-2 py-1.5 text-sm text-muted-foreground">No labels yet. Create them in Gmail.</p>
+                <p className="px-2 py-1.5 text-sm text-muted-foreground">No labels yet. Create one in the sidebar.</p>
               )}
               {userLabels.map((l) => {
                 const n = has(l.id);
@@ -1347,35 +1908,45 @@ function BarButton({ label, onClick, children }: { label: string; onClick: () =>
   );
 }
 
-function NavItem({ name, icon, active, collapsed, onClick }: {
+function NavItem({ name, icon, active, collapsed, count = 0, quiet, trailing, onClick }: {
   name: string;
   icon: React.ReactNode;
   active: boolean;
   collapsed: boolean;
+  /** Unread messages. */
+  count?: number;
+  /** Don't emphasize the name when there's unread mail. */
+  quiet?: boolean;
+  /** Leave room for a button on the right. */
+  trailing?: boolean;
   onClick: () => void;
 }) {
   const button = (
     <button
       onClick={onClick}
       aria-current={active ? "page" : undefined}
-      aria-label={collapsed ? name : undefined}
+      aria-label={count > 0 ? `${name}, ${count} unread` : collapsed ? name : undefined}
       className={cn(
         "flex w-full items-center gap-3 rounded-md px-2 py-1.5 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
         active
           ? "bg-primary/12 font-medium text-foreground [&_svg]:text-primary"
           : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
-        collapsed && "h-8 justify-center px-0",
+        collapsed && "relative h-8 justify-center px-0",
+        trailing && "pr-8",
+        count > 0 && !quiet && !collapsed && "font-semibold text-foreground",
       )}
     >
       {icon}
-      {!collapsed && <span className="truncate">{name}</span>}
+      {!collapsed && <span className="min-w-0 flex-1 truncate text-left">{name}</span>}
+      {!collapsed && count > 0 && <span className="shrink-0 text-xs tabular-nums">{count > 999 ? "999+" : count}</span>}
+      {collapsed && count > 0 && !quiet && <span className="absolute top-1 right-1 size-2 rounded-full bg-primary" />}
     </button>
   );
   if (!collapsed) return button;
   return (
     <Tooltip>
       <TooltipTrigger asChild>{button}</TooltipTrigger>
-      <TooltipContent side="right">{name}</TooltipContent>
+      <TooltipContent side="right">{count > 0 ? `${name} (${count} unread)` : name}</TooltipContent>
     </Tooltip>
   );
 }
@@ -1416,7 +1987,22 @@ function SyncIndicator({ sync }: { sync: SyncStatus | null }) {
   return null;
 }
 
-function MessageRow({ index, measureRef, top, msg, note, selected, checked, onClick, onDoubleClick, onCheck }: {
+/** Text with the searched words marked. */
+function Highlight({ text, terms }: { text: string; terms: string[] }) {
+  return splitMatches(text, terms).map((p, i) =>
+    p.hit ? (
+      <mark key={i} className="rounded-xs bg-yellow-300/60 text-inherit dark:bg-yellow-500/35">
+        {p.text}
+      </mark>
+    ) : (
+      p.text
+    ),
+  );
+}
+
+function MessageRow({
+  index, measureRef, top, msg, note, selected, checked, group, compact, sentView, chips, terms, menu, bulk, onStar, onClick, onDoubleClick, onCheck,
+}: {
   index: number;
   measureRef: (el: HTMLElement | null) => void;
   top: number;
@@ -1424,58 +2010,174 @@ function MessageRow({ index, measureRef, top, msg, note, selected, checked, onCl
   note?: string;
   selected: boolean;
   checked: boolean;
+  /** Date heading shown above the row. */
+  group?: string;
+  compact: boolean;
+  /** Show who it's to instead of yourself. */
+  sentView: boolean;
+  chips: Label[];
+  terms: string[];
+  menu: () => React.ReactNode;
+  bulk: Bulk;
+  onStar: () => void;
   onClick: (e: React.MouseEvent) => void;
   onDoubleClick?: () => void;
   onCheck: (e: { shiftKey: boolean }) => void;
 }) {
   const draft = isDraft(msg);
+  const has = (l: string) => !!msg.labels?.includes(l);
+  const sent = has("SENT") && (sentView || !has("INBOX"));
+  const name = sent && msg.to ? `To: ${msg.to}` : msg.fromName;
+  const ids = [msg.id];
   return (
     <li
       ref={measureRef}
       data-index={index}
       style={{ transform: `translateY(${top}px)` }}
       aria-current={selected || undefined}
-      className={cn(
-        "group absolute top-0 left-0 flex w-full items-start gap-2 border-b pl-3 transition-colors hover:bg-accent/50",
-        selected && "bg-primary/10 shadow-[inset_3px_0_0_var(--primary)] hover:bg-primary/15 dark:bg-primary/20 dark:hover:bg-primary/25",
-        checked && "bg-primary/15 hover:bg-primary/20 dark:bg-primary/25 dark:hover:bg-primary/30",
-      )}
+      className="absolute top-0 left-0 w-full"
     >
-      <Checkbox
-        className={cn("mt-3.5", !checked && "opacity-40 group-hover:opacity-100")}
-        checked={checked}
-        onClick={(e) => {
-          e.preventDefault();
-          onCheck(e);
-        }}
-        aria-label={`Select message from ${msg.fromName}`}
-      />
-      <button
-        onClick={onClick}
-        onDoubleClick={onDoubleClick}
-        title={onDoubleClick ? "Double-click to edit" : undefined}
-        className="flex min-w-0 flex-1 flex-col gap-0.5 py-3 pr-4 text-left"
-      >
-        <div className="flex items-center gap-2">
-          {msg.unread && <span className="size-2 shrink-0 rounded-full bg-primary" role="img" aria-label="Unread" />}
-          <span className={cn("flex-1 truncate text-sm", msg.unread ? "font-semibold" : "text-foreground/80")}>
-            {draft ? <span className="text-destructive">Draft</span> : msg.fromName}
-          </span>
-          {msg.starred && <Star className="size-3.5 fill-yellow-400 text-yellow-400" />}
-          <span className="shrink-0 text-xs text-muted-foreground">{formatMailDate(msg.date)}</span>
-        </div>
-        <div className={cn("truncate text-sm", msg.unread ? "font-medium" : "text-foreground/80")}>
-          {msg.subject || "(no subject)"}
-        </div>
-        <div className="line-clamp-2 text-xs text-muted-foreground">{msg.snippet}</div>
-        {note && (
-          <div className="mt-0.5 flex items-start gap-1 text-xs text-primary">
-            <Sparkles className="mt-0.5 size-3 shrink-0" />
-            <span>{note}</span>
+      {group && (
+        <div className="border-b bg-muted/40 px-4 py-1 text-xs font-medium text-muted-foreground">{group}</div>
+      )}
+      <ContextMenu>
+        <ContextMenuTrigger asChild>
+          <div
+            className={cn(
+              "group relative flex items-start gap-2 border-b pl-3 transition-colors hover:bg-accent/50 data-[state=open]:bg-accent",
+              selected && "bg-primary/10 shadow-[inset_3px_0_0_var(--primary)] hover:bg-primary/15 dark:bg-primary/20 dark:hover:bg-primary/25",
+              checked && "bg-primary/15 hover:bg-primary/20 dark:bg-primary/25 dark:hover:bg-primary/30",
+            )}
+          >
+            <Checkbox
+              className={cn(compact ? "mt-2.5" : "mt-3.5", !checked && "opacity-40 group-hover:opacity-100")}
+              checked={checked}
+              onClick={(e) => {
+                e.preventDefault();
+                onCheck(e);
+              }}
+              aria-label={`Select message from ${msg.fromName}`}
+            />
+            <button
+              onClick={onClick}
+              onDoubleClick={onDoubleClick}
+              title={onDoubleClick ? "Double-click to edit" : undefined}
+              className={cn("flex min-w-0 flex-1 flex-col gap-0.5 pr-4 text-left", compact ? "py-1.5" : "py-3")}
+            >
+              <div className="flex w-full items-center gap-2">
+                {msg.unread && <span className="size-2 shrink-0 rounded-full bg-primary" role="img" aria-label="Unread" />}
+                <span className={cn("flex-1 truncate text-sm", msg.unread ? "font-semibold" : "text-foreground/80")}>
+                  {draft ? (
+                    <>
+                      <span className="text-destructive">Draft</span>
+                      {msg.to && <span className="text-muted-foreground"> · {msg.to}</span>}
+                    </>
+                  ) : (
+                    <Highlight text={name} terms={terms} />
+                  )}
+                </span>
+                {msg.starred && <Star className="size-3.5 shrink-0 fill-yellow-400 text-yellow-400" aria-label="Starred" />}
+                <span className="shrink-0 text-xs text-muted-foreground">{formatMailDate(msg.date)}</span>
+              </div>
+              <div className="flex w-full items-center gap-1.5">
+                <span className={cn("min-w-0 flex-1 truncate text-sm", msg.unread ? "font-medium" : "text-foreground/80")}>
+                  <Highlight text={msg.subject || "(no subject)"} terms={terms} />
+                </span>
+                {chips.slice(0, 2).map((l) => (
+                  <span
+                    key={l.id}
+                    title={l.name}
+                    className="max-w-24 shrink-0 truncate rounded px-1.5 text-[11px] leading-4"
+                    style={{ background: l.background || "var(--muted)", color: l.textColor || "var(--muted-foreground)" }}
+                  >
+                    {l.name.slice(l.name.lastIndexOf("/") + 1)}
+                  </span>
+                ))}
+                {chips.length > 2 && (
+                  <span className="shrink-0 text-[11px] text-muted-foreground" title={chips.map((l) => l.name).join(", ")}>
+                    +{chips.length - 2}
+                  </span>
+                )}
+              </div>
+              {!compact && (
+                <div className="line-clamp-2 text-xs text-muted-foreground">
+                  <Highlight text={msg.snippet} terms={terms} />
+                </div>
+              )}
+              {note && (
+                <div className="mt-0.5 flex items-start gap-1 text-xs text-primary">
+                  <Sparkles className="mt-0.5 size-3 shrink-0" />
+                  <span>{note}</span>
+                </div>
+              )}
+            </button>
+            <div
+              className={cn(
+                "absolute right-2 hidden rounded-md bg-popover p-0.5 shadow-sm ring-1 ring-foreground/10 group-hover:flex group-has-[:focus-visible]:flex",
+                compact ? "top-1" : "top-1.5",
+              )}
+            >
+              {draft ? (
+                <RowButton label="Discard draft" onClick={() => bulk.discardDrafts(ids)}>
+                  <Trash2 />
+                </RowButton>
+              ) : (
+                <>
+                  {has("TRASH") ? (
+                    <RowButton label="Restore from trash" onClick={() => bulk.restore(ids)}>
+                      <Undo2 />
+                    </RowButton>
+                  ) : has("SPAM") ? (
+                    <RowButton label="Not spam" onClick={() => bulk.notSpam(ids)}>
+                      <ShieldCheck />
+                    </RowButton>
+                  ) : has("INBOX") ? (
+                    <RowButton label="Archive" onClick={() => bulk.archive(ids)}>
+                      <Archive />
+                    </RowButton>
+                  ) : (
+                    <RowButton label="Move to inbox" onClick={() => bulk.moveToInbox(ids)}>
+                      <InboxIcon />
+                    </RowButton>
+                  )}
+                  {!has("TRASH") && (
+                    <RowButton label="Delete" onClick={() => bulk.trash(ids)}>
+                      <Trash2 />
+                    </RowButton>
+                  )}
+                  <RowButton
+                    label={msg.unread ? "Mark as read" : "Mark as unread"}
+                    onClick={() => bulk.setUnread(ids, !msg.unread)}
+                  >
+                    {msg.unread ? <MailOpen /> : <Mail />}
+                  </RowButton>
+                  <RowButton label={msg.starred ? "Remove star" : "Star"} onClick={onStar}>
+                    <Star className={cn(msg.starred && "fill-yellow-400 text-yellow-400")} />
+                  </RowButton>
+                </>
+              )}
+            </div>
           </div>
-        )}
-      </button>
+        </ContextMenuTrigger>
+        {/* Focus may have moved on already, e.g. to a reply. */}
+        <ContextMenuContent onCloseAutoFocus={(e) => e.preventDefault()}>
+          <RowMenu render={menu} />
+        </ContextMenuContent>
+      </ContextMenu>
     </li>
+  );
+}
+
+/** Builds the menu only once it's opened. */
+function RowMenu({ render }: { render: () => React.ReactNode }) {
+  return <>{render()}</>;
+}
+
+function RowButton({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <Button variant="ghost" size="icon-xs" onClick={onClick} aria-label={label} title={label}>
+      {children}
+    </Button>
   );
 }
 

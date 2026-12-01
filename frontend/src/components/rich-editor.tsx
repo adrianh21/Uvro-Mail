@@ -38,7 +38,9 @@ export function RichEditor({ initialHTML, onChange, onReady, className }: {
       }),
       Placeholder.configure({ placeholder: "Write your message…" }),
     ],
-    content: initialHTML,
+    // The editor wants a paragraph at the end. Adding it here means opening a
+    // reply doesn't count as editing it.
+    content: /<\/(blockquote|ul|ol)>\s*$/.test(initialHTML) ? initialHTML + "<p></p>" : initialHTML,
     onUpdate: () => onChange(),
     editorProps: {
       attributes: { class: "rich-editor min-h-60 px-3 py-2 text-sm outline-none", "aria-label": "Message" },

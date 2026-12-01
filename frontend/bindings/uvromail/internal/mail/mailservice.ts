@@ -64,6 +64,13 @@ export function ComposeAI(req: $models.ComposeAIRequest): $CancellablePromise<$m
 }
 
 /**
+ * CreateLabel creates a Gmail label. "Parent/Child" nests it, as in Gmail.
+ */
+export function CreateLabel(name: string): $CancellablePromise<$models.Label> {
+    return $Call.ByID(1663931428, name);
+}
+
+/**
  * DiscardDraft deletes a saved draft.
  */
 export function DiscardDraft(draftID: string): $CancellablePromise<void> {
@@ -220,6 +227,15 @@ export function SearchContacts(query: string): $CancellablePromise<$models.Conta
 }
 
 /**
+ * SearchGmail searches the whole mailbox on Gmail (message bodies included)
+ * and understands Gmail's operators, such as from:, has:attachment and
+ * before:. Matches that aren't cached yet are downloaded.
+ */
+export function SearchGmail(query: string): $CancellablePromise<$models.MessageSummary[] | null> {
+    return $Call.ByID(350261176, query);
+}
+
+/**
  * Send sends a message (or a saved draft) from the signed-in account.
  */
 export function Send(d: $models.Draft): $CancellablePromise<void> {
@@ -252,6 +268,14 @@ export function SetStarred(ids: string[] | null, starred: boolean): $Cancellable
  */
 export function SetUnread(ids: string[] | null, unread: boolean): $CancellablePromise<void> {
     return $Call.ByID(2404318217, ids, unread);
+}
+
+/**
+ * ShowNotification shows a desktop notification. Clicking it brings the app
+ * to the front and opens messageID (if any).
+ */
+export function ShowNotification(title: string, body: string, messageID: string): $CancellablePromise<void> {
+    return $Call.ByID(1158731536, title, body, messageID);
 }
 
 /**
@@ -302,6 +326,14 @@ export function Trash(ids: string[] | null): $CancellablePromise<void> {
  */
 export function Triage(): $CancellablePromise<$models.TriageItem[] | null> {
     return $Call.ByID(3769916434);
+}
+
+/**
+ * UnreadCounts returns the number of unread cached messages per label, leaving
+ * out spam and trash (except in their own counts).
+ */
+export function UnreadCounts(): $CancellablePromise<{ [_ in string]?: number } | null> {
+    return $Call.ByID(578947545);
 }
 
 /**

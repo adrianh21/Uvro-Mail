@@ -33,6 +33,7 @@ type fakeGmail struct {
 	sent        []*gmail.Message
 	drafts      map[string]*gmail.Draft
 	nextID      int
+	lastQuery   string // of the last messages.list
 	rateLimitN  atomic.Int32
 	getCalls    atomic.Int32
 	historyHits atomic.Int32
@@ -226,6 +227,13 @@ func (f *fakeGmail) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		delete(f.drafts, id)
 		w.WriteHeader(http.StatusNoContent)
 
+	case path == "labels" && r.Method == http.MethodPost:
+		var l gmail.Label
+		json.NewDecoder(r.Body).Decode(&l)
+		l.Id, l.Type = "Label_"+strconv.Itoa(len(f.labels)+1), "user"
+		f.labels = append(f.labels, &l)
+		writeJSON(w, &l)
+
 	case path == "labels":
 		writeJSON(w, &gmail.ListLabelsResponse{Labels: f.labels})
 
@@ -257,6 +265,7 @@ func (f *fakeGmail) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, &gmail.Profile{EmailAddress: "me@example.com", HistoryId: f.historyID})
 
 	case path == "messages":
+		f.lastQuery = q.Get("q")
 		var list []*gmail.Message
 		for _, m := range f.messages {
 			if l := q.Get("labelIds"); l == "" || slices.Contains(m.LabelIds, l) {

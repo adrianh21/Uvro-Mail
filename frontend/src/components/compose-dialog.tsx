@@ -1,9 +1,8 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { Editor } from "@tiptap/react";
-import { Loader2, Paperclip, Send, Trash2, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Loader2, Maximize2, Minimize2, Paperclip, Send, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { RichEditor, editorPlainText } from "@/components/rich-editor";
@@ -13,6 +12,7 @@ import { confirmDialog } from "@/components/app-dialogs";
 import { cn } from "@/lib/utils";
 import { formatAddresses, parseAddresses, unique } from "@/lib/addresses";
 import { errorMessage } from "@/lib/format";
+import { getPrefs, setComposing } from "@/lib/prefs";
 import { MailService } from "../../bindings/uvromail/internal/mail";
 import type { Draft, DraftAttachment } from "../../bindings/uvromail/internal/mail/models";
 
@@ -29,19 +29,23 @@ const TITLES: Record<ComposeMode, string> = {
 /** Gmail's limit for the total size of attachments. */
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 const AUTOSAVE_DELAY_MS = 2500;
-/** How long a sent message can be undone. */
-const UNDO_SEND_SECONDS = 10;
 
 const RECIPIENT_FIELDS = ["to", "cc", "bcc"] as const;
 type RecipientField = (typeof RECIPIENT_FIELDS)[number];
 const FIELD_NAMES: Record<RecipientField, string> = { to: "To", cc: "Cc", bcc: "Bcc" };
 const NO_TEXT: Record<RecipientField, string> = { to: "", cc: "", bcc: "" };
 
-/** Draft as edited in the dialog: attachments are always an array. */
+/** Draft as edited in the window: attachments are always an array. */
 export type EditDraft = Omit<Draft, "attachments"> & { attachments: DraftAttachment[] };
 
-/** Closes the window, saving its draft. Resolves to false if it stayed open. */
-export type ComposeHandle = { close: () => Promise<boolean> };
+export type ComposeHandle = {
+  /** Closes the window, saving its draft. Resolves to false if it stayed open. */
+  close: () => Promise<boolean>;
+  /** Brings the window back up and focuses it. */
+  show: () => void;
+  /** The Gmail draft being edited ("" if not saved yet). */
+  draftId: () => string;
+};
 
 export const EMPTY_DRAFT: EditDraft = {
   draftId: "",
@@ -83,7 +87,8 @@ function readFile(file: File): Promise<DraftAttachment> {
   });
 }
 
-export function ComposeDialog({ mode, draft, onClose, onQueued, aiReady, onNeedAI, ref }: {
+/** The compose window. It floats over the app, which stays usable behind it. */
+export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedAI, ref }: {
   mode: ComposeMode;
   draft: Draft | null; // null = closed
   onClose: () => void;
@@ -103,6 +108,15 @@ export function ComposeDialog({ mode, draft, onClose, onQueued, aiReady, onNeedA
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [dragging, setDragging] = useState(false);
   const [session, setSession] = useState(0); // remounts the editor per draft
+  const [minimized, setMinimized] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const initialText = useRef(""); // body text before any edits (e.g. a signature)
+  const open = draft !== null;
+
+  useEffect(() => {
+    setComposing(open);
+    return () => setComposing(false);
+  }, [open]);
 
   const editorRef = useRef<Editor | null>(null);
   const toRef = useRef<HTMLInputElement>(null);
@@ -118,7 +132,7 @@ export function ComposeDialog({ mode, draft, onClose, onQueued, aiReady, onNeedA
     dRef.current = d;
   }, [d]);
 
-  // Load a new draft into the dialog.
+  // Load a new draft into the window.
   useEffect(() => {
     if (!draft) return;
     const initial = { ...EMPTY_DRAFT, ...draft, attachments: draft.attachments ?? [] };
@@ -139,10 +153,9 @@ export function ComposeDialog({ mode, draft, onClose, onQueued, aiReady, onNeedA
     setError(null);
     setSending(false);
     setAIPanel(null);
+    setMinimized(false);
     setSaveState(initial.draftId ? "saved" : "idle");
     setSession((s) => s + 1);
-    // Fallback for when Radix skips its open auto-focus (e.g. reopening
-    // while the previous close animation is still running).
     const focusTimer = setTimeout(focusInitial, 0);
     return () => {
       clearTimeout(timer.current);
@@ -189,8 +202,14 @@ export function ComposeDialog({ mode, draft, onClose, onQueued, aiReady, onNeedA
     };
   }
 
+  /** Whether you wrote anything (a signature alone doesn't count). */
+  function hasText(s: EditDraft) {
+    const text = s.text.trim();
+    return text !== "" && text !== initialText.current;
+  }
+
   function isBlank(s: EditDraft) {
-    return !s.to.trim() && !s.cc.trim() && !s.bcc.trim() && !s.subject.trim() && !s.text.trim() && s.attachments.length === 0;
+    return !s.to.trim() && !s.cc.trim() && !s.bcc.trim() && !s.subject.trim() && !hasText(s) && s.attachments.length === 0;
   }
 
   /** Saves to Gmail drafts. Saves are queued so they never overlap. */
@@ -300,7 +319,7 @@ export function ComposeDialog({ mode, draft, onClose, onQueued, aiReady, onNeedA
       // Keep an up-to-date copy in Drafts until it's really sent.
       await save();
       const message = { ...s, draftId: draftIdRef.current };
-      const queued = await MailService.QueueSend(message, UNDO_SEND_SECONDS);
+      const queued = await MailService.QueueSend(message, getPrefs().undoSeconds);
       onClose();
       onQueued(queued.id, { ...message, draftId: queued.draftId }, mode);
     } catch (e) {
@@ -347,7 +366,14 @@ export function ComposeDialog({ mode, draft, onClose, onQueued, aiReady, onNeedA
     return true;
   }
 
-  useImperativeHandle(ref, () => ({ close }));
+  useImperativeHandle(ref, () => ({
+    close,
+    show: () => {
+      setMinimized(false);
+      setTimeout(focusInitial, 0);
+    },
+    draftId: () => draftIdRef.current,
+  }));
 
   async function discard() {
     clearTimeout(timer.current);
@@ -363,55 +389,79 @@ export function ComposeDialog({ mode, draft, onClose, onQueued, aiReady, onNeedA
 
   const totalSize = d.attachments.reduce((n, a) => n + attachmentSize(a), 0);
 
+  if (!open) return null;
+  const status =
+    saveState === "saving" ? "Saving…" : saveState === "saved" ? "Draft saved" : saveState === "error" ? "Couldn't save draft" : "";
   return (
-    <Dialog open={draft !== null} onOpenChange={(open) => !open && close()}>
-      <DialogContent
-        className={cn("flex max-h-[92vh] flex-col gap-3 sm:max-w-3xl", dragging && "ring-2 ring-primary")}
-        onOpenAutoFocus={(e) => {
+    <section
+      data-compose
+      aria-label={`Compose: ${TITLES[mode]}`}
+      tabIndex={-1}
+      className={cn(
+        "fixed right-4 bottom-0 z-30 flex flex-col rounded-t-xl bg-popover text-popover-foreground shadow-2xl ring-1 ring-foreground/15 outline-none",
+        minimized
+          ? "w-80 max-w-[calc(100vw-2rem)]"
+          : expanded
+            ? "top-12 bottom-4 left-4 mx-auto w-auto max-w-5xl rounded-b-xl"
+            : "h-[min(38rem,calc(100vh-3.5rem))] w-[min(36rem,calc(100vw-2rem))]",
+        dragging && "ring-2 ring-primary",
+      )}
+      onKeyDown={(e) => {
+        // Not for menus and dialogs opened from here, or keys already used.
+        if (e.defaultPrevented || !e.currentTarget.contains(e.target as Node)) return;
+        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
           e.preventDefault();
-          focusInitial();
-        }}
-        onInteractOutside={(e) => {
-          // Clicking a toast (e.g. Undo) shouldn't close the window.
-          if ((e.target as Element | null)?.closest?.("[data-sonner-toaster]")) e.preventDefault();
-        }}
-        onEscapeKeyDown={(e) => {
+          send();
+        } else if (e.key === "Escape") {
           // Esc closes suggestions or the AI prompt first, then the window.
-          if (document.querySelector("[data-recipient-suggestions]")) {
-            e.preventDefault();
-          } else if (aiPanel) {
-            e.preventDefault();
-            setAIPanel(null);
-          }
-        }}
-        onKeyDown={(e) => {
-          if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-            e.preventDefault();
-            send();
-          }
-        }}
-        onDragOver={(e) => {
-          if (e.dataTransfer.types.includes("Files")) {
-            e.preventDefault();
-            setDragging(true);
-          }
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={(e) => {
-          if (e.dataTransfer.files.length > 0) {
-            e.preventDefault();
-            addFiles(e.dataTransfer.files);
-          }
-          setDragging(false);
-        }}
-      >
-        <DialogHeader className="flex-row items-center gap-3">
-          <DialogTitle>{TITLES[mode]}</DialogTitle>
-          <DialogDescription className="text-xs">
-            {saveState === "saving" ? "Saving…" : saveState === "saved" ? "Draft saved" : saveState === "error" ? "Couldn't save draft" : ""}
-          </DialogDescription>
-        </DialogHeader>
+          if (document.querySelector("[data-recipient-suggestions]")) return;
+          e.preventDefault();
+          if (aiPanel) setAIPanel(null);
+          else close();
+        }
+      }}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("Files")) {
+          e.preventDefault();
+          setDragging(true);
+        }
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={(e) => {
+        if (e.dataTransfer.files.length > 0) {
+          e.preventDefault();
+          addFiles(e.dataTransfer.files);
+        }
+        setDragging(false);
+      }}
+    >
+      <header className="flex h-10 shrink-0 items-center gap-0.5 rounded-t-xl bg-muted pr-1 pl-4">
+        <button
+          type="button"
+          className="flex h-full min-w-0 flex-1 items-center gap-3 text-left outline-none focus-visible:underline"
+          aria-expanded={!minimized}
+          onClick={() => setMinimized(!minimized)}
+        >
+          <span className="truncate text-sm font-medium">{(minimized && d.subject) || TITLES[mode]}</span>
+          <span className="shrink-0 text-xs text-muted-foreground" aria-live="polite">
+            {status}
+          </span>
+        </button>
+        <HeaderButton label={minimized ? "Restore" : "Minimize"} onClick={() => setMinimized(!minimized)}>
+          {minimized ? <ChevronUp /> : <ChevronDown />}
+        </HeaderButton>
+        {!minimized && (
+          <HeaderButton label={expanded ? "Smaller window" : "Larger window"} onClick={() => setExpanded(!expanded)}>
+            {expanded ? <Minimize2 /> : <Maximize2 />}
+          </HeaderButton>
+        )}
+        <HeaderButton label="Save and close (Esc)" onClick={() => void close()}>
+          <X />
+        </HeaderButton>
+      </header>
 
+      {/* Kept mounted while minimized, so nothing typed is lost. */}
+      <div className={cn("flex min-h-0 flex-1 flex-col gap-3 p-4", minimized && "hidden")}>
         <div className="space-y-2">
           <Field label="To">
             <RecipientInput key={`to-${session}`} inputRef={toRef} {...recipientProps("to")} />
@@ -439,13 +489,14 @@ export function ComposeDialog({ mode, draft, onClose, onQueued, aiReady, onNeedA
         {session > 0 && (
           <RichEditor
             key={session}
-            initialHTML={draft?.html ?? ""}
+            initialHTML={draft.html}
             onChange={changed}
             onReady={(e) => {
               editorRef.current = e;
+              initialText.current = draft.draftId ? "" : editorPlainText(e).trim();
               setTimeout(focusInitial, 0);
             }}
-            className="min-h-72 flex-1"
+            className="min-h-32 flex-1"
           />
         )}
 
@@ -518,8 +569,16 @@ export function ComposeDialog({ mode, draft, onClose, onQueued, aiReady, onNeedA
             <TooltipContent>Discard draft</TooltipContent>
           </Tooltip>
         </div>
-      </DialogContent>
-    </Dialog>
+      </div>
+    </section>
+  );
+}
+
+function HeaderButton({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <Button type="button" variant="ghost" size="icon-sm" onClick={onClick} aria-label={label} title={label}>
+      {children}
+    </Button>
   );
 }
 
