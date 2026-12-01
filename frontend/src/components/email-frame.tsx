@@ -206,7 +206,7 @@ export function EmailFrame({ html, allowRemote, dark, hideQuote, onHasQuote, onR
   return (
     <iframe
       ref={ref}
-      title="Email content"
+      aria-label="Email content" // not title, which the browser shows on hover
       sandbox="allow-same-origin"
       srcDoc={doc}
       style={{ height }}

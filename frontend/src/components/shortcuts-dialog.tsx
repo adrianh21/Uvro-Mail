@@ -1,4 +1,6 @@
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Kbd } from "@/components/ui/kbd";
+import { SectionHeading } from "@/components/section-heading";
 import { SHORTCUT_HELP } from "@/lib/shortcuts";
 
 export function ShortcutsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
@@ -14,7 +16,7 @@ export function ShortcutsDialog({ open, onOpenChange }: { open: boolean; onOpenC
         <div className="grid gap-6 sm:grid-cols-3">
           {SHORTCUT_HELP.map(({ group, items }) => (
             <section key={group} className="space-y-2">
-              <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{group}</h3>
+              <SectionHeading>{group}</SectionHeading>
               <dl className="space-y-1.5 text-sm">
                 {items.map(([keys, description]) => (
                   <div key={keys} className="flex items-baseline justify-between gap-3">
@@ -42,9 +44,7 @@ function Keys({ keys }: { keys: string }) {
         /^( \/ | \+ | then )$/.test(p) ? (
           <span key={i}>{p.trim()}</span>
         ) : (
-          <kbd key={i} className="rounded border bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
-            {p}
-          </kbd>
+          <Kbd key={i}>{p}</Kbd>
         ),
       )}
     </span>

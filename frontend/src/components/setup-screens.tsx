@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { FolderOpen, Loader2, Mail, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ErrorBox } from "@/components/error-box";
 import { Logo } from "@/components/logo";
 import { MailService } from "../../bindings/uvromail/internal/mail";
 import type { Status } from "../../bindings/uvromail/internal/mail/models";
@@ -77,7 +78,7 @@ export function SignInScreen({ onSignedIn }: { onSignedIn: (s: Status) => void }
       <p className="text-muted-foreground">
         Sign in with Google to load your inbox. Your browser will open; when you're done, come back here.
       </p>
-      {error && <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
+      {error && <ErrorBox text={error} />}
       <Button size="lg" onClick={signIn} disabled={busy}>
         {busy ? <Loader2 className="animate-spin" /> : <Mail />}
         {busy ? "Waiting for browser…" : "Sign in with Google"}

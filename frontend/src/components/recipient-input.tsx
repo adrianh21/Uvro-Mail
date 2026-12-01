@@ -1,5 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState, type Ref } from "react";
-import { X } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { Listbox, ListboxOption } from "@/components/ui/listbox";
+import { Chip } from "@/components/chip";
+import { Tip } from "@/components/tip";
 import { cn } from "@/lib/utils";
 import { formatAddress, formatAddresses, isEmail, parseAddresses, unique } from "@/lib/addresses";
 import { MailService } from "../../bindings/uvromail/internal/mail";
@@ -143,24 +146,20 @@ export function RecipientInput({ label, value, text, onValue, onText, exclude, i
         }}
       >
         {chips.map((c, i) => (
-          <span
+          <Chip
             key={c.email}
-            title={formatAddress(c)}
-            className="flex max-w-full items-center gap-1 rounded-md bg-primary/10 py-0.5 pr-0.5 pl-2 text-sm dark:bg-primary/20"
+            name={c.name || c.email}
+            onRemove={() => remove(i)}
+            removeTabIndex={-1}
+            className="bg-primary/10 dark:bg-primary/20"
           >
-            <span className="truncate">{c.name || c.email}</span>
-            <button
-              type="button"
-              tabIndex={-1}
-              className="rounded p-0.5 text-muted-foreground hover:bg-foreground/10 hover:text-foreground"
-              aria-label={`Remove ${c.name || c.email}`}
-              onClick={() => remove(i)}
-            >
-              <X className="size-3" />
-            </button>
-          </span>
+            <Tip label={formatAddress(c)}>
+              <span className="truncate">{c.name || c.email}</span>
+            </Tip>
+          </Chip>
         ))}
-        <input
+        <Input
+          variant="plain"
           ref={(el) => {
             ownRef.current = el;
             if (typeof inputRef === "function") inputRef(el);
@@ -185,7 +184,7 @@ export function RecipientInput({ label, value, text, onValue, onText, exclude, i
             close();
           }}
           placeholder={chips.length === 0 && label === "To" ? "Name or email address" : undefined}
-          className="min-w-32 flex-1 bg-transparent px-1 text-sm outline-none placeholder:text-muted-foreground"
+          className="min-w-32 flex-1 px-1"
           autoComplete="off"
           spellCheck={false}
           role="combobox"
@@ -204,25 +203,19 @@ export function RecipientInput({ label, value, text, onValue, onText, exclude, i
         </p>
       )}
       {open && (
-        <ul
+        <Listbox
           id={listId}
-          role="listbox"
           aria-label={`${label} suggestions`}
           data-recipient-suggestions
-          className="absolute top-full left-0 z-50 mt-1 max-h-72 w-full max-w-md overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10"
+          className="absolute top-full left-0 z-50 mt-1 max-h-72 w-full max-w-md rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10"
         >
           {suggestions.map((c, i) => (
-            <li
+            <ListboxOption
               key={c.email}
               id={`${listId}-${i}`}
-              role="option"
-              aria-selected={i === active}
-              ref={(el) => {
-                if (el && i === active) el.scrollIntoView({ block: "nearest" });
-              }}
-              className={cn("cursor-default rounded-md px-2 py-1 text-sm", i === active && "bg-accent text-accent-foreground")}
+              active={i === active}
+              onActivate={() => setActive(i)}
               onMouseDown={(e) => e.preventDefault()} // keep focus in the field
-              onMouseMove={() => i !== active && setActive(i)}
               onClick={() => {
                 add([c]);
                 ownRef.current?.focus();
@@ -231,9 +224,9 @@ export function RecipientInput({ label, value, text, onValue, onText, exclude, i
               {/* The address is always shown: names are chosen by the sender. */}
               {c.name && <div className="truncate font-medium">{c.name}</div>}
               <div className={cn("truncate", c.name && "text-xs text-muted-foreground")}>{c.email}</div>
-            </li>
+            </ListboxOption>
           ))}
-        </ul>
+        </Listbox>
       )}
     </div>
   );

@@ -1,7 +1,9 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { SearchIcon } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { cn } from "@/lib/utils";
+import { Input } from "@/components/ui/input";
+import { Kbd } from "@/components/ui/kbd";
+import { Listbox, ListboxOption } from "@/components/ui/listbox";
 
 export type Command = {
   id: string;
@@ -66,7 +68,8 @@ export function CommandPalette({ open, onOpenChange, commands }: {
         <DialogDescription className="sr-only">Type to find an action, then press Enter.</DialogDescription>
         <div className="flex items-center gap-2 border-b px-3">
           <SearchIcon className="size-4 shrink-0 text-muted-foreground" />
-          <input
+          <Input
+            variant="plain"
             autoFocus
             value={query}
             onChange={(e) => {
@@ -84,7 +87,7 @@ export function CommandPalette({ open, onOpenChange, commands }: {
               }
             }}
             placeholder="Type a command or a label…"
-            className="h-11 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+            className="h-11 flex-1"
             role="combobox"
             aria-label="Find a command"
             aria-expanded
@@ -95,33 +98,24 @@ export function CommandPalette({ open, onOpenChange, commands }: {
             spellCheck={false}
           />
         </div>
-        <ul id={listId} role="listbox" aria-label="Commands" className="min-h-0 flex-1 overflow-y-auto p-1">
+        <Listbox id={listId} aria-label="Commands" className="min-h-0 flex-1">
           {found.length === 0 && <li className="p-4 text-center text-sm text-muted-foreground">No matching command.</li>}
           {found.map((c, i) => (
-            <li
+            <ListboxOption
               key={c.id}
               id={`${listId}-${i}`}
-              role="option"
-              aria-selected={i === at}
-              ref={(el) => {
-                if (el && i === at) el.scrollIntoView({ block: "nearest" });
-              }}
-              onMouseMove={() => i !== at && setActive(i)}
+              active={i === at}
+              onActivate={() => setActive(i)}
               onClick={() => run(c)}
-              className={cn(
-                "flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm [&_svg]:size-4 [&_svg]:shrink-0",
-                i === at && "bg-accent text-accent-foreground",
-              )}
+              className="flex items-center gap-2 py-1.5 [&_svg]:size-4 [&_svg]:shrink-0"
             >
               {c.icon}
               <span className="min-w-0 flex-1 truncate">{c.label}</span>
               <span className="shrink-0 text-xs text-muted-foreground">{c.group}</span>
-              {c.keys && (
-                <kbd className="shrink-0 rounded border bg-muted px-1.5 py-0.5 font-mono text-[11px]">{c.keys}</kbd>
-              )}
-            </li>
+              {c.keys && <Kbd>{c.keys}</Kbd>}
+            </ListboxOption>
           ))}
-        </ul>
+        </Listbox>
       </DialogContent>
     </Dialog>
   );

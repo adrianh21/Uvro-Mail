@@ -56,7 +56,7 @@ export default function App() {
   }
 
   return (
-    <TooltipProvider>
+    <TooltipProvider delayDuration={400} disableHoverableContent>
       <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
         <TitleBar />
         <div className="min-h-0 flex-1">{screen}</div>
