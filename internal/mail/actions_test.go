@@ -121,6 +121,27 @@ func TestActionsUpdateGmailAndCache(t *testing.T) {
 	}
 }
 
+func TestGetMessageLabels(t *testing.T) {
+	f := newFakeGmail()
+	f.add("m1", 1000, "one", "INBOX", "UNREAD")
+	f.add("m2", 2000, "two", "INBOX")
+	m, _ := newTestService(t, f)
+	if err := m.Archive(context.Background(), []string{"m2"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := m.GetMessageLabels([]string{"m1", "m2", "missing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || !slices.Equal(got["m1"], []string{"INBOX", "UNREAD"}) {
+		t.Errorf("labels = %v", got)
+	}
+	// Cached but unlabelled (archived) is an empty list, not "missing".
+	if l, ok := got["m2"]; !ok || l == nil || len(l) != 0 {
+		t.Errorf("archived labels = %v, present %v", l, ok)
+	}
+}
+
 func TestBackfillDownloadsViewOnce(t *testing.T) {
 	f := newFakeGmail()
 	f.add("in1", 9000, "inbox", "INBOX")

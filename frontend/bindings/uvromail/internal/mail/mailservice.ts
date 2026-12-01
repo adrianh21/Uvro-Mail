@@ -93,6 +93,15 @@ export function GetMessage(id: string): $CancellablePromise<$models.MessageDetai
 }
 
 /**
+ * GetMessageLabels returns the cached label ids of each message, so the UI can
+ * refresh the open message and undo exactly what changed. Messages that aren't
+ * cached are left out.
+ */
+export function GetMessageLabels(ids: string[] | null): $CancellablePromise<{ [_ in string]?: string[] | null } | null> {
+    return $Call.ByID(153250234, ids);
+}
+
+/**
  * GetStatus reports whether credentials exist and whether we're signed in.
  */
 export function GetStatus(): $CancellablePromise<$models.Status> {

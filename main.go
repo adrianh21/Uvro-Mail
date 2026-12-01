@@ -38,8 +38,8 @@ func main() {
 
 	app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:     "Uvro Mail",
-		Width:     1200,
-		Height:    780,
+		Width:     1280,
+		Height:    800,
 		MinWidth:  800,
 		MinHeight: 500,
 		// The app draws its own title bar (frontend/src/components/title-bar.tsx).

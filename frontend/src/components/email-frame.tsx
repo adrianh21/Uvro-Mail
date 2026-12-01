@@ -65,7 +65,7 @@ function buildDocument(clean: string, allowRemote: boolean) {
   // DOMPurify with WHOLE_DOCUMENT returns <html>…</html>; inject our head bits first.
   const head =
     `<meta http-equiv="Content-Security-Policy" content="${csp}">` +
-    `<style>html,body{margin:0;padding:16px;background:#fff;color:#1f1f1f;` +
+    `<style>html{padding:0}body{padding:16px}html,body{margin:0;background:#fff;color:#1f1f1f;` +
     `font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-wrap:anywhere}` +
     `img{max-width:100%;height:auto}table{max-width:100%}` +
     // Wide emails scroll sideways; match the app's slim scrollbars.
@@ -98,7 +98,20 @@ export function EmailFrame({ html, allowRemote, onRemoteCount }: {
     const onLoad = () => {
       const d = iframe.contentDocument;
       if (!d) return;
-      const measure = () => setHeight(Math.max(d.documentElement.scrollHeight, 80));
+      // Emails sized to the viewport would grow with the frame forever.
+      for (const el of [d.documentElement, d.body]) {
+        el.style.setProperty("height", "auto", "important");
+        el.style.setProperty("min-height", "0", "important");
+      }
+      // Measure the content, not scrollHeight (which never drops below the
+      // frame's own height), so the frame also shrinks when the pane widens.
+      const measure = () => {
+        const root = d.documentElement;
+        const content = Math.max(root.getBoundingClientRect().height, d.body.scrollHeight);
+        const scrollbar = root.scrollWidth > root.clientWidth ? 12 : 0;
+        const border = iframe.offsetHeight - iframe.clientHeight;
+        setHeight(Math.max(Math.ceil(content) + scrollbar + border, 80));
+      };
       measure();
       observer = new ResizeObserver(measure);
       observer.observe(d.body);

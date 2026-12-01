@@ -40,6 +40,29 @@ func (m *MailService) ListMessages(view, cursor string, limit int) (InboxPage, e
 	return InboxPage{Messages: msgs, NextPageToken: next}, nil
 }
 
+// GetMessageLabels returns the cached label ids of each message, so the UI can
+// refresh the open message and undo exactly what changed. Messages that aren't
+// cached are left out.
+func (m *MailService) GetMessageLabels(ids []string) (map[string][]string, error) {
+	if m.store == nil {
+		return nil, errNotSignedIn
+	}
+	out := make(map[string][]string, len(ids))
+	for _, id := range ids {
+		cached, err := m.store.HasMessage(id)
+		if err != nil {
+			return nil, err
+		}
+		if !cached {
+			continue
+		}
+		if out[id], err = m.store.MessageLabels(id); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 // Archive removes messages from the inbox.
 func (m *MailService) Archive(ctx context.Context, ids []string) error {
 	return m.ModifyLabels(ctx, ids, nil, []string{"INBOX"})

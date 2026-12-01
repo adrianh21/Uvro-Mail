@@ -27,7 +27,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { errorMessage, formatMailDate } from "@/lib/format";
 import { MailService } from "../../bindings/uvromail/internal/mail";
-import type { AIStatus, Draft, Summary, TriageItem } from "../../bindings/uvromail/internal/mail/models";
+import type { AIStatus, Draft, MessageSummary, Summary, TriageItem } from "../../bindings/uvromail/internal/mail/models";
 
 /* ------------------------------------------------------------------ */
 /* Settings                                                            */
@@ -184,7 +184,12 @@ export function SummaryCard({ id, onClose }: { id: string; onClose: () => void }
           <Loader2 className="size-4 animate-spin" /> Summarizing…
         </p>
       ) : error ? (
-        <p className="text-destructive">{error}</p>
+        <p className="flex items-center gap-3 text-destructive">
+          <span className="flex-1">{error}</span>
+          <Button variant="outline" size="sm" onClick={() => load(true)} disabled={loading}>
+            Retry
+          </Button>
+        </p>
       ) : summary ? (
         <div className="space-y-2">
           <p>{summary.summary}</p>
@@ -314,7 +319,7 @@ const ACTION_LABEL: Record<string, string> = {
   mark_read: "Mark read",
 };
 
-export type TriagePlan = { archive: string[]; star: string[]; markRead: string[] };
+export type TriagePlan = { archive: MessageSummary[]; star: MessageSummary[]; markRead: MessageSummary[] };
 
 export function TriageDialog({ open, onOpenChange, onApply, onOpenMessage }: {
   open: boolean;
@@ -325,6 +330,7 @@ export function TriageDialog({ open, onOpenChange, onApply, onOpenMessage }: {
   const [items, setItems] = useState<TriageItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!open) return;
@@ -342,7 +348,7 @@ export function TriageDialog({ open, onOpenChange, onApply, onOpenMessage }: {
     return () => {
       call.cancel?.();
     };
-  }, [open]);
+  }, [open, attempt]);
 
   const groups = useMemo(() => {
     const by = new Map<string, TriageItem[]>();
@@ -354,7 +360,7 @@ export function TriageDialog({ open, onOpenChange, onApply, onOpenMessage }: {
   const selected = actionable.filter((i) => chosen.has(i.message.id));
 
   function apply() {
-    const pick = (a: string) => selected.filter((i) => i.action === a).map((i) => i.message.id);
+    const pick = (a: string) => selected.filter((i) => i.action === a).map((i) => i.message);
     onApply({ archive: pick("archive"), star: pick("star"), markRead: pick("mark_read") });
     onOpenChange(false);
   }
@@ -382,7 +388,12 @@ export function TriageDialog({ open, onOpenChange, onApply, onOpenMessage }: {
 
         <div className="-mx-6 min-h-0 flex-1 overflow-y-auto px-6">
           {error ? (
-            <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>
+            <div className="flex items-center gap-3 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
+              <span className="flex-1">{error}</span>
+              <Button variant="outline" size="sm" onClick={() => setAttempt((n) => n + 1)}>
+                Retry
+              </Button>
+            </div>
           ) : items === null ? (
             <p className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
               <Loader2 className="size-4 animate-spin" /> Sorting your inbox…
