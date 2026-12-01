@@ -52,6 +52,8 @@ type MessageSummary struct {
 	Date      int64  `json:"date"` // unix milliseconds
 	Unread    bool   `json:"unread"`
 	Starred   bool   `json:"starred"`
+	// To lists the recipients of sent mail (names where known).
+	To string `json:"to"`
 	// Labels is filled when reading from the cache.
 	Labels []string `json:"labels"`
 }
@@ -74,6 +76,10 @@ type MailService struct {
 	stopSync context.CancelFunc
 	syncDone chan struct{}
 	trigger  chan struct{}
+	outbox   outbox
+
+	notifier     notifier // nil when notifications are unavailable
+	stopNotifier func() error
 
 	aiOpts     []aopt.RequestOption              // test hook: extra Claude client options (base URL)
 	choosePath func(name string) (string, error) // test hook: replaces the Save dialog
@@ -83,7 +89,8 @@ func NewService() *MailService { return &MailService{} }
 
 // ServiceStartup opens the cache and restores a saved session, if any.
 // Failures to restore are non-fatal: the UI shows the sign-in screen.
-func (m *MailService) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
+func (m *MailService) ServiceStartup(ctx context.Context, opts application.ServiceOptions) error {
+	m.startNotifications(ctx, opts)
 	path, err := DefaultStorePath()
 	if err != nil {
 		return err
@@ -108,9 +115,22 @@ func (m *MailService) ServiceStartup(ctx context.Context, _ application.ServiceO
 	return nil
 }
 
-// ServiceShutdown stops background sync and closes the cache.
+// ServiceShutdown stops background sync, sends what's still queued and closes
+// the cache.
 func (m *MailService) ServiceShutdown() error {
+	// Events need the main thread, which is waiting here.
+	m.outbox.mu.Lock()
+	m.outbox.quiet = true
+	m.outbox.mu.Unlock()
 	m.stopSyncLoop()
+	if err := m.flushOutbox(); err != nil {
+		log.Printf("send on exit: %v", err)
+	}
+	if m.stopNotifier != nil {
+		if err := m.stopNotifier(); err != nil {
+			log.Printf("stop notifications: %v", err)
+		}
+	}
 	if m.store != nil {
 		return m.store.Close()
 	}
@@ -163,8 +183,11 @@ func (m *MailService) SignIn(ctx context.Context) (Status, error) {
 	return m.GetStatus(), nil
 }
 
-// SignOut stops syncing, deletes the local mail cache and forgets the token.
+// SignOut sends what's still queued, stops syncing, deletes the local mail cache and forgets the token.
 func (m *MailService) SignOut() error {
+	if err := m.flushOutbox(); err != nil {
+		return err
+	}
 	m.stopSyncLoop()
 	m.mu.Lock()
 	m.gm, m.email, m.syncer = nil, "", nil
@@ -225,6 +248,7 @@ func (m *MailService) connect(ctx context.Context, cfg *oauth2.Config, tok *oaut
 	s := newSyncer(gm, m.store, emit[SyncStatus](EventSyncStatus), func() {
 		emit[int64](EventMailChanged)(time.Now().UnixMilli())
 	})
+	s.onNew = emit[[]MessageSummary](EventNewMail)
 	loopCtx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	trigger := make(chan struct{}, 1)

@@ -41,6 +41,14 @@ export function Archive(ids: string[] | null): $CancellablePromise<void> {
 }
 
 /**
+ * CancelSend stops a queued message. It fails if the message is already on
+ * its way. The draft stays in Gmail.
+ */
+export function CancelSend(id: string): $CancellablePromise<void> {
+    return $Call.ByID(509941190, id);
+}
+
+/**
  * ClearAIKey removes the saved key, turning AI features off.
  */
 export function ClearAIKey(): $CancellablePromise<void> {
@@ -53,6 +61,13 @@ export function ClearAIKey(): $CancellablePromise<void> {
  */
 export function ComposeAI(req: $models.ComposeAIRequest): $CancellablePromise<$models.ComposeAIResult> {
     return $Call.ByID(1880219984, req);
+}
+
+/**
+ * CreateLabel creates a Gmail label. "Parent/Child" nests it, as in Gmail.
+ */
+export function CreateLabel(name: string): $CancellablePromise<$models.Label> {
+    return $Call.ByID(1663931428, name);
 }
 
 /**
@@ -163,6 +178,15 @@ export function OpenDraft(messageID: string): $CancellablePromise<$models.Draft>
 }
 
 /**
+ * QueueSend checks a message, makes sure Gmail has a draft copy, and sends it
+ * after delaySeconds unless CancelSend is called first. The draft means the
+ * message is never lost, whatever happens before it's sent.
+ */
+export function QueueSend(d: $models.Draft, delaySeconds: number): $CancellablePromise<$models.QueuedSend> {
+    return $Call.ByID(1638267399, d, delaySeconds);
+}
+
+/**
  * ReplyDraft prepares a reply (or reply-all) with recipients, subject,
  * threading headers and a quoted copy of the original filled in.
  */
@@ -195,10 +219,34 @@ export function Search(query: string): $CancellablePromise<$models.MessageSummar
 }
 
 /**
+ * SearchContacts suggests recipients from the local cache: people you've
+ * written to first, then people who have written to you.
+ */
+export function SearchContacts(query: string): $CancellablePromise<$models.Contact[] | null> {
+    return $Call.ByID(2542869611, query);
+}
+
+/**
+ * SearchGmail searches the whole mailbox on Gmail (message bodies included)
+ * and understands Gmail's operators, such as from:, has:attachment and
+ * before:. Matches that aren't cached yet are downloaded.
+ */
+export function SearchGmail(query: string): $CancellablePromise<$models.MessageSummary[] | null> {
+    return $Call.ByID(350261176, query);
+}
+
+/**
  * Send sends a message (or a saved draft) from the signed-in account.
  */
 export function Send(d: $models.Draft): $CancellablePromise<void> {
     return $Call.ByID(3471648280, d);
+}
+
+/**
+ * SendQueuedNow skips the rest of a message's undo window.
+ */
+export function SendQueuedNow(id: string): $CancellablePromise<void> {
+    return $Call.ByID(1228586859, id);
 }
 
 /**
@@ -223,6 +271,14 @@ export function SetUnread(ids: string[] | null, unread: boolean): $CancellablePr
 }
 
 /**
+ * ShowNotification shows a desktop notification. Clicking it brings the app
+ * to the front and opens messageID (if any).
+ */
+export function ShowNotification(title: string, body: string, messageID: string): $CancellablePromise<void> {
+    return $Call.ByID(1158731536, title, body, messageID);
+}
+
+/**
  * ShowSavedFile opens the folder containing a file saved by SaveAttachment.
  */
 export function ShowSavedFile(path: string): $CancellablePromise<void> {
@@ -237,7 +293,7 @@ export function SignIn(): $CancellablePromise<$models.Status> {
 }
 
 /**
- * SignOut stops syncing, deletes the local mail cache and forgets the token.
+ * SignOut sends what's still queued, stops syncing, deletes the local mail cache and forgets the token.
  */
 export function SignOut(): $CancellablePromise<void> {
     return $Call.ByID(320767001);
@@ -270,6 +326,14 @@ export function Trash(ids: string[] | null): $CancellablePromise<void> {
  */
 export function Triage(): $CancellablePromise<$models.TriageItem[] | null> {
     return $Call.ByID(3769916434);
+}
+
+/**
+ * UnreadCounts returns the number of unread cached messages per label, leaving
+ * out spam and trash (except in their own counts).
+ */
+export function UnreadCounts(): $CancellablePromise<{ [_ in string]?: number } | null> {
+    return $Call.ByID(578947545);
 }
 
 /**

@@ -55,6 +55,14 @@ export interface ComposeAIResult {
 }
 
 /**
+ * Contact is a suggested recipient.
+ */
+export interface Contact {
+    "name": string;
+    "email": string;
+}
+
+/**
  * Draft is a message being composed in the UI.
  */
 export interface Draft {
@@ -177,9 +185,26 @@ export interface MessageSummary {
     "starred": boolean;
 
     /**
+     * To lists the recipients of sent mail (names where known).
+     */
+    "to": string;
+
+    /**
      * Labels is filled when reading from the cache.
      */
     "labels": string[] | null;
+}
+
+/**
+ * QueuedSend identifies a message waiting to be sent.
+ */
+export interface QueuedSend {
+    "id": string;
+
+    /**
+     * Gmail draft holding a copy until it's sent
+     */
+    "draftId": string;
 }
 
 /**
@@ -188,6 +213,18 @@ export interface MessageSummary {
 export interface SearchResult {
     "message": MessageSummary;
     "reason": string;
+}
+
+/**
+ * SendResult is pushed to the frontend as the "send:done" event.
+ */
+export interface SendResult {
+    "id": string;
+
+    /**
+     * empty when sent; otherwise the draft is kept
+     */
+    "error": string;
 }
 
 /**

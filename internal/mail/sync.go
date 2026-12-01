@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"math/rand/v2"
 	"net/http"
 	"strconv"
@@ -65,6 +66,7 @@ type syncer struct {
 	limiter  *rate.Limiter
 	onStatus func(SyncStatus)
 	onChange func()
+	onNew    func([]MessageSummary) // unread mail that just arrived in the inbox
 
 	run sync.Mutex // one sync at a time
 
@@ -109,7 +111,12 @@ func (s *syncer) Run(ctx context.Context, trigger <-chan struct{}) {
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 	for {
-		_ = s.Sync(ctx) // errors are reported through status
+		// Errors are reported through status.
+		if s.Sync(ctx) == nil {
+			if err := s.backfillRecipients(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("backfill recipients: %v", err) // retried after the next sync
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -227,7 +234,7 @@ func (s *syncer) listIDs(ctx context.Context, label string, limit int) ([]string
 		}
 		call := s.gm.Users.Messages.List("me").MaxResults(int64(min(500, limit-len(ids)))).Context(ctx)
 		if label != "" {
-			call = call.LabelIds(label)
+			call = call.LabelIds(label).IncludeSpamTrash(label == "SPAM" || label == "TRASH")
 		}
 		if pageToken != "" {
 			call = call.PageToken(pageToken)
@@ -284,9 +291,11 @@ func (s *syncer) incrementalSync(ctx context.Context, hid uint64) error {
 
 	changed := false
 	toFetch := map[string]bool{}
+	added := map[string]bool{}
 	for _, h := range records {
 		for _, a := range h.MessagesAdded {
 			toFetch[a.Message.Id] = true
+			added[a.Message.Id] = true
 		}
 		for _, d := range h.MessagesDeleted {
 			delete(toFetch, d.Message.Id)
@@ -307,6 +316,22 @@ func (s *syncer) incrementalSync(ctx context.Context, hid uint64) error {
 		}
 	}
 
+	var arrived []string
+	if len(added) > 0 {
+		ids := make([]string, 0, len(added))
+		for id := range added {
+			ids = append(ids, id)
+		}
+		have, err := s.store.ExistingIDs(ids)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if !have[id] {
+				arrived = append(arrived, id)
+			}
+		}
+	}
 	if len(toFetch) > 0 {
 		ids := make([]string, 0, len(toFetch))
 		for id := range toFetch {
@@ -323,6 +348,15 @@ func (s *syncer) incrementalSync(ctx context.Context, hid uint64) error {
 	}
 	if changed && s.onChange != nil {
 		s.onChange()
+	}
+	if len(arrived) > 0 && s.onNew != nil {
+		msgs, err := s.store.newInboxMail(arrived)
+		if err != nil {
+			return err
+		}
+		if len(msgs) > 0 {
+			s.onNew(msgs)
+		}
 	}
 	return nil
 }
@@ -367,6 +401,16 @@ func (s *syncer) fetchAndStore(ctx context.Context, ids []string, phase string) 
 		}
 	}
 
+	if err := s.download(ctx, ids, func() { done.Add(1); report() }); err != nil {
+		return err
+	}
+	s.setStatus(func(st *SyncStatus) { st.Done = total })
+	return nil
+}
+
+// download fetches metadata for ids concurrently and writes it to the store,
+// calling each (if set) after every message.
+func (s *syncer) download(ctx context.Context, ids []string, each func()) error {
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(fetchConcurrency)
 	for _, id := range ids {
@@ -375,7 +419,7 @@ func (s *syncer) fetchAndStore(ctx context.Context, ids []string, phase string) 
 				return err
 			}
 			msg, err := withRetry(gctx, s.gm.Users.Messages.Get("me", id).
-				Format("metadata").MetadataHeaders("From", "Subject").Context(gctx).Do)
+				Format("metadata").MetadataHeaders("From", "Subject", "To", "Cc").Context(gctx).Do)
 			switch {
 			case isNotFound(err):
 				// Deleted since it was listed.
@@ -385,20 +429,17 @@ func (s *syncer) fetchAndStore(ctx context.Context, ids []string, phase string) 
 			case err != nil:
 				return fmt.Errorf("get message %s: %w", id, err)
 			default:
-				if err := s.store.UpsertMessage(storedMessage{MessageSummary: summarize(msg), Labels: msg.LabelIds}); err != nil {
+				if err := s.store.UpsertMessage(storedMessage{MessageSummary: summarize(msg), Labels: msg.LabelIds, Recipients: sentRecipients(msg)}); err != nil {
 					return err
 				}
 			}
-			done.Add(1)
-			report()
+			if each != nil {
+				each()
+			}
 			return nil
 		})
 	}
-	if err := g.Wait(); err != nil {
-		return err
-	}
-	s.setStatus(func(st *SyncStatus) { st.Done = total })
-	return nil
+	return g.Wait()
 }
 
 // withRetry retries rate-limit and server errors with exponential backoff

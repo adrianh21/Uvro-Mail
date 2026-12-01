@@ -1,0 +1,83 @@
+import { useSyncExternalStore } from "react";
+
+export type Prefs = {
+  density: "comfortable" | "compact";
+  darkEmails: boolean; // show emails on a dark background in the dark theme
+  notifications: boolean;
+  undoSeconds: number;
+  signature: string; // plain text
+  imageSenders: string[]; // addresses whose remote images load automatically
+  collapsedLabels: string[]; // folded parents in the sidebar
+};
+
+const STORAGE_KEY = "uvro-prefs";
+export const UNDO_CHOICES = [5, 10, 20, 30];
+
+const DEFAULTS: Prefs = {
+  density: "comfortable",
+  darkEmails: false,
+  notifications: true,
+  undoSeconds: 10,
+  signature: "",
+  imageSenders: [],
+  collapsedLabels: [],
+};
+
+function load(): Prefs {
+  let raw: Partial<Prefs> = {};
+  try {
+    raw = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") ?? {};
+  } catch {
+    /* unreadable: use the defaults */
+  }
+  const bool = (v: unknown, d: boolean) => (typeof v === "boolean" ? v : d);
+  const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  return {
+    density: raw.density === "compact" ? "compact" : "comfortable",
+    darkEmails: bool(raw.darkEmails, DEFAULTS.darkEmails),
+    notifications: bool(raw.notifications, DEFAULTS.notifications),
+    undoSeconds: UNDO_CHOICES.includes(raw.undoSeconds as number) ? raw.undoSeconds! : DEFAULTS.undoSeconds,
+    signature: typeof raw.signature === "string" ? raw.signature : "",
+    imageSenders: strings(raw.imageSenders),
+    collapsedLabels: strings(raw.collapsedLabels),
+  };
+}
+
+let prefs = load();
+const listeners = new Set<() => void>();
+
+export const getPrefs = () => prefs;
+
+export function setPrefs(change: Partial<Prefs>) {
+  prefs = { ...prefs, ...change };
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    /* not remembered, still works */
+  }
+  listeners.forEach((l) => l());
+}
+
+export function usePrefs(): Prefs {
+  return useSyncExternalStore((l) => {
+    listeners.add(l);
+    return () => listeners.delete(l);
+  }, getPrefs);
+}
+
+// Whether the compose window is open, so toasts can stay out of its way.
+let composing = false;
+const composeListeners = new Set<() => void>();
+export function setComposing(on: boolean) {
+  composing = on;
+  composeListeners.forEach((l) => l());
+}
+export function useComposing() {
+  return useSyncExternalStore(
+    (l) => {
+      composeListeners.add(l);
+      return () => composeListeners.delete(l);
+    },
+    () => composing,
+  );
+}

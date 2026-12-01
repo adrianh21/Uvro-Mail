@@ -5,7 +5,8 @@ import { useEffect, useRef } from "react";
  *
  * Keys are written as the KeyboardEvent.key value with optional modifiers,
  * e.g. "j", "shift+j", "ctrl+a", "#", "?", "Delete", "g i".
- * Shortcuts are ignored while typing, while a dialog or menu is open, and
+ * Shortcuts are ignored while typing, while a dialog or menu is open, while
+ * focus is in the compose window, and
  * when the handler returns false (the event is then left alone).
  */
 export type ShortcutMap = Record<string, () => boolean | void>;
@@ -17,7 +18,7 @@ export function isTypingTarget(t: EventTarget | null) {
   return !!el?.closest?.("input, textarea, select, [contenteditable]:not([contenteditable=false])");
 }
 
-function overlayOpen() {
+export function overlayOpen() {
   return !!document.querySelector("[role=dialog], [role=alertdialog], [role=menu], [role=listbox]");
 }
 
@@ -48,6 +49,8 @@ export function useShortcuts(map: ShortcutMap, enabled = true) {
     function onKey(e: KeyboardEvent) {
       if (!enabledRef.current || e.defaultPrevented || e.isComposing) return;
       if (isTypingTarget(e.target) || overlayOpen()) return;
+      // The compose window has its own keys.
+      if ((e.target as Element | null)?.closest?.("[data-compose]")) return;
       if (["Shift", "Control", "Alt", "Meta"].includes(e.key)) return;
 
       const name = keyName(e);
@@ -87,6 +90,7 @@ export const SHORTCUT_HELP: { group: string; items: [keys: string, description: 
       ["j / ↓", "Next message"],
       ["k / ↑", "Previous message"],
       ["Enter", "Edit the selected draft"],
+      ["Ctrl + K", "Command palette"],
       ["/", "Search"],
       ["g then i", "Go to Inbox"],
       ["g then s", "Go to Starred"],
@@ -94,6 +98,7 @@ export const SHORTCUT_HELP: { group: string; items: [keys: string, description: 
       ["g then d", "Go to Drafts"],
       ["g then a", "Go to All Mail"],
       ["Ctrl + B", "Collapse or expand the sidebar"],
+      ["Ctrl + ,", "Settings"],
     ],
   },
   {
@@ -114,10 +119,11 @@ export const SHORTCUT_HELP: { group: string; items: [keys: string, description: 
       ["f", "Forward"],
       ["e", "Archive"],
       ["# / Delete", "Delete (discard in Drafts)"],
+      ["!", "Report spam"],
       ["s", "Star or unstar"],
       ["Shift + i", "Mark as read"],
       ["Shift + u", "Mark as unread"],
-      ["z", "Undo last action"],
+      ["z", "Undo last action or send"],
       ["Shift + s", "Summarize with AI"],
       ["Shift + r", "Draft a reply with AI"],
       ["?", "Show this list"],

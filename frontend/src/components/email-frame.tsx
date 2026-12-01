@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import DOMPurify from "dompurify";
 import { Browser } from "@wailsio/runtime";
+import { cn } from "@/lib/utils";
 
 /**
  * Renders untrusted email HTML safely:
@@ -57,7 +58,12 @@ function sanitize(html: string, allowRemote: boolean) {
   }
 }
 
-function buildDocument(clean: string, allowRemote: boolean) {
+// The frame itself is inverted in dark mode; pictures are turned back.
+const DARK_STYLE =
+  `<style>img,video,svg,[background],[style*="url("]{filter:invert(1) hue-rotate(180deg)!important}` +
+  `[background] img,[style*="url("] img,svg svg{filter:none!important}</style>`;
+
+function buildDocument(clean: string, allowRemote: boolean, dark: boolean) {
   const imgSrc = allowRemote ? "data: https: http:" : "data:";
   const csp =
     `default-src 'none'; script-src 'none'; img-src ${imgSrc}; ` +
@@ -71,22 +77,29 @@ function buildDocument(clean: string, allowRemote: boolean) {
     // Wide emails scroll sideways; match the app's slim scrollbars.
     `::-webkit-scrollbar{width:12px;height:12px}::-webkit-scrollbar-track{background:transparent}` +
     `::-webkit-scrollbar-thumb{background:rgba(0,0,0,.2);border:3px solid transparent;border-radius:9999px;background-clip:content-box}` +
-    `::-webkit-scrollbar-thumb:hover{background-color:rgba(0,0,0,.35)}</style>`;
+    `::-webkit-scrollbar-thumb:hover{background-color:rgba(0,0,0,.35)}</style>` +
+    (dark ? DARK_STYLE : "");
   return `<!doctype html><html><head>${head}</head>${clean.replace(/^<html[^>]*>|<\/html>$/gi, "")}</html>`;
 }
 
-export function EmailFrame({ html, allowRemote, onRemoteCount }: {
+export function EmailFrame({ html, allowRemote, dark, onRemoteCount, onMailto }: {
   html: string;
   allowRemote: boolean;
+  /** Show the email inverted, for the dark theme. */
+  dark: boolean;
   onRemoteCount?: (n: number) => void;
+  /** A mailto: link was clicked. */
+  onMailto: (href: string) => void;
 }) {
+  const mailto = useRef(onMailto);
+  mailto.current = onMailto;
   const ref = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(200);
 
   const { doc, remoteCount } = useMemo(() => {
     const { clean, remoteCount } = sanitize(html, allowRemote);
-    return { doc: buildDocument(clean, allowRemote), remoteCount };
-  }, [html, allowRemote]);
+    return { doc: buildDocument(clean, allowRemote, dark), remoteCount };
+  }, [html, allowRemote, dark]);
 
   useEffect(() => onRemoteCount?.(remoteCount), [remoteCount, onRemoteCount]);
 
@@ -138,7 +151,8 @@ export function EmailFrame({ html, allowRemote, onRemoteCount }: {
         if (!a) return;
         e.preventDefault();
         const href = a.getAttribute("href") ?? "";
-        if (/^(https?:|mailto:)/i.test(href)) Browser.OpenURL(href);
+        if (/^mailto:/i.test(href)) mailto.current(href);
+        else if (/^https?:/i.test(href)) Browser.OpenURL(href);
       });
     };
 
@@ -156,7 +170,7 @@ export function EmailFrame({ html, allowRemote, onRemoteCount }: {
       sandbox="allow-same-origin"
       srcDoc={doc}
       style={{ height }}
-      className="w-full rounded-lg border bg-white"
+      className={cn("w-full rounded-lg border bg-white", dark && "invert-[.9] hue-rotate-180")}
     />
   );
 }

@@ -7,11 +7,13 @@ import { Inbox } from "@/components/inbox";
 import { TitleBar } from "@/components/title-bar";
 import { AppDialogs, confirmDialog } from "@/components/app-dialogs";
 import { notifyError } from "@/lib/notify";
+import { useComposing } from "@/lib/prefs";
 import { MailService } from "../bindings/uvromail/internal/mail";
 import type { Status } from "../bindings/uvromail/internal/mail/models";
 
 export default function App() {
   const [status, setStatus] = useState<Status | null>(null);
+  const composing = useComposing();
 
   const recheck = useCallback(async () => {
     setStatus(await MailService.GetStatus());
@@ -60,8 +62,13 @@ export default function App() {
         <div className="min-h-0 flex-1">{screen}</div>
       </div>
       <AppDialogs />
-      {/* Bottom right, clear of the sidebar's account menu. */}
-      <Toaster position="bottom-right" />
+      {/* Clear of the sidebar's account menu, the compose window and the title bar. */}
+      {/* pointer-events: dialogs disable the rest of the page, but Undo must stay clickable. */}
+      <Toaster
+        position={composing ? "top-right" : "bottom-right"}
+        offset={composing ? { top: 48 } : undefined}
+        className="toaster group pointer-events-auto!"
+      />
     </TooltipProvider>
   );
 }
