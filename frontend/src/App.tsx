@@ -61,7 +61,8 @@ export default function App() {
       </div>
       <AppDialogs />
       {/* Bottom right, clear of the sidebar's account menu. */}
-      <Toaster position="bottom-right" />
+      {/* pointer-events: dialogs disable the rest of the page, but Undo must stay clickable. */}
+      <Toaster position="bottom-right" className="toaster group pointer-events-auto!" />
     </TooltipProvider>
   );
 }

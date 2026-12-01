@@ -13,6 +13,7 @@ declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
             "mail:changed": number;
+            "send:done": mail$0.SendResult;
             "sync:status": mail$0.SyncStatus;
         }
     }

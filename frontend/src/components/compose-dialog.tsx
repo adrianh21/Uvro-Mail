@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { Editor } from "@tiptap/react";
 import { Loader2, Paperclip, Send, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
@@ -7,9 +7,11 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { RichEditor, editorPlainText } from "@/components/rich-editor";
+import { RecipientInput } from "@/components/recipient-input";
 import { ComposeAssist } from "@/components/ai";
 import { confirmDialog } from "@/components/app-dialogs";
 import { cn } from "@/lib/utils";
+import { formatAddresses, parseAddresses, unique } from "@/lib/addresses";
 import { errorMessage } from "@/lib/format";
 import { MailService } from "../../bindings/uvromail/internal/mail";
 import type { Draft, DraftAttachment } from "../../bindings/uvromail/internal/mail/models";
@@ -27,9 +29,19 @@ const TITLES: Record<ComposeMode, string> = {
 /** Gmail's limit for the total size of attachments. */
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 const AUTOSAVE_DELAY_MS = 2500;
+/** How long a sent message can be undone. */
+const UNDO_SEND_SECONDS = 10;
+
+const RECIPIENT_FIELDS = ["to", "cc", "bcc"] as const;
+type RecipientField = (typeof RECIPIENT_FIELDS)[number];
+const FIELD_NAMES: Record<RecipientField, string> = { to: "To", cc: "Cc", bcc: "Bcc" };
+const NO_TEXT: Record<RecipientField, string> = { to: "", cc: "", bcc: "" };
 
 /** Draft as edited in the dialog: attachments are always an array. */
-type EditDraft = Omit<Draft, "attachments"> & { attachments: DraftAttachment[] };
+export type EditDraft = Omit<Draft, "attachments"> & { attachments: DraftAttachment[] };
+
+/** Closes the window, saving its draft. Resolves to false if it stayed open. */
+export type ComposeHandle = { close: () => Promise<boolean> };
 
 export const EMPTY_DRAFT: EditDraft = {
   draftId: "",
@@ -71,15 +83,20 @@ function readFile(file: File): Promise<DraftAttachment> {
   });
 }
 
-export function ComposeDialog({ mode, draft, onClose, aiReady, onNeedAI }: {
+export function ComposeDialog({ mode, draft, onClose, onQueued, aiReady, onNeedAI, ref }: {
   mode: ComposeMode;
   draft: Draft | null; // null = closed
   onClose: () => void;
+  /** The message is on its way, and can be undone for a few seconds. */
+  onQueued: (id: string, sent: EditDraft, mode: ComposeMode) => void;
+  ref?: Ref<ComposeHandle>;
   aiReady: boolean;
   onNeedAI: () => void;
 }) {
   const [aiPanel, setAIPanel] = useState<"write" | "rewrite" | null>(null);
   const [d, setD] = useState<EditDraft>(EMPTY_DRAFT);
+  const [typed, setTyped] = useState(NO_TEXT); // recipients not finished yet
+  const typedRef = useRef(typed);
   const [showCcBcc, setShowCcBcc] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -105,12 +122,20 @@ export function ComposeDialog({ mode, draft, onClose, aiReady, onNeedAI }: {
   useEffect(() => {
     if (!draft) return;
     const initial = { ...EMPTY_DRAFT, ...draft, attachments: draft.attachments ?? [] };
+    const unfinished = { ...NO_TEXT };
+    for (const field of RECIPIENT_FIELDS) {
+      const { contacts, rest } = parseAddresses(initial[field]);
+      initial[field] = formatAddresses(contacts);
+      unfinished[field] = rest;
+    }
+    setTyped(unfinished);
+    typedRef.current = unfinished;
     setD(initial);
     dRef.current = initial;
     draftIdRef.current = initial.draftId;
     version.current = 0;
     savedVersion.current = 0;
-    setShowCcBcc(Boolean(initial.cc || initial.bcc));
+    setShowCcBcc(Boolean(initial.cc || initial.bcc || unfinished.cc || unfinished.bcc));
     setError(null);
     setSending(false);
     setAIPanel(null);
@@ -141,12 +166,23 @@ export function ComposeDialog({ mode, draft, onClose, aiReady, onNeedAI }: {
     }
   }
 
+  /** Recipients including complete addresses still being typed. */
+  function recipients() {
+    const out = { to: "", cc: "", bcc: "" };
+    for (const field of RECIPIENT_FIELDS) {
+      const chips = parseAddresses(dRef.current[field]).contacts;
+      out[field] = formatAddresses(unique([...chips, ...parseAddresses(typedRef.current[field]).contacts]));
+    }
+    return out;
+  }
+
   /** The draft as it should be sent or saved right now. */
   function snapshot(): EditDraft {
     const editor = editorRef.current;
     const empty = !editor || editor.isEmpty;
     return {
       ...dRef.current,
+      ...recipients(),
       draftId: draftIdRef.current,
       html: empty ? "" : editor!.getHTML(),
       text: empty ? "" : editorPlainText(editor!),
@@ -187,10 +223,26 @@ export function ComposeDialog({ mode, draft, onClose, aiReady, onNeedAI }: {
     timer.current = setTimeout(() => save().catch(() => {}), AUTOSAVE_DELAY_MS);
   }
 
-  const set = (field: "to" | "cc" | "bcc" | "subject") => (e: React.ChangeEvent<HTMLInputElement>) => {
-    setD((prev) => ({ ...prev, [field]: e.target.value }));
+  function setField(field: RecipientField | "subject", value: string) {
+    dRef.current = { ...dRef.current, [field]: value }; // sending may follow before the next render
+    setD((prev) => ({ ...prev, [field]: value }));
     changed();
-  };
+  }
+
+  function setTypedText(field: RecipientField, value: string) {
+    typedRef.current = { ...typedRef.current, [field]: value };
+    setTyped(typedRef.current);
+    changed();
+  }
+
+  const recipientProps = (field: RecipientField) => ({
+    label: FIELD_NAMES[field],
+    value: d[field],
+    text: typed[field],
+    onValue: (v: string) => setField(field, v),
+    onText: (t: string) => setTypedText(field, t),
+    exclude: RECIPIENT_FIELDS.filter((x) => x !== field && d[x]).map((x) => d[x]).join(", "),
+  });
 
   async function addFiles(files: FileList | File[]) {
     try {
@@ -216,6 +268,15 @@ export function ComposeDialog({ mode, draft, onClose, aiReady, onNeedAI }: {
   }
 
   async function send() {
+    if (sending) return;
+    for (const field of RECIPIENT_FIELDS) {
+      const { rest } = parseAddresses(typedRef.current[field]);
+      if (rest) {
+        if (field !== "to") setShowCcBcc(true);
+        setError(`“${rest}” in ${FIELD_NAMES[field]} isn't a complete email address.`);
+        return;
+      }
+    }
     const s = snapshot();
     if (!s.to.trim() && !s.cc.trim() && !s.bcc.trim()) {
       setError("Add at least one recipient.");
@@ -236,9 +297,12 @@ export function ComposeDialog({ mode, draft, onClose, aiReady, onNeedAI }: {
     setError(null);
     try {
       await saveChain.current.catch(() => {}); // a running save may create the draft id
-      await MailService.Send({ ...s, draftId: draftIdRef.current });
-      toast.success("Message sent");
+      // Keep an up-to-date copy in Drafts until it's really sent.
+      await save();
+      const message = { ...s, draftId: draftIdRef.current };
+      const queued = await MailService.QueueSend(message, UNDO_SEND_SECONDS);
       onClose();
+      onQueued(queued.id, { ...message, draftId: queued.draftId }, mode);
     } catch (e) {
       setError(errorMessage(e));
       setSending(false);
@@ -246,13 +310,13 @@ export function ComposeDialog({ mode, draft, onClose, aiReady, onNeedAI }: {
   }
 
   /** Closing keeps the work as a Gmail draft (with a Discard option). */
-  async function close() {
-    if (sending) return;
+  async function close(): Promise<boolean> {
+    if (sending) return false;
     clearTimeout(timer.current);
     const s = snapshot();
     if (isBlank(s) && !draftIdRef.current) {
       onClose();
-      return;
+      return true;
     }
     try {
       await save();
@@ -264,9 +328,9 @@ export function ComposeDialog({ mode, draft, onClose, aiReady, onNeedAI }: {
         cancelLabel: "Keep editing",
         destructive: true,
       });
-      if (!discard) return;
+      if (!discard) return false;
       onClose();
-      return;
+      return true;
     }
     const id = draftIdRef.current;
     onClose();
@@ -280,7 +344,10 @@ export function ComposeDialog({ mode, draft, onClose, aiReady, onNeedAI }: {
         },
       });
     }
+    return true;
   }
+
+  useImperativeHandle(ref, () => ({ close }));
 
   async function discard() {
     clearTimeout(timer.current);
@@ -304,9 +371,15 @@ export function ComposeDialog({ mode, draft, onClose, aiReady, onNeedAI }: {
           e.preventDefault();
           focusInitial();
         }}
+        onInteractOutside={(e) => {
+          // Clicking a toast (e.g. Undo) shouldn't close the window.
+          if ((e.target as Element | null)?.closest?.("[data-sonner-toaster]")) e.preventDefault();
+        }}
         onEscapeKeyDown={(e) => {
-          // Esc closes the AI prompt first, then the window.
-          if (aiPanel) {
+          // Esc closes suggestions or the AI prompt first, then the window.
+          if (document.querySelector("[data-recipient-suggestions]")) {
+            e.preventDefault();
+          } else if (aiPanel) {
             e.preventDefault();
             setAIPanel(null);
           }
@@ -341,7 +414,7 @@ export function ComposeDialog({ mode, draft, onClose, aiReady, onNeedAI }: {
 
         <div className="space-y-2">
           <Field label="To">
-            <Input ref={toRef} value={d.to} onChange={set("to")} placeholder="name@example.com, …" />
+            <RecipientInput key={`to-${session}`} inputRef={toRef} {...recipientProps("to")} />
             {!showCcBcc && (
               <Button variant="ghost" size="sm" onClick={() => setShowCcBcc(true)}>
                 Cc/Bcc
@@ -351,15 +424,15 @@ export function ComposeDialog({ mode, draft, onClose, aiReady, onNeedAI }: {
           {showCcBcc && (
             <>
               <Field label="Cc">
-                <Input value={d.cc} onChange={set("cc")} />
+                <RecipientInput key={`cc-${session}`} {...recipientProps("cc")} />
               </Field>
               <Field label="Bcc">
-                <Input value={d.bcc} onChange={set("bcc")} />
+                <RecipientInput key={`bcc-${session}`} {...recipientProps("bcc")} />
               </Field>
             </>
           )}
           <Field label="Subject">
-            <Input value={d.subject} onChange={set("subject")} />
+            <Input value={d.subject} onChange={(e) => setField("subject", e.target.value)} aria-label="Subject" />
           </Field>
         </div>
 
@@ -452,8 +525,8 @@ export function ComposeDialog({ mode, draft, onClose, aiReady, onNeedAI }: {
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="flex items-center gap-2">
-      <span className="w-14 shrink-0 text-sm text-muted-foreground">{label}</span>
+    <div className="flex items-start gap-2">
+      <span className="w-14 shrink-0 pt-1.5 text-sm text-muted-foreground">{label}</span>
       {children}
     </div>
   );

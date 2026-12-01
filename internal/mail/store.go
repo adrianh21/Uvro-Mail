@@ -15,10 +15,11 @@ import (
 	_ "modernc.org/sqlite" // pure-Go SQLite driver (includes FTS5)
 )
 
-const schemaVersion = 3
+const schemaVersion = 4
 
 // Every statement is idempotent, so applying the schema also migrates
-// older caches (v2 added the labels table, v3 the AI results cache).
+// older caches (v2 added the labels table, v3 the AI results cache, v4 the
+// recipients of sent mail).
 const schema = `
 CREATE TABLE IF NOT EXISTS labels (
 	id         TEXT PRIMARY KEY,
@@ -59,6 +60,13 @@ CREATE TABLE IF NOT EXISTS message_labels (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS message_labels_label ON message_labels(label_id, message_id);
 
+CREATE TABLE IF NOT EXISTS message_recipients (
+	message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+	email      TEXT NOT NULL,
+	name       TEXT NOT NULL,
+	PRIMARY KEY (message_id, email)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS message_bodies (
 	id          TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
 	detail_json TEXT NOT NULL,
@@ -97,7 +105,8 @@ const (
 // storedMessage is a message summary plus its full label set.
 type storedMessage struct {
 	MessageSummary
-	Labels []string
+	Labels     []string
+	Recipients []Contact // sent mail only; nil leaves stored recipients alone
 }
 
 // Store is the local SQLite mail cache.
@@ -292,6 +301,16 @@ func (s *Store) UpsertMessage(m storedMessage) error {
 	for _, l := range m.Labels {
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO message_labels(message_id, label_id) VALUES(?, ?)`, m.ID, l); err != nil {
 			return err
+		}
+	}
+	if m.Recipients != nil {
+		if _, err := tx.Exec(`DELETE FROM message_recipients WHERE message_id = ?`, m.ID); err != nil {
+			return err
+		}
+		for _, r := range m.Recipients {
+			if _, err := tx.Exec(`INSERT OR IGNORE INTO message_recipients(message_id, email, name) VALUES(?, ?, ?)`, m.ID, r.Email, r.Name); err != nil {
+				return err
+			}
 		}
 	}
 	return tx.Commit()

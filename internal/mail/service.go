@@ -74,6 +74,7 @@ type MailService struct {
 	stopSync context.CancelFunc
 	syncDone chan struct{}
 	trigger  chan struct{}
+	outbox   outbox
 
 	aiOpts     []aopt.RequestOption              // test hook: extra Claude client options (base URL)
 	choosePath func(name string) (string, error) // test hook: replaces the Save dialog
@@ -108,9 +109,17 @@ func (m *MailService) ServiceStartup(ctx context.Context, _ application.ServiceO
 	return nil
 }
 
-// ServiceShutdown stops background sync and closes the cache.
+// ServiceShutdown stops background sync, sends what's still queued and closes
+// the cache.
 func (m *MailService) ServiceShutdown() error {
+	// Events need the main thread, which is waiting here.
+	m.outbox.mu.Lock()
+	m.outbox.quiet = true
+	m.outbox.mu.Unlock()
 	m.stopSyncLoop()
+	if err := m.flushOutbox(); err != nil {
+		log.Printf("send on exit: %v", err)
+	}
 	if m.store != nil {
 		return m.store.Close()
 	}
@@ -163,8 +172,11 @@ func (m *MailService) SignIn(ctx context.Context) (Status, error) {
 	return m.GetStatus(), nil
 }
 
-// SignOut stops syncing, deletes the local mail cache and forgets the token.
+// SignOut sends what's still queued, stops syncing, deletes the local mail cache and forgets the token.
 func (m *MailService) SignOut() error {
+	if err := m.flushOutbox(); err != nil {
+		return err
+	}
 	m.stopSyncLoop()
 	m.mu.Lock()
 	m.gm, m.email, m.syncer = nil, "", nil

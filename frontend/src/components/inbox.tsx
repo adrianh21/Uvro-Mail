@@ -49,7 +49,13 @@ import { notifyError } from "@/lib/notify";
 import { LIST, SIDEBAR, usePanes } from "@/lib/panes";
 import { useShortcuts, type ShortcutMap } from "@/lib/shortcuts";
 import { LabelDot, MessageView, type MessageActions, type MessageViewHandle } from "@/components/message-view";
-import { ComposeDialog, EMPTY_DRAFT, type ComposeMode } from "@/components/compose-dialog";
+import {
+  ComposeDialog,
+  EMPTY_DRAFT,
+  type ComposeHandle,
+  type ComposeMode,
+  type EditDraft,
+} from "@/components/compose-dialog";
 import { PaneResizer } from "@/components/pane-resizer";
 import { ShortcutsDialog } from "@/components/shortcuts-dialog";
 import { confirmDialog } from "@/components/app-dialogs";
@@ -61,6 +67,7 @@ import type {
   Label,
   MessageSummary,
   SearchResult,
+  SendResult,
   SyncStatus,
 } from "../../bindings/uvromail/internal/mail/models";
 
@@ -118,6 +125,10 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   // The open message, readable before React re-renders (fast key repeat).
   const cursor = useRef<string | null>(null);
   cursor.current = selectedId;
+  const composeHandle = useRef<ComposeHandle>(null);
+  const composeOpen = useRef(false);
+  composeOpen.current = compose.draft !== null;
+  const outgoing = useRef(new Map<string, Outgoing>()); // messages that can still be undone
   const readTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(readTimer.current), []);
   const layoutRef = useRef<HTMLDivElement>(null);
@@ -172,10 +183,14 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
       if (queryRef.current) runSearch(queryRef.current);
     });
     const offStatus = Events.On("sync:status", (ev) => setSync(ev.data));
+    const offSent = Events.On("send:done", (ev) => onSendDone(ev.data));
     return () => {
+      offSent();
       offChanged();
       offStatus();
     };
+    // onSendDone only touches refs, setters and toasts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reload, loadLabels, runSearch]);
 
   // Switching views.
@@ -492,6 +507,72 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     },
   };
 
+  /** Opens a message in the editor, first putting away one that's being written. */
+  async function reopen(draft: EditDraft, mode: ComposeMode) {
+    if (composeOpen.current && !(await composeHandle.current?.close())) {
+      toast("Your message is kept", {
+        description: "Open it when you're done with this one. It's also in Drafts.",
+        duration: Infinity,
+        action: { label: "Open", onClick: () => reopen(draft, mode) },
+      });
+      return;
+    }
+    setCompose({ mode, draft });
+  }
+
+  /** Shows a queued message's toast: Undo, or send without waiting. */
+  function onQueued(id: string, draft: EditDraft, mode: ComposeMode) {
+    const undo = async () => {
+      if (lastUndo.current === entry) lastUndo.current = null;
+      try {
+        await MailService.CancelSend(id);
+      } catch (e) {
+        notifyError(e);
+        return;
+      }
+      outgoing.current.delete(id);
+      toast.dismiss(entry.toastId);
+      reopen(draft, mode);
+    };
+    const entry: Outgoing = { run: undo, toastId: "", draft, mode };
+    entry.toastId = toast("Sending message…", {
+      description: "Press Z to undo",
+      duration: Infinity, // replaced when it's sent
+      action: {
+        label: "Undo",
+        onClick: (e) => {
+          e.preventDefault(); // stays until we know it was cancelled
+          undo();
+        },
+      },
+      cancel: {
+        label: "Send now",
+        onClick: () => {
+          MailService.SendQueuedNow(id).catch((e) => notifyError(e));
+        },
+      },
+    });
+    outgoing.current.set(id, entry);
+    lastUndo.current = entry;
+  }
+
+  function onSendDone({ id, error }: SendResult) {
+    const sent = outgoing.current.get(id);
+    if (!sent) return;
+    outgoing.current.delete(id);
+    if (lastUndo.current === sent) lastUndo.current = null;
+    toast.dismiss(sent.toastId);
+    if (!error) {
+      toast.success("Message sent");
+      return;
+    }
+    toast.error("Message not sent", {
+      description: `${error}. It's still in Drafts.`,
+      duration: Infinity,
+      action: { label: "Open", onClick: () => reopen(sent.draft, sent.mode) },
+    });
+  }
+
   /** True when AI is set up; otherwise opens AI settings. */
   function requireAI() {
     if (ai?.configured) return true;
@@ -777,7 +858,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     z: () => {
       const u = lastUndo.current;
       if (!u) return false;
-      toast.dismiss(u.toastId);
+      if (!("draft" in u)) toast.dismiss(u.toastId); // a send's toast goes once it's cancelled
       u.run();
     },
     "?": () => setHelpOpen(true),
@@ -1101,6 +1182,8 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
       </div>
 
       <ComposeDialog
+        ref={composeHandle}
+        onQueued={onQueued}
         mode={compose.mode}
         draft={compose.draft}
         onClose={() => setCompose((c) => ({ ...c, draft: null }))}
@@ -1121,6 +1204,9 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     </div>
   );
 }
+
+/** A message in its undo window. */
+type Outgoing = { run: () => void; toastId: string | number; draft: EditDraft; mode: ComposeMode };
 
 /** A failed load, and what its Retry button should do. */
 type ListError = { text: string; retry: "reload" | "search" | "more" };

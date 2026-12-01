@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"math/rand/v2"
 	"net/http"
 	"strconv"
@@ -109,7 +110,12 @@ func (s *syncer) Run(ctx context.Context, trigger <-chan struct{}) {
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 	for {
-		_ = s.Sync(ctx) // errors are reported through status
+		// Errors are reported through status.
+		if s.Sync(ctx) == nil {
+			if err := s.backfillRecipients(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("backfill recipients: %v", err) // retried after the next sync
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -375,7 +381,7 @@ func (s *syncer) fetchAndStore(ctx context.Context, ids []string, phase string) 
 				return err
 			}
 			msg, err := withRetry(gctx, s.gm.Users.Messages.Get("me", id).
-				Format("metadata").MetadataHeaders("From", "Subject").Context(gctx).Do)
+				Format("metadata").MetadataHeaders("From", "Subject", "To", "Cc").Context(gctx).Do)
 			switch {
 			case isNotFound(err):
 				// Deleted since it was listed.
@@ -385,7 +391,7 @@ func (s *syncer) fetchAndStore(ctx context.Context, ids []string, phase string) 
 			case err != nil:
 				return fmt.Errorf("get message %s: %w", id, err)
 			default:
-				if err := s.store.UpsertMessage(storedMessage{MessageSummary: summarize(msg), Labels: msg.LabelIds}); err != nil {
+				if err := s.store.UpsertMessage(storedMessage{MessageSummary: summarize(msg), Labels: msg.LabelIds, Recipients: sentRecipients(msg)}); err != nil {
 					return err
 				}
 			}

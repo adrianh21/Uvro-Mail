@@ -117,7 +117,7 @@ export const SHORTCUT_HELP: { group: string; items: [keys: string, description: 
       ["s", "Star or unstar"],
       ["Shift + i", "Mark as read"],
       ["Shift + u", "Mark as unread"],
-      ["z", "Undo last action"],
+      ["z", "Undo last action or send"],
       ["Shift + s", "Summarize with AI"],
       ["Shift + r", "Draft a reply with AI"],
       ["?", "Show this list"],
