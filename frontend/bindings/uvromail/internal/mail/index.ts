@@ -24,5 +24,6 @@ export type {
     Status,
     Summary,
     SyncStatus,
+    Thread,
     TriageItem
 } from "./models.js";

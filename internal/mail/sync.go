@@ -70,6 +70,8 @@ type syncer struct {
 
 	run sync.Mutex // one sync at a time
 
+	complete sync.Map // ids of threads known to be fully cached
+
 	mu     sync.Mutex
 	status SyncStatus
 }

@@ -63,6 +63,30 @@ const DARK_STYLE =
   `<style>img,video,svg,[background],[style*="url("]{filter:invert(1) hue-rotate(180deg)!important}` +
   `[background] img,[style*="url("] img,svg svg{filter:none!important}</style>`;
 
+/**
+ * The quoted message at the end of a reply, with its "… wrote:" line. Quotes
+ * with text after them (answers in between) and forwarded messages are left.
+ */
+function trailingQuote(d: Document): HTMLElement[] {
+  const found = [...d.body.querySelectorAll<HTMLElement>(".gmail_quote, .yahoo_quoted, blockquote")];
+  const outer = found.filter((el) => !found.some((o) => o !== el && o.contains(el)));
+  const quote = outer[outer.length - 1];
+  if (!quote || /forwarded message/i.test((quote.textContent ?? "").slice(0, 200))) return [];
+  const intro = quote.previousElementSibling as HTMLElement | null;
+  const attributed = !!intro && /wrote:\s*$/.test(intro.textContent ?? "") && !intro.querySelector("blockquote");
+  // A plain blockquote may be part of what they wrote.
+  if (quote.matches("blockquote:not([type=cite]):not(.gmail_quote)") && !attributed) return [];
+  const start = attributed ? intro : quote;
+  const range = d.createRange();
+  range.selectNodeContents(d.body);
+  range.setStartAfter(quote);
+  if (range.toString().trim() !== "") return [];
+  range.selectNodeContents(d.body);
+  range.setEndBefore(start);
+  if (range.toString().trim() === "") return []; // nothing else to read
+  return attributed ? [intro, quote] : [quote];
+}
+
 function buildDocument(clean: string, allowRemote: boolean, dark: boolean) {
   const imgSrc = allowRemote ? "data: https: http:" : "data:";
   const csp =
@@ -82,11 +106,14 @@ function buildDocument(clean: string, allowRemote: boolean, dark: boolean) {
   return `<!doctype html><html><head>${head}</head>${clean.replace(/^<html[^>]*>|<\/html>$/gi, "")}</html>`;
 }
 
-export function EmailFrame({ html, allowRemote, dark, onRemoteCount, onMailto }: {
+export function EmailFrame({ html, allowRemote, dark, hideQuote, onHasQuote, onRemoteCount, onMailto }: {
   html: string;
   allowRemote: boolean;
   /** Show the email inverted, for the dark theme. */
   dark: boolean;
+  /** Leave out the quoted message at the end. */
+  hideQuote?: boolean;
+  onHasQuote?: (has: boolean) => void;
   onRemoteCount?: (n: number) => void;
   /** A mailto: link was clicked. */
   onMailto: (href: string) => void;
@@ -100,6 +127,16 @@ export function EmailFrame({ html, allowRemote, dark, onRemoteCount, onMailto }:
     const { clean, remoteCount } = sanitize(html, allowRemote);
     return { doc: buildDocument(clean, allowRemote, dark), remoteCount };
   }, [html, allowRemote, dark]);
+
+  const quote = useRef<HTMLElement[]>([]);
+  const hide = useRef(hideQuote);
+  hide.current = hideQuote;
+  const showQuote = () =>
+    quote.current.forEach((el) => {
+      if (hide.current) el.style.setProperty("display", "none", "important");
+      else el.style.removeProperty("display");
+    });
+  useEffect(showQuote, [hideQuote]);
 
   useEffect(() => onRemoteCount?.(remoteCount), [remoteCount, onRemoteCount]);
 
@@ -116,6 +153,9 @@ export function EmailFrame({ html, allowRemote, dark, onRemoteCount, onMailto }:
         el.style.setProperty("height", "auto", "important");
         el.style.setProperty("min-height", "0", "important");
       }
+      quote.current = trailingQuote(d);
+      onHasQuote?.(quote.current.length > 0);
+      showQuote();
       // Measure the content, not scrollHeight (which never drops below the
       // frame's own height), so the frame also shrinks when the pane widens.
       const measure = () => {

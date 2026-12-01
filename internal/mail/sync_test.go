@@ -37,6 +37,7 @@ type fakeGmail struct {
 	rateLimitN  atomic.Int32
 	getCalls    atomic.Int32
 	historyHits atomic.Int32
+	threadCalls atomic.Int32
 }
 
 func newFakeGmail() *fakeGmail {
@@ -260,6 +261,21 @@ func (f *fakeGmail) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "messages/"), "/untrash")
 		f.relabelLocked(id, []string{"INBOX"}, []string{"TRASH"})
 		writeJSON(w, f.messages[id])
+
+	case strings.HasPrefix(path, "threads/"):
+		id := strings.TrimPrefix(path, "threads/")
+		f.threadCalls.Add(1)
+		t := &gmail.Thread{Id: id}
+		for _, m := range f.messages {
+			if m.ThreadId == id {
+				t.Messages = append(t.Messages, &gmail.Message{Id: m.Id, ThreadId: id})
+			}
+		}
+		if len(t.Messages) == 0 {
+			gerror(w, http.StatusNotFound, "notFound")
+			return
+		}
+		writeJSON(w, t)
 
 	case path == "profile":
 		writeJSON(w, &gmail.Profile{EmailAddress: "me@example.com", HistoryId: f.historyID})

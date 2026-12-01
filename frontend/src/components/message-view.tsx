@@ -10,6 +10,7 @@ import {
   Loader2,
   Mail,
   Moon,
+  MoreVertical,
   Paperclip,
   PenSquare,
   Reply,
@@ -31,6 +32,7 @@ import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
@@ -43,12 +45,14 @@ import { EmailFrame } from "@/components/email-frame";
 import { SummaryCard } from "@/components/ai";
 import type { ComposeMode } from "@/components/compose-dialog";
 import { cn } from "@/lib/utils";
-import { errorMessage, initials } from "@/lib/format";
+import { errorMessage, formatMailDate, initials } from "@/lib/format";
 import { notifyError } from "@/lib/notify";
 import { getPrefs, setPrefs, usePrefs } from "@/lib/prefs";
+import { setMembers, threadOf } from "@/lib/threads";
 import { MailService } from "../../bindings/uvromail/internal/mail";
-import type { Label, MessageDetail } from "../../bindings/uvromail/internal/mail/models";
+import type { Label, MessageDetail, MessageSummary } from "../../bindings/uvromail/internal/mail/models";
 
+/** Ids are row ids (a conversation or a message), except where noted. */
 export type MessageActions = {
   archive: (id: string) => void;
   moveToInbox: (id: string) => void;
@@ -58,19 +62,31 @@ export type MessageActions = {
   spam: (id: string) => void;
   notSpam: (id: string) => void;
   mailto: (href: string) => void;
+  /** For a conversation, replies to its newest message from someone else. */
   compose: (mode: ComposeMode, id: string) => void;
   /** Opens the AI reply dialog (or AI settings when no key is saved). */
   aiReply: (id: string) => void;
   /** Returns false (and opens AI settings) when AI isn't set up. */
   requireAI: () => boolean;
+  /** Takes a message id. */
   editDraft: (id: string) => void;
+  /** Takes a message id. */
   discardDraft: (id: string) => void;
-  /** Called after star/label changes succeed so the list can update. */
+  /** Resolves once it's saved, to whether it was. */
+  toggleLabel: (id: string, labelId: string, on: boolean) => Promise<boolean>;
+  /** Called after star changes so the list can update. */
   updated: (id: string, change: { starred?: boolean }) => void;
 };
 
-/** Lets keyboard shortcuts act on the open message through its own state. */
-export type MessageViewHandle = { id: string; toggleStar: () => void; summarize: () => void };
+/** Lets keyboard shortcuts act on what's open through its own state. */
+export type MessageViewHandle = {
+  /** The row. */
+  id: string;
+  /** The message a reply answers. */
+  messageId: string;
+  toggleStar: () => void;
+  summarize: () => void;
+};
 
 function formatSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
@@ -78,66 +94,95 @@ function formatSize(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function MessageView({ id, userLabels, actions, handle, onBack }: {
+const has = (m: MessageSummary, label: string) => !!m.labels?.includes(label);
+const isDraftMessage = (m: MessageSummary) => has(m, "DRAFT") && !has(m, "SENT");
+
+/** Stands in for a message that isn't in the local copy. */
+const stub = (id: string): MessageSummary => ({
+  id,
+  threadId: "",
+  fromName: "",
+  fromEmail: "",
+  subject: "",
+  snippet: "",
+  date: 0,
+  unread: false,
+  starred: false,
+  to: "",
+  labels: [],
+  thread: null,
+});
+
+/**
+ * Shows a message, or a whole conversation. Give it the row id as its key, so
+ * each row starts fresh.
+ */
+export function MessageView({ id, openIds, userLabels, actions, handle, onBack }: {
   id: string;
+  /** Messages to open at first (the unread ones). The newest always is. */
+  openIds: string[];
   userLabels: Label[];
   actions: MessageActions;
   handle?: RefObject<MessageViewHandle | null>;
   /** Set when the message covers the list: shows a Back button. */
   onBack?: () => void;
 }) {
-  const [msg, setMsg] = useState<MessageDetail | null>(null);
+  const [thread] = useState(() => threadOf(id));
+  const [items, setItems] = useState<MessageSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const prefs = usePrefs();
-  const { resolvedTheme } = useTheme();
-  const [darkChoice, setDarkChoice] = useState<boolean | null>(null); // for this message only
-  const dark = resolvedTheme === "dark" && (darkChoice ?? prefs.darkEmails);
-  const [showImages, setShowImages] = useState(false);
-  const [remoteCount, setRemoteCount] = useState(0);
-  const [showSummary, setShowSummary] = useState(false);
-  const [saving, setSaving] = useState<Set<number>>(new Set());
   const [attempt, setAttempt] = useState(0); // bumped by Retry
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [showAll, setShowAll] = useState(false);
+  const [current, setCurrent] = useState<string | null>(null); // the message opened last by hand
+  const [summaryFor, setSummaryFor] = useState<string | null>(null);
+  const [firstOpen] = useState(openIds);
+  const newest = useRef<number | null>(null); // date of the newest message shown so far
   const pending = useRef(0); // our own star/label changes still being saved
+  const seq = useRef(0);
   if (handle) handle.current = null; // set again below once the message has loaded
 
-  useEffect(() => {
-    setShowSummary(false);
-    setSaving(new Set());
-    setDarkChoice(null);
-    setShowImages(false);
-    setRemoteCount(0);
-    setError(null);
-    setMsg(null);
-    let cancelled = false;
-    const call = MailService.GetMessage(id);
-    call.then((m) => !cancelled && setMsg(m)).catch((e) => !cancelled && setError(errorMessage(e)));
-    return () => {
-      cancelled = true;
-      call.cancel?.();
-    };
-  }, [id, attempt]);
-
-  // Keep the labels, star and toolbar current when the message changes
-  // elsewhere: bulk actions, undo, or a sync from another device.
-  const seq = useRef(0);
-  const refresh = useCallback(async () => {
+  const load = useCallback(async () => {
     const n = ++seq.current;
-    if (pending.current > 0) return; // refreshed when those finish
-    try {
-      const labels = (await MailService.GetMessageLabels([id]))?.[id];
-      if (!labels || n !== seq.current || pending.current > 0) return;
-      setMsg((m) => (m && m.id === id ? { ...m, labels, starred: labels.includes("STARRED") } : m));
-    } catch {
-      /* keep what's shown; the next change tries again */
+    if (pending.current > 0) return; // loaded again when those finish
+    const list =
+      (thread
+        ? await MailService.GetConversation(thread.threadId, thread.scope)
+        : await MailService.GetSummaries([id])) ?? [];
+    if (n !== seq.current || pending.current > 0) return;
+    if (!thread && list.length === 0) list.push(stub(id));
+    const sent = list.filter((m) => !isDraftMessage(m));
+    if (thread && sent.length > 0) {
+      setMembers(
+        id,
+        sent.map((m) => m.id),
+        ([...sent].reverse().find((m) => !has(m, "SENT")) ?? sent[sent.length - 1]).id,
+      );
     }
-  }, [id]);
+    const last = sent[sent.length - 1] ?? list[list.length - 1];
+    if (last) {
+      const before = newest.current;
+      newest.current = Math.max(before ?? 0, last.date);
+      const open =
+        before === null ? [...firstOpen, last.id] : sent.filter((m) => m.date > before).map((m) => m.id);
+      if (open.length > 0) setExpanded((e) => new Set([...e, ...open]));
+    }
+    setItems(list);
+    setError(null);
+  }, [id, thread, firstOpen]);
+
+  // Loads, and stays current: new replies, bulk actions, undo, other devices.
   useEffect(() => {
-    const off = Events.On("mail:changed", () => void refresh());
+    const first = () => load().catch((e) => setError(errorMessage(e)));
+    first().then(() => {
+      // Adds old messages that aren't in the local copy yet.
+      if (thread) MailService.CompleteThreads([thread.threadId], thread.scope).catch(() => {});
+    });
+    const off = Events.On("mail:changed", () => void load().catch(() => {}));
     return () => {
       seq.current++;
       off();
     };
-  }, [refresh]);
+  }, [load, thread, attempt]);
 
   const back = onBack && (
     <ToolButton label="Back to list (Esc)" onClick={onBack}>
@@ -145,88 +190,357 @@ export function MessageView({ id, userLabels, actions, handle, onBack }: {
     </ToolButton>
   );
 
-  if (error) {
-    return (
-      <div className="space-y-3 p-4">
-        {back}
-        <div role="alert" className="flex items-center gap-3 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
-          <span className="flex-1">{error}</span>
-          <Button size="sm" variant="outline" onClick={() => setAttempt((n) => n + 1)}>
-            Retry
-          </Button>
-        </div>
-      </div>
-    );
-  }
-  if (!msg) {
+  if (!items) {
     return (
       <div className="space-y-4 p-4">
         {back}
-        <Skeleton className="h-7 w-2/3" />
-        <div className="flex items-center gap-3">
-          <Skeleton className="size-8 rounded-full" />
-          <Skeleton className="h-4 w-48" />
-        </div>
-        <Skeleton className="h-64 w-full" />
+        {error ? (
+          <LoadError text={error} onRetry={() => setAttempt((n) => n + 1)} />
+        ) : (
+          <>
+            <Skeleton className="h-7 w-2/3" />
+            <div className="flex items-center gap-3">
+              <Skeleton className="size-8 rounded-full" />
+              <Skeleton className="h-4 w-48" />
+            </div>
+            <Skeleton className="h-64 w-full" />
+          </>
+        )}
+      </div>
+    );
+  }
+  if (items.length === 0) {
+    return (
+      <div className="flex flex-1 flex-col p-4">
+        <div>{back}</div>
+        <p className="m-auto text-sm text-muted-foreground">This conversation isn't here anymore.</p>
       </div>
     );
   }
 
-  const labels = msg.labels ?? [];
-  const inInbox = labels.includes("INBOX");
-  const inTrash = labels.includes("TRASH");
-  const inSpam = labels.includes("SPAM");
-  const sender = msg.fromEmail.toLowerCase();
-  // Never automatic in spam, whoever it claims to be from.
-  const allowRemote = showImages || (!inSpam && prefs.imageSenders.includes(sender));
-  const isDraft = labels.includes("DRAFT") && !labels.includes("SENT");
+  const real = items.filter((m) => !isDraftMessage(m));
+  const single = items.length === 1;
+  const isDraft = single && real.length === 0;
+  const anyHas = (label: string) => real.some((m) => has(m, label));
+  const inInbox = anyHas("INBOX");
+  const inTrash = thread ? thread.scope === "TRASH" : anyHas("TRASH");
+  const inSpam = thread ? thread.scope === "SPAM" : anyHas("SPAM") && !inTrash;
+  const starred = real.some((m) => m.starred);
+  const received = real.filter((m) => !has(m, "SENT"));
+  const target =
+    real.find((m) => m.id === current) ?? received[received.length - 1] ?? real[real.length - 1] ?? items[items.length - 1];
+  const subject = (real[0] ?? items[0]).subject;
 
-  async function toggleStar() {
-    if (!msg) return;
-    const { id } = msg;
-    const starred = !msg.starred;
-    const show = (on: boolean) => setMsg((m) => (m?.id === id ? { ...m, starred: on } : m));
-    show(starred);
+  async function change(apply: (m: MessageSummary) => MessageSummary, save: () => Promise<unknown>) {
+    const before = items;
+    setItems((l) => l && l.map(apply));
     pending.current++;
     try {
-      await MailService.SetStarred([id], starred);
-      actions.updated(id, { starred });
+      await save();
+      return true;
     } catch (e) {
-      show(!starred);
+      setItems(before);
       notifyError(e);
+      return false;
     } finally {
       pending.current--;
-      refresh();
+      load().catch(() => {});
     }
   }
 
-  async function toggleLabel(labelId: string, on: boolean) {
-    if (!msg) return;
-    const { id } = msg;
-    const show = (add: boolean) =>
-      setMsg((m) => {
-        if (m?.id !== id) return m;
+  async function star(ids: string[], on: boolean) {
+    const ok = await change(
+      (m) => (ids.includes(m.id) ? { ...m, starred: on } : m),
+      () => MailService.SetStarred(ids, on),
+    );
+    if (ok) actions.updated(id, { starred: real.some((m) => (ids.includes(m.id) ? on : m.starred)) });
+  }
+
+  /** Stars the newest message; removing takes the star off all of them. */
+  const toggleStar = () => {
+    if (real.length === 0) return;
+    if (starred) star(real.filter((m) => m.starred).map((m) => m.id), false);
+    else star([real[real.length - 1].id], true);
+  };
+
+  const toggleLabel = (labelId: string, on: boolean) =>
+    change(
+      (m) => {
         const rest = (m.labels ?? []).filter((l) => l !== labelId);
-        return { ...m, labels: add ? [...rest, labelId] : rest };
-      });
-    show(on);
-    pending.current++;
-    try {
-      await MailService.ModifyLabels([id], on ? [labelId] : [], on ? [] : [labelId]);
-    } catch (e) {
-      show(!on);
-      notifyError(e);
-    } finally {
-      pending.current--;
-      refresh();
+        return isDraftMessage(m) ? m : { ...m, labels: on ? [...rest, labelId] : rest };
+      },
+      () => actions.toggleLabel(id, labelId, on),
+    );
+
+  function summarize(messageId: string) {
+    if (!actions.requireAI()) return;
+    setSummaryFor(messageId);
+    setExpanded((e) => new Set(e).add(messageId));
+  }
+
+  function toggle(messageId: string) {
+    const open = expanded.has(messageId);
+    setExpanded((e) => {
+      const next = new Set(e);
+      if (open) next.delete(messageId);
+      else next.add(messageId);
+      return next;
+    });
+    if (open) {
+      if (current === messageId) setCurrent(null);
+      return;
+    }
+    const m = items?.find((x) => x.id === messageId);
+    if (!m || isDraftMessage(m)) return;
+    setCurrent(messageId);
+    if (m.unread) {
+      change(
+        (x) => (x.id === messageId ? { ...x, unread: false } : x),
+        () => MailService.SetUnread([messageId], false),
+      );
     }
   }
+
+  if (handle) handle.current = { id, messageId: target.id, toggleStar, summarize: () => summarize(target.id) };
+
+  const applied = userLabels.filter((l) => anyHas(l.id));
+  const all = single ? "" : "conversation ";
+
+  // A long run of closed messages at the top is folded to its ends.
+  const firstShown = items.findIndex((m) => expanded.has(m.id));
+  const folded = !showAll && firstShown > 3 ? firstShown - 2 : 0;
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* Toolbar */}
+      {isDraft ? (
+        <div className="flex h-12 shrink-0 items-center gap-2 border-b px-3">
+          {back}
+          <Button size="sm" onClick={() => actions.editDraft(target.id)}>
+            <PenSquare /> Edit draft
+          </Button>
+          <span className="hidden truncate text-xs text-muted-foreground xl:inline">
+            or press Enter, or double-click it in the list
+          </span>
+          <ToolButton label="Discard draft (#)" onClick={() => actions.discardDraft(target.id)}>
+            <Trash2 />
+          </ToolButton>
+          <span className="ml-auto rounded bg-destructive/15 px-1.5 py-0.5 text-xs font-medium text-destructive">Draft</span>
+        </div>
+      ) : (
+        <div className="flex h-12 shrink-0 items-center gap-0.5 border-b px-3">
+          {back}
+          <ToolButton label="Reply (R)" onClick={() => actions.compose("reply", target.id)}>
+            <Reply />
+          </ToolButton>
+          <ToolButton label="Reply all (A)" onClick={() => actions.compose("replyAll", target.id)}>
+            <ReplyAll />
+          </ToolButton>
+          <ToolButton label="Forward (F)" onClick={() => actions.compose("forward", target.id)}>
+            <Forward />
+          </ToolButton>
+          <Separator orientation="vertical" className="mx-1 h-5! self-center!" />
+          <ToolButton label="Summarize with AI (Shift+S)" onClick={() => summarize(target.id)}>
+            <Sparkles className={cn(summaryFor && "text-primary")} />
+          </ToolButton>
+          <ToolButton label="Draft a reply with AI (Shift+R)" onClick={() => actions.aiReply(target.id)}>
+            <span className="relative">
+              <Reply />
+              <Sparkles className="absolute -top-1.5 -right-1.5 size-2.5!" />
+            </span>
+          </ToolButton>
+          <Separator orientation="vertical" className="mx-1 h-5! self-center!" />
+          {inTrash ? (
+            <ToolButton label={`Restore ${all}from trash`} onClick={() => actions.restore(id)}>
+              <Undo2 />
+            </ToolButton>
+          ) : (
+            <>
+              {inSpam ? null : inInbox ? (
+                <ToolButton label={`Archive ${all}(E)`} onClick={() => actions.archive(id)}>
+                  <Archive />
+                </ToolButton>
+              ) : (
+                <ToolButton label={`Move ${all}to inbox`} onClick={() => actions.moveToInbox(id)}>
+                  <InboxIcon />
+                </ToolButton>
+              )}
+              <ToolButton label={`Delete ${all}(#)`} onClick={() => actions.trash(id)}>
+                <Trash2 />
+              </ToolButton>
+              {inSpam ? (
+                <ToolButton label="Not spam" onClick={() => actions.notSpam(id)}>
+                  <ShieldCheck />
+                </ToolButton>
+              ) : (
+                received.length > 0 && (
+                  <ToolButton label="Report spam (!)" onClick={() => actions.spam(id)}>
+                    <ShieldAlert />
+                  </ToolButton>
+                )
+              )}
+            </>
+          )}
+          <ToolButton label="Mark as unread (Shift+U)" onClick={() => actions.markUnread(id)}>
+            <Mail />
+          </ToolButton>
+          <ToolButton label={starred ? "Unstar (S)" : "Star (S)"} onClick={toggleStar}>
+            <Star className={cn(starred && "fill-yellow-400 text-yellow-400")} />
+          </ToolButton>
+          <DropdownMenu>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="icon-sm" aria-label="Labels">
+                    <Tag />
+                  </Button>
+                </DropdownMenuTrigger>
+              </TooltipTrigger>
+              <TooltipContent>Labels</TooltipContent>
+            </Tooltip>
+            <DropdownMenuContent align="start" className="max-h-80 w-56 overflow-y-auto">
+              <DropdownMenuLabel>Labels</DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              {userLabels.length === 0 && (
+                <p className="px-2 py-1.5 text-sm text-muted-foreground">No labels yet. Create one in the sidebar.</p>
+              )}
+              {userLabels.map((l) => (
+                <DropdownMenuCheckboxItem
+                  key={l.id}
+                  checked={anyHas(l.id)}
+                  onCheckedChange={(on) => toggleLabel(l.id, on === true)}
+                  onSelect={(e) => e.preventDefault()}
+                >
+                  <LabelDot label={l} />
+                  <span className="truncate">{l.name}</span>
+                </DropdownMenuCheckboxItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      )}
+
+      <ScrollArea className="min-h-0 flex-1">
+        <div className="space-y-4 p-4">
+          <div className="space-y-2">
+            <h1 className="text-xl font-semibold wrap-anywhere">
+              {subject || "(no subject)"}
+              {!single && (
+                <span className="ml-2 text-sm font-normal text-muted-foreground">
+                  {real.length === 1 ? "1 message" : `${real.length} messages`}
+                </span>
+              )}
+            </h1>
+            {applied.length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {applied.map((l) => (
+                  <span
+                    key={l.id}
+                    className="rounded px-1.5 py-0.5 text-xs"
+                    style={{
+                      background: l.background || "var(--muted)",
+                      color: l.textColor || "var(--muted-foreground)",
+                    }}
+                  >
+                    {l.name}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className={cn(!single && "divide-y rounded-lg border")}>
+            {items.map((m, i) => {
+              if (folded && i > 0 && i <= folded) {
+                return (
+                  i === 1 && (
+                    <button
+                      key="folded"
+                      type="button"
+                      className="w-full px-3 py-2 text-left text-sm text-primary outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                      onClick={() => setShowAll(true)}
+                    >
+                      Show {folded} more messages
+                    </button>
+                  )
+                );
+              }
+              return (
+                <MessageCard
+                  key={m.id}
+                  item={m}
+                  single={single}
+                  expanded={single || expanded.has(m.id)}
+                  onToggle={() => toggle(m.id)}
+                  actions={actions}
+                  onStar={() => star([m.id], !m.starred)}
+                  onSummarize={() => summarize(m.id)}
+                  summary={summaryFor === m.id}
+                  onCloseSummary={() => setSummaryFor(null)}
+                />
+              );
+            })}
+          </div>
+        </div>
+      </ScrollArea>
+    </div>
+  );
+}
+
+function LoadError({ text, onRetry }: { text: string; onRetry: () => void }) {
+  return (
+    <div role="alert" className="flex items-center gap-3 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
+      <span className="min-w-0 flex-1 wrap-anywhere">{text}</span>
+      <Button size="sm" variant="outline" onClick={onRetry}>
+        Retry
+      </Button>
+    </div>
+  );
+}
+
+/** One message. In a conversation it can be closed to a single line. */
+function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSummarize, summary, onCloseSummary }: {
+  item: MessageSummary;
+  single: boolean;
+  expanded: boolean;
+  onToggle: () => void;
+  actions: MessageActions;
+  onStar: () => void;
+  onSummarize: () => void;
+  summary: boolean;
+  onCloseSummary: () => void;
+}) {
+  const { id } = item;
+  const prefs = usePrefs();
+  const { resolvedTheme } = useTheme();
+  const [msg, setMsg] = useState<MessageDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [darkChoice, setDarkChoice] = useState<boolean | null>(null); // for this message only
+  const [showImages, setShowImages] = useState(false);
+  const [remoteCount, setRemoteCount] = useState(0);
+  const [hasQuote, setHasQuote] = useState(false);
+  const [showQuote, setShowQuote] = useState(false);
+  const [saving, setSaving] = useState<Set<number>>(new Set());
+  const [menuOpen, setMenuOpen] = useState(false);
+  const wanted = expanded && !msg;
+
+  useEffect(() => {
+    if (!wanted) return;
+    let cancelled = false;
+    setError(null);
+    const call = MailService.GetMessage(id);
+    call.then((m) => !cancelled && setMsg(m)).catch((e) => !cancelled && setError(errorMessage(e)));
+    return () => {
+      cancelled = true;
+      call.cancel?.();
+    };
+  }, [id, wanted, attempt]);
 
   async function saveAttachment(index: number, name: string) {
-    if (!msg) return;
     setSaving((s) => new Set(s).add(index));
     try {
-      const path = await MailService.SaveAttachment(msg.id, index);
+      const path = await MailService.SaveAttachment(id, index);
       if (path) {
         toast(`Saved ${name}`, {
           action: {
@@ -248,173 +562,143 @@ export function MessageView({ id, userLabels, actions, handle, onBack }: {
     }
   }
 
-  function summarize() {
-    if (actions.requireAI()) setShowSummary(true);
+  const draft = isDraftMessage(item);
+  const sent = has(item, "SENT");
+  const name = msg?.fromName || item.fromName;
+  const date = msg?.date || item.date;
+
+  if (!expanded) {
+    return (
+      <button
+        type="button"
+        aria-expanded={false}
+        onClick={onToggle}
+        className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      >
+        <Avatar size="sm">
+          <AvatarFallback>{initials(name)}</AvatarFallback>
+        </Avatar>
+        {item.unread && <span className="size-2 shrink-0 rounded-full bg-primary" role="img" aria-label="Unread" />}
+        <span className={cn("max-w-40 shrink-0 truncate", item.unread && "font-semibold")}>
+          {draft ? <span className="text-destructive">Draft</span> : sent ? "me" : name}
+        </span>
+        <span className="min-w-0 flex-1 truncate text-muted-foreground">{item.snippet}</span>
+        {item.starred && <Star className="size-3.5 shrink-0 fill-yellow-400 text-yellow-400" aria-label="Starred" />}
+        <span className="shrink-0 text-xs text-muted-foreground">{formatMailDate(date)}</span>
+      </button>
+    );
   }
 
-  if (handle) handle.current = { id: msg.id, toggleStar, summarize };
+  const inSpam = has(item, "SPAM") || !!msg?.labels?.includes("SPAM");
+  const sender = (msg?.fromEmail || item.fromEmail).toLowerCase();
+  // Never automatic in spam, whoever it claims to be from.
+  const allowRemote = showImages || (!inSpam && prefs.imageSenders.includes(sender));
+  const dark = resolvedTheme === "dark" && (darkChoice ?? prefs.darkEmails);
 
-  const applied = userLabels.filter((l) => labels.includes(l.id));
+  const header = (
+    <>
+      <Avatar>
+        <AvatarFallback>{initials(name)}</AvatarFallback>
+      </Avatar>
+      <span className="min-w-0 flex-1 text-sm">
+        <span className="block wrap-anywhere">
+          <span className="font-medium">{name}</span>{" "}
+          <span className="text-muted-foreground">&lt;{msg?.fromEmail || item.fromEmail}&gt;</span>
+        </span>
+        {msg?.to && <span className="block truncate text-xs text-muted-foreground">To: {msg.to}</span>}
+        {msg?.cc && <span className="block truncate text-xs text-muted-foreground">Cc: {msg.cc}</span>}
+      </span>
+    </>
+  );
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      {/* Toolbar */}
-      {isDraft ? (
-        <div className="flex h-12 shrink-0 items-center gap-2 border-b px-3">
-          {back}
-          <Button size="sm" onClick={() => actions.editDraft(msg.id)}>
-            <PenSquare /> Edit draft
-          </Button>
-          <span className="hidden truncate text-xs text-muted-foreground xl:inline">
-            or press Enter, or double-click it in the list
-          </span>
-          <ToolButton label="Discard draft" onClick={() => actions.discardDraft(msg.id)}>
-            <Trash2 />
-          </ToolButton>
-          <span className="ml-auto rounded bg-destructive/15 px-1.5 py-0.5 text-xs font-medium text-destructive">Draft</span>
-        </div>
-      ) : (
-      <div className="flex h-12 shrink-0 items-center gap-0.5 border-b px-3">
-        {back}
-        <ToolButton label="Reply (R)" onClick={() => actions.compose("reply", msg.id)}>
-          <Reply />
-        </ToolButton>
-        <ToolButton label="Reply all (A)" onClick={() => actions.compose("replyAll", msg.id)}>
-          <ReplyAll />
-        </ToolButton>
-        <ToolButton label="Forward (F)" onClick={() => actions.compose("forward", msg.id)}>
-          <Forward />
-        </ToolButton>
-        <Separator orientation="vertical" className="mx-1 h-5! self-center!" />
-        <ToolButton label="Summarize with AI (Shift+S)" onClick={summarize}>
-          <Sparkles className={cn(showSummary && "text-primary")} />
-        </ToolButton>
-        <ToolButton label="Draft a reply with AI (Shift+R)" onClick={() => actions.aiReply(msg.id)}>
-          <span className="relative">
-            <Reply />
-            <Sparkles className="absolute -top-1.5 -right-1.5 size-2.5!" />
-          </span>
-        </ToolButton>
-        <Separator orientation="vertical" className="mx-1 h-5! self-center!" />
-        {inTrash ? (
-          <ToolButton label="Restore from trash" onClick={() => actions.restore(msg.id)}>
-            <Undo2 />
-          </ToolButton>
+    <article className={cn("space-y-4", !single && "p-3")} aria-label={`Message from ${name}`}>
+      <div className="flex items-start gap-3">
+        {single ? (
+          <div className="flex min-w-0 flex-1 items-start gap-3">{header}</div>
         ) : (
-          <>
-            {inSpam ? null : inInbox ? (
-              <ToolButton label="Archive (E)" onClick={() => actions.archive(msg.id)}>
-                <Archive />
-              </ToolButton>
-            ) : (
-              <ToolButton label="Move to inbox" onClick={() => actions.moveToInbox(msg.id)}>
-                <InboxIcon />
-              </ToolButton>
-            )}
-            <ToolButton label="Delete (#)" onClick={() => actions.trash(msg.id)}>
-              <Trash2 />
-            </ToolButton>
-            {inSpam ? (
-              <ToolButton label="Not spam" onClick={() => actions.notSpam(msg.id)}>
-                <ShieldCheck />
-              </ToolButton>
-            ) : (
-              !labels.includes("SENT") && (
-                <ToolButton label="Report spam (!)" onClick={() => actions.spam(msg.id)}>
-                  <ShieldAlert />
-                </ToolButton>
-              )
-            )}
-          </>
+          <button
+            type="button"
+            aria-expanded
+            onClick={onToggle}
+            title="Close this message"
+            className="flex min-w-0 flex-1 items-start gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {header}
+          </button>
         )}
-        <ToolButton label="Mark as unread (Shift+U)" onClick={() => actions.markUnread(msg.id)}>
-          <Mail />
-        </ToolButton>
-        <ToolButton label={msg.starred ? "Unstar (S)" : "Star (S)"} onClick={toggleStar}>
-          <Star className={cn(msg.starred && "fill-yellow-400 text-yellow-400")} />
-        </ToolButton>
-        <DropdownMenu>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon-sm" aria-label="Labels">
-                  <Tag />
-                </Button>
-              </DropdownMenuTrigger>
-            </TooltipTrigger>
-            <TooltipContent>Labels</TooltipContent>
-          </Tooltip>
-          <DropdownMenuContent align="start" className="max-h-80 w-56 overflow-y-auto">
-            <DropdownMenuLabel>Labels</DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            {userLabels.length === 0 && (
-              <p className="px-2 py-1.5 text-sm text-muted-foreground">No labels yet. Create one in the sidebar.</p>
-            )}
-            {userLabels.map((l) => (
-              <DropdownMenuCheckboxItem
-                key={l.id}
-                checked={labels.includes(l.id)}
-                onCheckedChange={(on) => toggleLabel(l.id, on === true)}
-                onSelect={(e) => e.preventDefault()}
-              >
-                <LabelDot label={l} />
-                <span className="truncate">{l.name}</span>
-              </DropdownMenuCheckboxItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-      )}
-
-      <ScrollArea className="min-h-0 flex-1">
-        <div className="space-y-4 p-4">
-          <div className="space-y-2">
-            <h1 className="text-xl font-semibold wrap-anywhere">{msg.subject || "(no subject)"}</h1>
-            {applied.length > 0 && (
-              <div className="flex flex-wrap gap-1">
-                {applied.map((l) => (
-                  <span
-                    key={l.id}
-                    className="rounded px-1.5 py-0.5 text-xs"
-                    style={{
-                      background: l.background || "var(--muted)",
-                      color: l.textColor || "var(--muted-foreground)",
-                    }}
-                  >
-                    {l.name}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="flex items-start gap-3">
-            <Avatar>
-              <AvatarFallback>{initials(msg.fromName)}</AvatarFallback>
-            </Avatar>
-            <div className="min-w-0 flex-1 text-sm">
-              <div>
-                <span className="font-medium">{msg.fromName}</span>{" "}
-                <span className="text-muted-foreground">&lt;{msg.fromEmail}&gt;</span>
-              </div>
-              {msg.to && <div className="truncate text-xs text-muted-foreground">To: {msg.to}</div>}
-              {msg.cc && <div className="truncate text-xs text-muted-foreground">Cc: {msg.cc}</div>}
-            </div>
-            <div className="flex shrink-0 items-center gap-1">
-              <span className="text-xs text-muted-foreground">{new Date(msg.date).toLocaleString()}</span>
-              {resolvedTheme === "dark" && (
-                <ToolButton
-                  label={dark ? "Show in original colors" : "Show in dark colors"}
-                  onClick={() => setDarkChoice(!dark)}
-                >
-                  {dark ? <Sun /> : <Moon />}
+        <div className="flex shrink-0 items-center gap-0.5">
+          <span className="mr-1 text-xs text-muted-foreground">{date > 0 && new Date(date).toLocaleString()}</span>
+          {resolvedTheme === "dark" && (
+            <ToolButton label={dark ? "Show in original colors" : "Show in dark colors"} onClick={() => setDarkChoice(!dark)}>
+              {dark ? <Sun /> : <Moon />}
+            </ToolButton>
+          )}
+          {!single &&
+            (draft ? (
+              <>
+                <ToolButton label="Edit draft" onClick={() => actions.editDraft(id)}>
+                  <PenSquare />
                 </ToolButton>
-              )}
-            </div>
-          </div>
+                <ToolButton label="Discard draft" onClick={() => actions.discardDraft(id)}>
+                  <Trash2 />
+                </ToolButton>
+              </>
+            ) : (
+              <>
+                <ToolButton label={item.starred ? "Unstar this message" : "Star this message"} onClick={onStar}>
+                  <Star className={cn(item.starred && "fill-yellow-400 text-yellow-400")} />
+                </ToolButton>
+                <ToolButton label="Reply to this message" onClick={() => actions.compose("reply", id)}>
+                  <Reply />
+                </ToolButton>
+                <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="ghost" size="icon-sm" aria-label="More for this message" title="More for this message">
+                      <MoreVertical />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-52" onCloseAutoFocus={(e) => e.preventDefault()}>
+                    <DropdownMenuItem onSelect={() => actions.compose("replyAll", id)}>
+                      <ReplyAll /> Reply all
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => actions.compose("forward", id)}>
+                      <Forward /> Forward
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={onSummarize}>
+                      <Sparkles /> Summarize with AI
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => actions.aiReply(id)}>
+                      <Sparkles /> Draft a reply with AI
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onSelect={() => actions.markUnread(id)}>
+                      <Mail /> Mark as unread
+                    </DropdownMenuItem>
+                    {has(item, "TRASH") ? (
+                      <DropdownMenuItem onSelect={() => actions.restore(id)}>
+                        <Undo2 /> Restore this message
+                      </DropdownMenuItem>
+                    ) : (
+                      <DropdownMenuItem onSelect={() => actions.trash(id)}>
+                        <Trash2 /> Delete this message
+                      </DropdownMenuItem>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </>
+            ))}
+        </div>
+      </div>
 
-          {showSummary && <SummaryCard id={msg.id} onClose={() => setShowSummary(false)} />}
+      {summary && <SummaryCard id={id} onClose={onCloseSummary} />}
 
+      {error ? (
+        <LoadError text={error} onRetry={() => setAttempt((n) => n + 1)} />
+      ) : !msg ? (
+        <Skeleton className="h-40 w-full" />
+      ) : (
+        <>
           {remoteCount > 0 && !allowRemote && (
             <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/40 px-3 py-2 text-sm">
               <ImageOff className="size-4 shrink-0 text-muted-foreground" />
@@ -436,39 +720,46 @@ export function MessageView({ id, userLabels, actions, handle, onBack }: {
           )}
 
           {msg.attachments && msg.attachments.length > 0 && (
-              <div className="flex flex-wrap gap-2">
-                {msg.attachments.map((a, i) => (
-                  <button
-                    key={i}
-                    type="button"
-                    onClick={() => saveAttachment(i, a.filename || "attachment")}
-                    disabled={saving.has(i)}
-                    title={`Save ${a.filename || "attachment"}…`}
-                    className="group flex items-center gap-2 rounded-md border px-3 py-2 text-left text-sm transition-colors hover:bg-accent disabled:opacity-60"
-                  >
-                    <Paperclip className="size-4 text-muted-foreground" />
-                    <span className="max-w-56 truncate">{a.filename || "attachment"}</span>
-                    <span className="text-xs text-muted-foreground">{formatSize(a.size)}</span>
-                    {saving.has(i) ? (
-                      <Loader2 className="size-4 animate-spin text-muted-foreground" />
-                    ) : (
-                      <Download className="size-4 text-muted-foreground group-hover:text-foreground" />
-                    )}
-                  </button>
-                ))}
-              </div>
+            <div className="flex flex-wrap gap-2">
+              {msg.attachments.map((a, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() => saveAttachment(i, a.filename || "attachment")}
+                  disabled={saving.has(i)}
+                  title={`Save ${a.filename || "attachment"}…`}
+                  className="group flex items-center gap-2 rounded-md border px-3 py-2 text-left text-sm transition-colors hover:bg-accent disabled:opacity-60"
+                >
+                  <Paperclip className="size-4 text-muted-foreground" />
+                  <span className="max-w-56 truncate">{a.filename || "attachment"}</span>
+                  <span className="text-xs text-muted-foreground">{formatSize(a.size)}</span>
+                  {saving.has(i) ? (
+                    <Loader2 className="size-4 animate-spin text-muted-foreground" />
+                  ) : (
+                    <Download className="size-4 text-muted-foreground group-hover:text-foreground" />
+                  )}
+                </button>
+              ))}
+            </div>
           )}
 
           <EmailFrame
             html={msg.html}
             allowRemote={allowRemote}
             dark={dark}
+            hideQuote={!single && !showQuote}
+            onHasQuote={setHasQuote}
             onRemoteCount={setRemoteCount}
             onMailto={actions.mailto}
           />
-        </div>
-      </ScrollArea>
-    </div>
+          {!single && hasQuote && (
+            <Button size="sm" variant="ghost" aria-expanded={showQuote} onClick={() => setShowQuote(!showQuote)}>
+              {showQuote ? "Hide quoted text" : "Show quoted text"}
+            </Button>
+          )}
+        </>
+      )}
+    </article>
   );
 }
 
