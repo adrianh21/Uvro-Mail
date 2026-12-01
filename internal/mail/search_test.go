@@ -36,7 +36,7 @@ func TestUnreadCounts(t *testing.T) {
 		msg("b", 2, "x", "y", "INBOX", "UNREAD"),
 		msg("c", 3, "x", "y", "INBOX"),
 		msg("d", 4, "x", "y", "SPAM", "UNREAD", "Label_1"))
-	got, err := s.UnreadCounts()
+	got, err := s.UnreadCounts(false)
 	if err != nil {
 		t.Fatal(err)
 	}

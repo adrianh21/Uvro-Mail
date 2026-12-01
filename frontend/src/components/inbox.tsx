@@ -80,6 +80,7 @@ import { notifyError } from "@/lib/notify";
 import { LIST, SIDEBAR, usePanes } from "@/lib/panes";
 import { getPrefs, setPrefs, usePrefs } from "@/lib/prefs";
 import { overlayOpen, useShortcuts, type ShortcutMap } from "@/lib/shortcuts";
+import { membersOf, newestOf, replyTarget, setMembers, threadOf, toRows } from "@/lib/threads";
 import { LabelDot, MessageView, type MessageActions, type MessageViewHandle } from "@/components/message-view";
 import {
   ComposeWindow,
@@ -130,6 +131,11 @@ const SYSTEM_VIEWS = [
   { id: "TRASH", name: "Trash", icon: Trash2 },
 ];
 
+const listPage = (view: string, cursor: string, limit: number) =>
+  getPrefs().conversations
+    ? MailService.ListConversations(view, cursor, limit)
+    : MailService.ListMessages(view, cursor, limit);
+
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const isDraft = (m: MessageSummary) => !!m.labels?.includes("DRAFT") && !m.labels?.includes("SENT");
 
@@ -157,6 +163,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   const [aiSearching, setAISearching] = useState(false);
   const [gmailSearch, setGmailSearch] = useState(false); // the results came from Gmail itself
   const [gmailSearching, setGmailSearching] = useState(false);
+  const [capped, setCapped] = useState(false); // there may be more matches than shown
   const [searchFocused, setSearchFocused] = useState(false);
   const [unread, setUnread] = useState<Record<string, number>>({});
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -185,6 +192,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   const outgoing = useRef(new Map<string, Outgoing>()); // messages that can still be undone
   const readTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(readTimer.current), []);
+  const leaving = useRef(new Set<string>()); // rows an action is still moving out of the view
   const openRef = useRef<(id: string) => void>(() => {});
   const layoutRef = useRef<HTMLDivElement>(null);
   const panes = usePanes(layoutRef);
@@ -196,9 +204,9 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   const reload = useCallback(async () => {
     const seq = ++reloadSeq.current;
     try {
-      const page = await MailService.ListMessages(viewRef.current, "", countRef.current);
+      const page = await listPage(viewRef.current, "", countRef.current);
       if (seq !== reloadSeq.current) return; // a newer reload won
-      setMessages(page.messages ?? []);
+      setMessages(toRows(page.messages).filter((m) => !leaving.current.has(m.id)));
       setNextPage(page.nextPageToken);
       setError(null);
     } catch (e) {
@@ -209,7 +217,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   }, []);
 
   const loadUnread = useCallback(() => {
-    MailService.UnreadCounts()
+    MailService.UnreadCounts(getPrefs().conversations)
       .then((c) => setUnread((c ?? {}) as Record<string, number>))
       .catch(() => {});
   }, []);
@@ -231,7 +239,11 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     try {
       const found = (await (gmail ? MailService.SearchGmail(q) : MailService.Search(q))) ?? [];
       if (!current()) return;
-      setResults(found);
+      const ids = found.map((m) => m.id);
+      const rows = getPrefs().conversations ? ((await MailService.GroupConversations(ids)) ?? []) : found;
+      if (!current()) return;
+      setResults(toRows(rows).filter((m) => !leaving.current.has(m.id)));
+      setCapped(found.length >= SEARCH_LIMIT);
       setGmailSearch(gmail);
       setError(null);
       if (gmail) setAnnouncement(found.length === 1 ? "1 message found" : `${found.length} messages found`);
@@ -273,6 +285,19 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     // onSendDone and onNewMail only touch refs, setters and toasts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reload, loadLabels, loadUnread, runSearch]);
+
+  // Switching between conversations and messages.
+  const grouped = useRef(prefs.conversations);
+  useEffect(() => {
+    if (grouped.current === prefs.conversations) return;
+    grouped.current = prefs.conversations;
+    setSelectedId(null);
+    setChecked(new Set());
+    setAIResults(null);
+    reload();
+    loadUnread();
+    if (queryRef.current && !aiMode) runSearch(queryRef.current, searchKind.current === "gmail");
+  }, [prefs.conversations, reload, loadUnread, runSearch, aiMode]);
 
   // Switching views.
   useEffect(() => {
@@ -339,12 +364,12 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     const forView = view;
     const seq = reloadSeq.current;
     try {
-      const page = await MailService.ListMessages(forView, nextPage, PAGE_SIZE);
+      const page = await listPage(forView, nextPage, PAGE_SIZE);
       // Drop the page if the view changed or a reload replaced the list meanwhile.
       if (viewRef.current !== forView || reloadSeq.current !== seq) return;
       setMessages((m) => {
         const have = new Set(m.map((x) => x.id));
-        return [...m, ...(page.messages ?? []).filter((x) => !have.has(x.id))];
+        return [...m, ...toRows(page.messages).filter((x) => !have.has(x.id))];
       });
       setNextPage(page.nextPageToken);
       setError(null);
@@ -390,7 +415,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
 
   /** Opens a draft in the editor. */
   async function editDraft(id: string) {
-    setSelectedId(id);
+    if (listRef.current.some((m) => m.id === id)) setSelectedId(id);
     try {
       const draft = await MailService.OpenDraft(id);
       // Already being written: don't start over from the saved copy.
@@ -421,7 +446,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
 
   function markOpened(id: string) {
     patch([id], () => ({ unread: false }));
-    MailService.SetUnread([id], false).catch((e) => {
+    MailService.SetUnread(membersOf(id), false).catch((e) => {
       patch([id], () => ({ unread: true }));
       notifyError(e);
     });
@@ -479,26 +504,55 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
    * exactly what changed.
    */
   async function withUndo(opts: {
-    ids: string[];
+    rows: string[];
+    /** Include messages of the conversations that aren't in the local copy. */
+    complete?: boolean;
     removeFromView: boolean;
-    run: () => Promise<void>;
-    undo: (had: (label: string) => string[]) => (() => Promise<unknown>) | null;
+    run: (ids: string[], had: (label: string) => string[]) => Promise<void>;
+    undo: (ids: string[], had: (label: string) => string[]) => (() => Promise<unknown>) | null;
     message: string;
   }) {
-    const before = labelsOf(opts.ids);
-    if (opts.removeFromView) removeFromList(opts.ids);
+    const { rows } = opts;
+    const found = messageIds(rows, opts.complete);
+    if (opts.removeFromView) {
+      rows.forEach((id) => leaving.current.add(id)); // a sync meanwhile won't bring them back
+      removeFromList(rows);
+    }
     setChecked(new Set());
+    const settle = () => rows.forEach((id) => leaving.current.delete(id));
     try {
-      const labels = await before;
-      await opts.run();
-      offerUndo(
-        opts.message,
-        opts.undo((label) => opts.ids.filter((id) => labels[id]?.includes(label))),
-      );
+      const ids = await found;
+      const labels = await labelsOf(ids);
+      const had = (label: string) => ids.filter((id) => labels[id]?.includes(label));
+      await opts.run(ids, had);
+      settle();
+      offerUndo(opts.message, opts.undo(ids, had));
+      reload(); // rows that stay, e.g. because a reply just arrived
     } catch (e) {
+      settle();
       notifyError(e, () => withUndo(opts));
       reload();
+      if (queryRef.current && searchKind.current === "local") runSearch(queryRef.current, false);
     }
+  }
+
+  /** The messages that rows stand for. */
+  async function messageIds(rows: string[], complete = false): Promise<string[]> {
+    const ids = rows.flatMap(membersOf);
+    if (!complete) return ids;
+    for (const scope of ["", "SPAM", "TRASH"]) {
+      const part = rows.flatMap((id) => {
+        const t = threadOf(id);
+        return t && t.scope === scope ? [{ id, threadId: t.threadId }] : [];
+      });
+      if (part.length === 0) continue;
+      const full = (await MailService.CompleteThreads(part.map((p) => p.threadId), scope)) ?? {};
+      for (const p of part) {
+        const all = full[p.threadId];
+        if (all) setMembers(p.id, all);
+      }
+    }
+    return rows.flatMap(membersOf);
   }
 
   /** Current labels of messages: from the cache, else from the loaded rows. */
@@ -508,38 +562,47 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     return Object.fromEntries(ids.map((id) => [id, cached[id] ?? rows.get(id) ?? []]));
   }
 
+  /** The ids without `drop`, or all of them if that leaves none. */
+  const unlessAll = (ids: string[], drop: string[]) => {
+    const rest = without(ids, drop);
+    return rest.length ? rest : ids;
+  };
   const without = (ids: string[], drop: string[]) => ids.filter((id) => !drop.includes(id));
-  const count = (ids: string[], word: string) => (ids.length === 1 ? word : plural(ids.length, "message") + " " + word.toLowerCase());
+  const noun = (rows: string[]) => (rows.some(threadOf) ? "conversation" : "message");
+  const count = (rows: string[], word: string) =>
+    rows.length === 1 ? word : `${plural(rows.length, noun(rows))} ${word.toLowerCase()}`;
 
   const bulk = {
-    archive: (ids: string[]) =>
+    archive: (rows: string[]) =>
       withUndo({
-        ids,
+        rows,
         removeFromView: view === "INBOX",
-        run: () => MailService.Archive(ids),
-        undo: (had) => {
+        run: (ids) => MailService.Archive(ids),
+        undo: (_, had) => {
           const back = had("INBOX");
           return back.length ? () => MailService.MoveToInbox(back) : null;
         },
-        message: count(ids, "Archived"),
+        message: count(rows, "Archived"),
       }),
-    moveToInbox: (ids: string[]) =>
+    moveToInbox: (rows: string[]) =>
       withUndo({
-        ids,
+        rows,
         removeFromView: false,
-        run: () => MailService.MoveToInbox(ids),
-        undo: (had) => {
-          const back = without(ids, had("INBOX"));
+        // Your own messages don't belong there, unless there's nothing else.
+        run: (ids, had) => MailService.MoveToInbox(unlessAll(ids, had("SENT"))),
+        undo: (ids, had) => {
+          const back = without(unlessAll(ids, had("SENT")), had("INBOX"));
           return back.length ? () => MailService.Archive(back) : null;
         },
-        message: count(ids, "Moved to inbox"),
+        message: count(rows, "Moved to inbox"),
       }),
-    trash: (ids: string[]) =>
+    trash: (rows: string[]) =>
       withUndo({
-        ids,
+        rows,
+        complete: true,
         removeFromView: view !== "TRASH",
-        run: () => MailService.Trash(ids),
-        undo: (had) => {
+        run: (ids) => MailService.Trash(ids),
+        undo: (ids, had) => {
           const back = without(ids, had("TRASH"));
           const inbox = without(had("INBOX"), had("TRASH"));
           const spam = without(had("SPAM"), had("TRASH"));
@@ -551,27 +614,29 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
             if (inbox.length) await MailService.MoveToInbox(inbox);
           };
         },
-        message: count(ids, "Moved to trash"),
+        message: count(rows, "Moved to trash"),
       }),
-    restore: (ids: string[]) =>
+    restore: (rows: string[]) =>
       withUndo({
-        ids,
+        rows,
+        complete: true,
         removeFromView: view === "TRASH",
-        run: () => MailService.Untrash(ids),
-        undo: (had) => {
+        run: (ids) => MailService.Untrash(ids),
+        undo: (_, had) => {
           const back = had("TRASH");
           return back.length ? () => MailService.Trash(back) : null;
         },
-        message: count(ids, "Restored from trash"),
+        message: count(rows, "Restored from trash"),
       }),
-    spam: (ids: string[]) =>
+    spam: (rows: string[]) =>
       withUndo({
-        ids,
+        rows,
+        complete: true,
         removeFromView: view !== "SPAM",
-        run: () => MailService.ModifyLabels(ids, ["SPAM"], ["INBOX"]),
-        undo: (had) => {
-          const back = without(ids, had("SPAM"));
-          const inbox = without(had("INBOX"), had("SPAM"));
+        run: (ids, had) => MailService.ModifyLabels(without(ids, had("SENT")), ["SPAM"], ["INBOX"]),
+        undo: (ids, had) => {
+          const back = without(without(ids, had("SENT")), had("SPAM"));
+          const inbox = back.filter((id) => had("INBOX").includes(id));
           const rest = without(back, inbox);
           if (!back.length) return null;
           return async () => {
@@ -579,42 +644,51 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
             if (rest.length) await MailService.ModifyLabels(rest, [], ["SPAM"]);
           };
         },
-        message: count(ids, "Moved to spam"),
+        message: count(rows, "Moved to spam"),
       }),
-    notSpam: (ids: string[]) =>
+    notSpam: (rows: string[]) =>
       withUndo({
-        ids,
+        rows,
+        complete: true,
         removeFromView: view === "SPAM",
-        run: () => MailService.ModifyLabels(ids, ["INBOX"], ["SPAM"]),
-        undo: (had) => {
+        run: (ids) => MailService.ModifyLabels(ids, ["INBOX"], ["SPAM"]),
+        undo: (_, had) => {
           const back = had("SPAM");
           return back.length ? () => MailService.ModifyLabels(back, ["SPAM"], ["INBOX"]) : null;
         },
-        message: count(ids, "Moved to inbox"),
+        message: count(rows, "Moved to inbox"),
       }),
-    setUnread: (ids: string[], unread: boolean) => {
-      patch(ids, () => ({ unread }));
-      if (unread && selectedId && ids.includes(selectedId)) setSelectedId(null);
+    /** Marking a conversation unread marks its newest message from someone else. */
+    setUnread: (rows: string[], unread: boolean) => {
+      patch(rows, () => ({ unread }));
+      if (unread && selectedId && rows.some((id) => id === selectedId || membersOf(selectedId).includes(id))) setSelectedId(null);
+      const ids = unread ? rows.map(replyTarget) : rows.flatMap(membersOf);
       MailService.SetUnread(ids, unread).catch((e) => {
-        notifyError(e, () => bulk.setUnread(ids, unread));
+        notifyError(e, () => bulk.setUnread(rows, unread));
         reload();
       });
     },
-    setStarred: (ids: string[], starred: boolean) => {
-      patch(ids, () => ({ starred }));
-      MailService.SetStarred(ids, starred).catch((e) => {
-        notifyError(e, () => bulk.setStarred(ids, starred));
+    /** Starring a conversation stars its newest message. */
+    setStarred: (rows: string[], starred: boolean) => {
+      patch(rows, () => ({ starred }));
+      MailService.SetStarred(starred ? rows.map(newestOf) : rows.flatMap(membersOf), starred).catch((e) => {
+        notifyError(e, () => bulk.setStarred(rows, starred));
         reload();
       });
     },
-    toggleLabel: (ids: string[], labelId: string, add: boolean) => {
-      patch(ids, (m) => ({
+    toggleLabel: async (rows: string[], labelId: string, add: boolean): Promise<boolean> => {
+      patch(rows, (m) => ({
         labels: add ? [...new Set([...(m.labels ?? []), labelId])] : (m.labels ?? []).filter((l) => l !== labelId),
       }));
-      MailService.ModifyLabels(ids, add ? [labelId] : [], add ? [] : [labelId]).catch((e) => {
-        notifyError(e, () => bulk.toggleLabel(ids, labelId, add));
+      try {
+        const ids = await messageIds(rows, true);
+        await MailService.ModifyLabels(ids, add ? [labelId] : [], add ? [] : [labelId]);
+        return true;
+      } catch (e) {
+        notifyError(e, () => bulk.toggleLabel(rows, labelId, add));
         reload();
-      });
+        return false;
+      }
     },
     discardDrafts: async (ids: string[]) => {
       const ok = await confirmDialog({
@@ -815,8 +889,11 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     }
   }
 
+  /** The row showing a message. */
+  const rowOf = (id: string) => listRef.current.find((m) => m.id === id || m.thread?.ids?.includes(id));
+
   function openById(id: string) {
-    const m = list.find((x) => x.id === id);
+    const m = rowOf(id);
     if (m) {
       openMessage(m);
       const i = list.indexOf(m);
@@ -831,7 +908,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     editDraft: (id) => editDraft(id),
     discardDraft: (id) => bulk.discardDrafts([id]),
     aiReply: (id) => {
-      if (requireAI()) setAIReplyFor(id);
+      if (requireAI()) setAIReplyFor(replyTarget(id));
     },
     archive: (id) => bulk.archive([id]),
     moveToInbox: (id) => bulk.moveToInbox([id]),
@@ -841,7 +918,9 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     spam: (id) => bulk.spam([id]),
     notSpam: (id) => bulk.notSpam([id]),
     mailto: (href) => void startCompose("new", { ...EMPTY_DRAFT, ...parseMailto(href) }),
-    compose: async (mode, id) => {
+    toggleLabel: (id, labelId, on) => bulk.toggleLabel([id], labelId, on),
+    compose: async (mode, rowId) => {
+      const id = mode === "forward" ? newestOf(rowId) : replyTarget(rowId);
       try {
         const draft =
           mode === "forward"
@@ -849,7 +928,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
             : await MailService.ReplyDraft(id, mode === "replyAll");
         await startCompose(mode, draft);
       } catch (e) {
-        notifyError(e, () => actions.compose(mode, id));
+        notifyError(e, () => actions.compose(mode, rowId));
       }
     },
     updated: (id, change) => patch([id], () => change),
@@ -936,7 +1015,8 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   };
   const onOpen = (fn: (id: string) => void) => () => {
     if (!selectedId) return false;
-    fn(selectedId);
+    const h = viewHandle.current;
+    fn(h?.id === selectedId ? h.messageId : selectedId);
   };
   /** Through the open message when it's that one, so its star updates at once. */
   function starTargets(ids: string[], msgs: MessageSummary[]) {
@@ -1045,7 +1125,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   }, []);
 
   openRef.current = (id) => {
-    if (listRef.current.some((x) => x.id === id)) openById(id);
+    if (rowOf(id)) openById(id);
     else {
       setSelectedId(id);
       markOpened(id);
@@ -1107,7 +1187,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   function commands(): Command[] {
     const ids = targets();
     const msgs = list.filter((m) => ids.includes(m.id));
-    const what = ids.length > 1 ? plural(ids.length, "message") : "this message";
+    const what = ids.length > 1 ? plural(ids.length, noun(ids)) : `this ${noun(ids)}`;
     const out: Command[] = [];
     const add = (group: string, label: string, icon: React.ReactNode, run: () => void, keys?: string, keywords?: string) =>
       out.push({ id: `${group}:${out.length}`, group, label, icon, run, keys, keywords });
@@ -1118,12 +1198,14 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
       const spam = msgs.every((m) => m.labels?.includes("SPAM"));
       const trash = msgs.every((m) => m.labels?.includes("TRASH"));
       if (ids.length === 1) {
-        add("Message", "Reply", <Reply />, () => actions.compose("reply", ids[0]), "R");
-        add("Message", "Reply all", <ReplyAll />, () => actions.compose("replyAll", ids[0]), "A");
-        add("Message", "Forward", <Forward />, () => actions.compose("forward", ids[0]), "F");
+        const h = viewHandle.current;
+        const to = h?.id === ids[0] ? h.messageId : ids[0];
+        add("Message", "Reply", <Reply />, () => actions.compose("reply", to), "R");
+        add("Message", "Reply all", <ReplyAll />, () => actions.compose("replyAll", to), "A");
+        add("Message", "Forward", <Forward />, () => actions.compose("forward", to), "F");
         if (viewHandle.current?.id === ids[0])
           add("Message", "Summarize with AI", <Sparkles />, () => viewHandle.current?.summarize(), "Shift+S");
-        add("Message", "Draft a reply with AI", <Sparkles />, () => actions.aiReply(ids[0]), "Shift+R");
+        add("Message", "Draft a reply with AI", <Sparkles />, () => actions.aiReply(to), "Shift+R");
       }
       if (trash) add("Message", `Restore ${what} from trash`, <Undo2 />, () => bulk.restore(ids));
       else {
@@ -1665,11 +1747,11 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
                     </span>
                   )
                 ) : gmailSearch ? (
-                  list.length >= SEARCH_LIMIT && `Showing the newest ${SEARCH_LIMIT} matches. Add words or dates to narrow it down.`
+                  capped && `Showing the newest ${SEARCH_LIMIT} matches. Add words or dates to narrow it down.`
                 ) : (
                   <>
                     <span>
-                      {list.length >= SEARCH_LIMIT && `Showing the newest ${SEARCH_LIMIT} matches. `}
+                      {capped && `Showing the newest ${SEARCH_LIMIT} matches. `}
                       Searched senders, subjects and previews on this computer.
                     </span>
                     <Button size="sm" variant="outline" onClick={() => runSearch(query.trim(), true)}>
@@ -1707,7 +1789,9 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
         >
           {selectedId ? (
             <MessageView
+              key={selectedId}
               id={selectedId}
+              openIds={list.find((m) => m.id === selectedId)?.thread?.unreadIds ?? []}
               userLabels={userLabels}
               actions={actions}
               handle={viewHandle}
@@ -1715,7 +1799,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
             />
           ) : (
             <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
-              {checkedIds.length > 0 ? `${plural(checkedIds.length, "message")} selected` : "Select a message to read"}
+              {checkedIds.length > 0 ? `${plural(checkedIds.length, noun(checkedIds))} selected` : "Select a message to read"}
             </div>
           )}
         </main>
@@ -1775,7 +1859,7 @@ type Bulk = {
   notSpam: (ids: string[]) => void;
   setUnread: (ids: string[], unread: boolean) => void;
   setStarred: (ids: string[], starred: boolean) => void;
-  toggleLabel: (ids: string[], labelId: string, add: boolean) => void;
+  toggleLabel: (ids: string[], labelId: string, add: boolean) => Promise<boolean>;
   discardDrafts: (ids: string[]) => void;
 };
 
@@ -1858,7 +1942,7 @@ function BulkBar({ ids, list, view, userLabels, onSelectAll, bulk }: {
               <TooltipContent>Labels</TooltipContent>
             </Tooltip>
             <DropdownMenuContent align="end" className="max-h-80 w-56 overflow-y-auto">
-              <DropdownMenuLabel>Label {plural(ids.length, "message")}</DropdownMenuLabel>
+              <DropdownMenuLabel>Label {plural(ids.length, ids.some(threadOf) ? "conversation" : "message")}</DropdownMenuLabel>
               <DropdownMenuSeparator />
               {userLabels.length === 0 && (
                 <p className="px-2 py-1.5 text-sm text-muted-foreground">No labels yet. Create one in the sidebar.</p>
@@ -1987,6 +2071,14 @@ function SyncIndicator({ sync }: { sync: SyncStatus | null }) {
   return null;
 }
 
+/** Who wrote in a conversation: full name if it's one person, else first names. */
+function senderNames(m: MessageSummary) {
+  const names = (m.thread?.senders ?? []).map((s) => s || "me");
+  if (names.length < 2) return names[0] === "me" ? "me" : m.fromName;
+  const short = names.map((n) => (n.includes("@") ? n.split("@")[0] : n.replace(/["']/g, "").split(/[\s,]+/)[0] || n));
+  return (short.length > 3 ? [short[0], "…", ...short.slice(-2)] : short).join(", ").replace(", …, ", " … ");
+}
+
 /** Text with the searched words marked. */
 function Highlight({ text, terms }: { text: string; terms: string[] }) {
   return splitMatches(text, terms).map((p, i) =>
@@ -2026,8 +2118,9 @@ function MessageRow({
 }) {
   const draft = isDraft(msg);
   const has = (l: string) => !!msg.labels?.includes(l);
-  const sent = has("SENT") && (sentView || !has("INBOX"));
-  const name = sent && msg.to ? `To: ${msg.to}` : msg.fromName;
+  const sent = sentView || (has("SENT") && !has("INBOX"));
+  const name = sent && msg.to ? `To: ${msg.to}` : senderNames(msg);
+  const size = msg.thread?.ids?.length ?? 1;
   const ids = [msg.id];
   return (
     <li
@@ -2073,9 +2166,21 @@ function MessageRow({
                       {msg.to && <span className="text-muted-foreground"> · {msg.to}</span>}
                     </>
                   ) : (
-                    <Highlight text={name} terms={terms} />
+                    <>
+                      <Highlight text={name} terms={terms} />
+                      {msg.thread?.hasDraft && <span className="font-normal text-destructive">, Draft</span>}
+                    </>
                   )}
                 </span>
+                {size > 1 && (
+                  <span
+                    className="shrink-0 rounded bg-muted px-1 text-[11px] leading-4 text-muted-foreground tabular-nums"
+                    title={`${size} messages`}
+                  >
+                    {size}
+                    <span className="sr-only"> messages</span>
+                  </span>
+                )}
                 {msg.starred && <Star className="size-3.5 shrink-0 fill-yellow-400 text-yellow-400" aria-label="Starred" />}
                 <span className="shrink-0 text-xs text-muted-foreground">{formatMailDate(msg.date)}</span>
               </div>

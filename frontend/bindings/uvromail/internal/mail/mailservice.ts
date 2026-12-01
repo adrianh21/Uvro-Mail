@@ -56,6 +56,16 @@ export function ClearAIKey(): $CancellablePromise<void> {
 }
 
 /**
+ * CompleteThreads downloads messages of conversations that aren't cached yet
+ * (such as old archived ones) and returns the ids the view covers for each.
+ * Later messages arrive with the normal sync, so each thread is only checked
+ * once per session.
+ */
+export function CompleteThreads(threadIDs: string[] | null, view: string): $CancellablePromise<{ [_ in string]?: string[] | null } | null> {
+    return $Call.ByID(2224342226, threadIDs, view);
+}
+
+/**
  * ComposeAI writes or rewrites email text. The result only replaces text in
  * the editor; the user reviews it (and can undo) before anything is sent.
  */
@@ -101,6 +111,14 @@ export function GetAIStatus(): $CancellablePromise<$models.AIStatus> {
 }
 
 /**
+ * GetConversation returns the cached messages of a conversation that the view
+ * covers, oldest first, plus its drafts.
+ */
+export function GetConversation(threadID: string, view: string): $CancellablePromise<$models.MessageSummary[] | null> {
+    return $Call.ByID(3869651517, threadID, view);
+}
+
+/**
  * GetMessage returns a parsed message, from the cache when possible.
  */
 export function GetMessage(id: string): $CancellablePromise<$models.MessageDetail> {
@@ -124,10 +142,33 @@ export function GetStatus(): $CancellablePromise<$models.Status> {
 }
 
 /**
+ * GetSummaries returns cached messages in the order of ids, skipping unknown ones.
+ */
+export function GetSummaries(ids: string[] | null): $CancellablePromise<$models.MessageSummary[] | null> {
+    return $Call.ByID(8600610, ids);
+}
+
+/**
  * GetSyncStatus returns the current sync state.
  */
 export function GetSyncStatus(): $CancellablePromise<$models.SyncStatus> {
     return $Call.ByID(4253817183);
+}
+
+/**
+ * GroupConversations turns search results into one row per conversation, at
+ * the place of its first match.
+ */
+export function GroupConversations(ids: string[] | null): $CancellablePromise<$models.MessageSummary[] | null> {
+    return $Call.ByID(1454206039, ids);
+}
+
+/**
+ * ListConversations is ListMessages with one row per conversation: its newest
+ * message in the view, with Thread set.
+ */
+export function ListConversations(view: string, cursor: string, limit: number): $CancellablePromise<$models.InboxPage> {
+    return $Call.ByID(4226645482, view, cursor, limit);
 }
 
 /**
@@ -329,11 +370,11 @@ export function Triage(): $CancellablePromise<$models.TriageItem[] | null> {
 }
 
 /**
- * UnreadCounts returns the number of unread cached messages per label, leaving
- * out spam and trash (except in their own counts).
+ * UnreadCounts returns the number of unread cached messages (or conversations)
+ * per label, leaving out spam and trash (except in their own counts).
  */
-export function UnreadCounts(): $CancellablePromise<{ [_ in string]?: number } | null> {
-    return $Call.ByID(578947545);
+export function UnreadCounts(conversations: boolean): $CancellablePromise<{ [_ in string]?: number } | null> {
+    return $Call.ByID(578947545, conversations);
 }
 
 /**

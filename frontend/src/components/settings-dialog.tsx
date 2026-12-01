@@ -42,6 +42,12 @@ export function SettingsDialog({ open, onOpenChange, aiConfigured, onAISettings 
               />
             </Row>
             <Check
+              label="Group messages into conversations"
+              hint="Replies are listed and read together with the message they answer."
+              checked={prefs.conversations}
+              onChange={(conversations) => setPrefs({ conversations })}
+            />
+            <Check
               label="Dark emails in the dark theme"
               hint="Inverts email colors. You can switch it for a single message with the sun/moon button."
               checked={prefs.darkEmails}

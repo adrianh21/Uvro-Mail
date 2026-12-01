@@ -193,6 +193,12 @@ export interface MessageSummary {
      * Labels is filled when reading from the cache.
      */
     "labels": string[] | null;
+
+    /**
+     * Thread is set when the row stands for a conversation; Unread, Starred
+     * and Labels are then the whole conversation's.
+     */
+    "thread": Thread | null;
 }
 
 /**
@@ -272,6 +278,38 @@ export interface SyncStatus {
      * unix ms of last successful sync
      */
     "lastSync": number;
+}
+
+/**
+ * Thread is the conversation behind a list row: its messages that the view
+ * covers. Trash and spam cover the messages in them; every other view covers
+ * the rest of the conversation, without drafts.
+ */
+export interface Thread {
+    /**
+     * IDs of the messages, oldest first.
+     */
+    "ids": string[] | null;
+
+    /**
+     * UnreadIDs of the messages that are unread.
+     */
+    "unreadIds": string[] | null;
+
+    /**
+     * Senders in order of appearance; "" is you.
+     */
+    "senders": string[] | null;
+
+    /**
+     * ReplyTo is the newest message you didn't send (else the newest).
+     */
+    "replyTo": string;
+
+    /**
+     * HasDraft is set when a reply is being written.
+     */
+    "hasDraft": boolean;
 }
 
 /**

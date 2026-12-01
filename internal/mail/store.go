@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS messages (
 	date       INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS messages_date ON messages(date DESC, id DESC);
+CREATE INDEX IF NOT EXISTS messages_thread ON messages(thread_id);
 
 CREATE TABLE IF NOT EXISTS message_labels (
 	message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
@@ -384,6 +385,11 @@ const notSpamOrTrash = `NOT EXISTS (SELECT 1 FROM message_labels x
 // those labels. cursor is "" for the first page, otherwise the value
 // returned previously.
 func (s *Store) ListByLabel(label, cursor string, limit int) ([]MessageSummary, string, error) {
+	return s.listByLabel(label, cursor, limit, "1")
+}
+
+// listByLabel is ListByLabel with an extra condition on m.
+func (s *Store) listByLabel(label, cursor string, limit int, where string, whereArgs ...any) ([]MessageSummary, string, error) {
 	afterDate, afterID, hasCursor := parseCursor(cursor)
 	from := `FROM messages m JOIN message_labels l ON l.message_id = m.id AND l.label_id = ?`
 	args := []any{label}
@@ -395,9 +401,10 @@ func (s *Store) ListByLabel(label, cursor string, limit int) ([]MessageSummary, 
 	default:
 		filter = notSpamOrTrash
 	}
+	args = append(args, whereArgs...)
 	args = append(args, hasCursor, afterDate, afterDate, afterID, limit+1)
 	rows, err := s.db.Query(`SELECT `+summaryColumns+` `+from+`
-		WHERE `+filter+` AND (? = 0 OR m.date < ? OR (m.date = ? AND m.id < ?))
+		WHERE `+filter+` AND `+where+` AND (? = 0 OR m.date < ? OR (m.date = ? AND m.id < ?))
 		ORDER BY m.date DESC, m.id DESC
 		LIMIT ?`, args...)
 	if err != nil {

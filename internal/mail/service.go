@@ -56,6 +56,9 @@ type MessageSummary struct {
 	To string `json:"to"`
 	// Labels is filled when reading from the cache.
 	Labels []string `json:"labels"`
+	// Thread is set when the row stands for a conversation; Unread, Starred
+	// and Labels are then the whole conversation's.
+	Thread *Thread `json:"thread"`
 }
 
 // InboxPage is a page of messages plus the cursor for the next page.

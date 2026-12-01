@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 
 export type Prefs = {
   density: "comfortable" | "compact";
+  conversations: boolean; // one row per conversation
   darkEmails: boolean; // show emails on a dark background in the dark theme
   notifications: boolean;
   undoSeconds: number;
@@ -15,6 +16,7 @@ export const UNDO_CHOICES = [5, 10, 20, 30];
 
 const DEFAULTS: Prefs = {
   density: "comfortable",
+  conversations: true,
   darkEmails: false,
   notifications: true,
   undoSeconds: 10,
@@ -34,6 +36,7 @@ function load(): Prefs {
   const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
   return {
     density: raw.density === "compact" ? "compact" : "comfortable",
+    conversations: bool(raw.conversations, DEFAULTS.conversations),
     darkEmails: bool(raw.darkEmails, DEFAULTS.darkEmails),
     notifications: bool(raw.notifications, DEFAULTS.notifications),
     undoSeconds: UNDO_CHOICES.includes(raw.undoSeconds as number) ? raw.undoSeconds! : DEFAULTS.undoSeconds,

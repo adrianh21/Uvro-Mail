@@ -89,18 +89,23 @@ func cleanLabelName(name string) (string, error) {
 	return name, nil
 }
 
-// UnreadCounts returns the number of unread cached messages per label, leaving
-// out spam and trash (except in their own counts).
-func (m *MailService) UnreadCounts() (map[string]int, error) {
+// UnreadCounts returns the number of unread cached messages (or conversations)
+// per label, leaving out spam and trash (except in their own counts).
+func (m *MailService) UnreadCounts(conversations bool) (map[string]int, error) {
 	if m.store == nil {
 		return nil, errNotSignedIn
 	}
-	return m.store.UnreadCounts()
+	return m.store.UnreadCounts(conversations)
 }
 
-func (s *Store) UnreadCounts() (map[string]int, error) {
-	rows, err := s.db.Query(`SELECT l.label_id, COUNT(*)
+func (s *Store) UnreadCounts(conversations bool) (map[string]int, error) {
+	what := "u.message_id"
+	if conversations {
+		what = "m.thread_id"
+	}
+	rows, err := s.db.Query(`SELECT l.label_id, COUNT(DISTINCT ` + what + `)
 		FROM message_labels u JOIN message_labels l ON l.message_id = u.message_id
+		JOIN messages m ON m.id = u.message_id
 		WHERE u.label_id = 'UNREAD' AND (l.label_id IN ('SPAM', 'TRASH') OR NOT EXISTS (
 			SELECT 1 FROM message_labels x WHERE x.message_id = u.message_id AND x.label_id IN ('SPAM', 'TRASH')))
 		GROUP BY l.label_id`)
