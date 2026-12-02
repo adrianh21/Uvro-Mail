@@ -7,6 +7,7 @@ export {
 };
 
 export type {
+    AIModel,
     AIStatus,
     Attachment,
     ComposeAIRequest,

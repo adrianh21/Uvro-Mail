@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { ItemButton } from "@/components/ui/item-button";
@@ -46,13 +47,33 @@ export function AISettingsDialog({ open, onOpenChange, status, onStatus }: {
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [switching, setSwitching] = useState(false);
+  const [modelError, setModelError] = useState<string | null>(null);
+  const models = status?.models ?? [];
+  const current = models.find((m) => m.id === status?.model);
 
   useEffect(() => {
     if (open) {
       setKey("");
       setError(null);
+      setModelError(null);
     }
   }, [open]);
+
+  async function chooseModel(id: string) {
+    if (id === status?.model) return;
+    setSwitching(true);
+    setModelError(null);
+    try {
+      await MailService.SetAIModel(id);
+      onStatus(await MailService.GetAIStatus());
+      toast(`AI features now use ${models.find((m) => m.id === id)?.name ?? id}`);
+    } catch (err) {
+      setModelError(errorMessage(err));
+    } finally {
+      setSwitching(false);
+    }
+  }
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -88,8 +109,8 @@ export function AISettingsDialog({ open, onOpenChange, status, onStatus }: {
             <Sparkles className="size-4" /> AI features
           </DialogTitle>
           <DialogDescription>
-            Summaries, reply drafts, inbox triage and AI search use Claude ({status?.model || "Claude"}) with your own
-            Anthropic API key. Usage is billed to that key.
+            Summaries, reply drafts, inbox triage and AI search use Claude with your own Anthropic API key. Usage is
+            billed to that key.
           </DialogDescription>
         </DialogHeader>
 
@@ -101,6 +122,31 @@ export function AISettingsDialog({ open, onOpenChange, status, onStatus }: {
           </p>
           <p>Results are saved on this computer so the same email isn't sent twice. AI never sends, archives or deletes anything without you clicking to confirm.</p>
         </div>
+
+        {models.length > 0 && (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-4">
+              <Label htmlFor="ai-model">Model</Label>
+              <div className="flex items-center gap-2">
+                {switching && <Loader2 className="size-4 animate-spin text-muted-foreground" aria-label="Checking" />}
+                <Select value={status?.model} onValueChange={chooseModel} disabled={switching}>
+                  <SelectTrigger id="ai-model" className="w-48">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {models.map((m) => (
+                      <SelectItem key={m.id} value={m.id}>
+                        {m.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            {current && <p className="text-xs text-muted-foreground">{current.description}</p>}
+            {modelError && <ErrorBox text={modelError} />}
+          </div>
+        )}
 
         <form onSubmit={save} className="space-y-2">
           <Label htmlFor="ai-key">{status?.configured ? "Replace API key" : "Anthropic API key"}</Label>

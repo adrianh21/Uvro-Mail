@@ -338,6 +338,14 @@ export function SetAIKey(key: string): $CancellablePromise<void> {
 }
 
 /**
+ * SetAIModel chooses the Claude model AI features use. When a key is saved,
+ * it's checked to have access to that model first.
+ */
+export function SetAIModel(id: string): $CancellablePromise<void> {
+    return $Call.ByID(3322197861, id);
+}
+
+/**
  * SetLabelColor sets a user label's colors, which must come from Gmail's
  * label palette. An empty background removes the color.
  */

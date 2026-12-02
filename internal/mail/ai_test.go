@@ -21,6 +21,7 @@ type fakeClaude struct {
 	headers  []http.Header
 	status   int // non-zero: fail every messages request with this status
 	reply    func(system, prompt string) (text, stopReason string)
+	noAccess string // a model id the key can't use
 }
 
 func (f *fakeClaude) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -32,7 +33,16 @@ func (f *fakeClaude) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/v1/models/"):
-		json.NewEncoder(w).Encode(map[string]any{"type": "model", "id": aiModel, "display_name": "Claude", "created_at": "2026-01-01T00:00:00Z"})
+		f.mu.Lock()
+		denied := f.noAccess != "" && strings.HasSuffix(r.URL.Path, "/"+f.noAccess)
+		f.mu.Unlock()
+		if denied {
+			w.Header().Set("X-Should-Retry", "false")
+			w.WriteHeader(403)
+			w.Write([]byte(`{"type":"error","error":{"type":"permission_error","message":"no access"}}`))
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"type": "model", "id": strings.TrimPrefix(r.URL.Path, "/v1/models/"), "display_name": "Claude", "created_at": "2026-01-01T00:00:00Z"})
 	case r.Method == "POST" && r.URL.Path == "/v1/messages":
 		var body map[string]any
 		json.NewDecoder(r.Body).Decode(&body)
@@ -53,7 +63,7 @@ func (f *fakeClaude) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			stop = "end_turn"
 		}
 		json.NewEncoder(w).Encode(map[string]any{
-			"id": "msg_1", "type": "message", "role": "assistant", "model": aiModel,
+			"id": "msg_1", "type": "message", "role": "assistant", "model": body["model"],
 			"content":     []any{map[string]any{"type": "text", "text": text}},
 			"stop_reason": stop, "stop_sequence": nil,
 			"usage": map[string]any{"input_tokens": 1, "output_tokens": 1},
@@ -100,6 +110,58 @@ func mustJSON(v any) string {
 	return string(b)
 }
 
+func TestChooseAIModel(t *testing.T) {
+	f := newFakeGmail()
+	f.add("m1", 1000, "Hi", "INBOX")
+	m, _ := newTestService(t, f)
+	m.store.PutBody(MessageDetail{ID: "m1", Subject: "Hi", Date: 1000, Text: "Hello"})
+	fc := withClaude(t, m, func(system, prompt string) (string, string) {
+		return mustJSON(Summary{Summary: "ok", KeyPoints: []string{}, ActionItems: []string{}}), ""
+	})
+	ctx := context.Background()
+
+	if err := m.SetAIModel(ctx, "gpt-4"); err == nil {
+		t.Fatal("an unknown model was accepted")
+	}
+	fc.mu.Lock()
+	fc.noAccess = "claude-fable-5-2"
+	fc.mu.Unlock()
+	if err := m.SetAIModel(ctx, "claude-fable-5-2"); err == nil || !strings.Contains(err.Error(), "Fable") {
+		t.Fatalf("model without access: err = %v", err)
+	}
+	if got := m.GetAIStatus().Model; got != defaultAIModel {
+		t.Fatalf("model after refused switch = %s", got)
+	}
+
+	if err := m.SetAIModel(ctx, "claude-haiku-5-5"); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.GetAIStatus().Model; got != "claude-haiku-5-5" {
+		t.Fatalf("model = %s", got)
+	}
+	if _, err := m.Summarize(ctx, "m1", false); err != nil {
+		t.Fatal(err)
+	}
+	req, hdr := fc.last()
+	if req["model"] != "claude-haiku-5-5" {
+		t.Errorf("request model = %v", req["model"])
+	}
+	// Haiku has no server-side fallbacks, so none are asked for.
+	if _, ok := req["fallbacks"]; ok || strings.Contains(hdr.Get("Anthropic-Beta"), "server-side-fallback") {
+		t.Errorf("fallbacks = %v, beta = %q", req["fallbacks"], hdr.Get("Anthropic-Beta"))
+	}
+
+	if err := m.SetAIModel(ctx, "claude-sonnet-5-5"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Summarize(ctx, "m1", true); err != nil {
+		t.Fatal(err)
+	}
+	if req, _ := fc.last(); req["model"] != "claude-sonnet-5-5" || req["fallbacks"] != "default" {
+		t.Errorf("sonnet request = %v / %v", req["model"], req["fallbacks"])
+	}
+}
+
 func TestAIKeyLifecycle(t *testing.T) {
 	keyring.MockInit()
 	srv := httptest.NewServer(&fakeClaude{})
@@ -122,7 +184,7 @@ func TestAIKeyLifecycle(t *testing.T) {
 	if err := m.SetAIKey(ctx, "  good-key \n"); err != nil {
 		t.Fatal(err)
 	}
-	if st := m.GetAIStatus(); !st.Configured || st.Model != aiModel {
+	if st := m.GetAIStatus(); !st.Configured || st.Model != defaultAIModel || len(st.Models) == 0 {
 		t.Fatalf("status = %+v", st)
 	}
 	if err := m.ClearAIKey(); err != nil {
@@ -153,7 +215,7 @@ func TestSummarizeRequestAndCache(t *testing.T) {
 	}
 
 	req, hdr := fc.last()
-	if req["model"] != aiModel || req["fallbacks"] != "default" {
+	if req["model"] != defaultAIModel || req["fallbacks"] != "default" {
 		t.Errorf("model/fallbacks = %v / %v", req["model"], req["fallbacks"])
 	}
 	if !strings.Contains(hdr.Get("Anthropic-Beta"), "server-side-fallback-2026-07-01") {
