@@ -13,7 +13,10 @@ A personal Gmail desktop client. Go backend + React/TypeScript frontend (shadcn/
 
 The OAuth token is stored in Windows Credential Manager (entry `UvroMail`), not on disk.
 Mail is cached locally in `%LOCALAPPDATA%\UvroMail\mail.db`; signing out deletes the cache.
-The app requests the `gmail.modify` scope: read, label, archive, trash, send, but **not** permanent delete.
+The app requests full Gmail access (`https://mail.google.com/`): read, label, archive, trash, send, and permanent
+delete, which emptying Trash and Spam needs. If your consent screen lists scopes under **Data access**, add that one.
+Sign-ins from older versions only granted `gmail.modify`; the first time you empty Trash or Spam the app asks you to
+sign in again (your mail cache is kept).
 
 ## Development
 

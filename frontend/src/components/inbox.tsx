@@ -5,10 +5,13 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   AlertCircle,
   Archive,
+  CheckCheck,
   ChevronRight,
+  ChevronsDownUp,
   ChevronsUpDown,
   Command as CommandIcon,
   FileText,
+  FolderPlus,
   Forward,
   Inbox as InboxIcon,
   Keyboard,
@@ -17,7 +20,11 @@ import {
   Mail,
   MailOpen,
   Mails,
+  Palette,
   PanelLeft,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Pencil,
   PenSquare,
   Plus,
   RefreshCw,
@@ -70,7 +77,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Separator } from "@/components/ui/separator";
 import { Toggle } from "@/components/ui/toggle";
 import { ErrorBox } from "@/components/error-box";
-import { LabelBadge, LabelDot, LabelInitial } from "@/components/mail-label";
+import { LABEL_COLORS, LabelBadge, LabelDot, LabelInitial } from "@/components/mail-label";
 import { IconButton, Tip } from "@/components/tip";
 import { cn } from "@/lib/utils";
 import { errorMessage, formatMailDate, initials } from "@/lib/format";
@@ -1159,12 +1166,14 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     if (sync?.state === "error") setAnnouncement(`Sync failed. ${sync.error}`);
   }, [sync?.state, sync?.error]);
 
-  async function createLabel() {
+  /** `parent` puts the new label inside that one. */
+  async function createLabel(parent?: string) {
     const name = await promptDialog({
-      title: "New label",
+      title: parent ? `New label in “${parent}”` : "New label",
       description: "Use a slash to put it inside another label, like Work/Clients.",
       label: "Label name",
       placeholder: "Label name",
+      defaultValue: parent ? parent + "/" : undefined,
       confirmLabel: "Create",
     });
     if (!name?.trim()) return;
@@ -1175,6 +1184,220 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     } catch (e) {
       notifyError(e);
     }
+  }
+
+  async function markAllRead(viewId: string, name: string) {
+    try {
+      const ids = (await MailService.MarkAllRead(viewId)) ?? [];
+      if (ids.length === 0) {
+        toast(`No unread messages in ${name}`);
+        return;
+      }
+      offerUndo(`${plural(ids.length, "message")} in ${name} marked as read`, () => MailService.SetUnread(ids, true));
+    } catch (e) {
+      notifyError(e, () => markAllRead(viewId, name));
+    }
+  }
+
+  /** Permanently deletes everything in Trash or Spam, after asking. */
+  async function emptyMailbox(label: "TRASH" | "SPAM") {
+    const name = label === "TRASH" ? "Trash" : "Spam";
+    let count: number;
+    try {
+      count = await MailService.MailboxCount(label);
+    } catch (e) {
+      notifyError(e, () => emptyMailbox(label));
+      return;
+    }
+    if (count === 0) {
+      toast(`${name} is already empty`);
+      return;
+    }
+    const ok = await confirmDialog({
+      title: `Empty ${name}?`,
+      description: `${plural(count, "message")} will be permanently deleted from Gmail. This can't be undone.`,
+      confirmLabel: "Delete forever",
+      destructive: true,
+    });
+    if (ok) await runEmpty(label, name);
+  }
+
+  async function runEmpty(label: "TRASH" | "SPAM", name: string) {
+    const id = toast.loading(`Emptying ${name}…`);
+    try {
+      const n = await MailService.EmptyMailbox(label);
+      toast(`${plural(n, "message")} deleted forever`, { id });
+    } catch (e) {
+      toast.dismiss(id);
+      if (!errorMessage(e).includes("permanently delete")) {
+        notifyError(e, () => runEmpty(label, name));
+        return;
+      }
+      // Signed in before the app asked for permission to delete.
+      const again = await confirmDialog({
+        title: "Allow permanent deletion?",
+        description:
+          "Emptying Trash and Spam needs permission to permanently delete messages, which your current sign-in doesn't include. Sign in again in your browser to allow it. Your mail on this computer is kept.",
+        confirmLabel: "Sign in",
+      });
+      if (!again) return;
+      try {
+        const status = await MailService.SignIn();
+        if (status.email !== email) {
+          window.location.reload(); // a different account: start over with its mail
+          return;
+        }
+      } catch (err) {
+        notifyError(err);
+        return;
+      }
+      await runEmpty(label, name);
+    }
+  }
+
+  async function renameLabel(l: Label) {
+    const name = await promptDialog({
+      title: "Rename label",
+      description: "Use a slash to move it inside another label, like Work/Clients.",
+      label: "Label name",
+      defaultValue: l.name,
+      confirmLabel: "Rename",
+    });
+    if (!name?.trim() || name.trim() === l.name) return;
+    try {
+      const renamed = await MailService.RenameLabel(l.id, name);
+      // Labels folded in the sidebar stay folded under their new name.
+      const moved = (p: string) =>
+        p === l.name || p.startsWith(l.name + "/") ? renamed.name + p.slice(l.name.length) : p;
+      if (prefs.collapsedLabels.some((p) => moved(p) !== p)) {
+        setPrefs({ collapsedLabels: getPrefs().collapsedLabels.map(moved) });
+      }
+      loadLabels();
+      toast(`Renamed to “${renamed.name}”`);
+    } catch (e) {
+      notifyError(e);
+      loadLabels();
+    }
+  }
+
+  async function setLabelColor(l: Label, background: string, text: string) {
+    try {
+      await MailService.SetLabelColor(l.id, background, text);
+      loadLabels();
+    } catch (e) {
+      notifyError(e, () => setLabelColor(l, background, text));
+    }
+  }
+
+  async function deleteLabel(l: Label) {
+    const inside = userLabels.some((x) => x.name.startsWith(l.name + "/"));
+    const ok = await confirmDialog({
+      title: `Delete label “${l.name}”?`,
+      description: `Messages with this label stay in your mailbox${inside ? ", and labels inside it are kept" : ""}. This can't be undone.`,
+      confirmLabel: "Delete label",
+      destructive: true,
+    });
+    if (!ok) return;
+    try {
+      await MailService.DeleteLabel(l.id);
+      if (view === l.id) switchView("INBOX");
+      loadLabels();
+      toast(`Deleted label “${l.name}”`);
+    } catch (e) {
+      notifyError(e, () => MailService.DeleteLabel(l.id).then(loadLabels));
+    }
+  }
+
+  function mailboxMenu(id: string, name: string) {
+    return (
+      <>
+        {id !== "DRAFT" && id !== "SENT" && (
+          <ContextMenuItem disabled={!unread[id] && id !== "ALL" && id !== "STARRED"} onSelect={() => markAllRead(id, name)}>
+            <CheckCheck /> Mark all as read
+          </ContextMenuItem>
+        )}
+        <ContextMenuItem onSelect={() => MailService.SyncNow()}>
+          <RefreshCw /> Sync now
+        </ContextMenuItem>
+        {(id === "TRASH" || id === "SPAM") && (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem variant="destructive" onSelect={() => emptyMailbox(id)}>
+              <Trash2 /> Empty {name}
+            </ContextMenuItem>
+          </>
+        )}
+      </>
+    );
+  }
+
+  /** The right-click menu of a label, or of a folder in the label tree that isn't a label itself. */
+  function labelMenu(l: Label | undefined, path: string, fold?: { folded: boolean; toggle: () => void }) {
+    return (
+      <>
+        {l && (
+          <>
+            <ContextMenuItem disabled={!unread[l.id]} onSelect={() => markAllRead(l.id, l.name)}>
+              <CheckCheck /> Mark all as read
+            </ContextMenuItem>
+            <ContextMenuSeparator />
+            <ContextMenuItem onSelect={() => renameLabel(l)}>
+              <Pencil /> Rename…
+            </ContextMenuItem>
+            <ContextMenuSub>
+              <ContextMenuSubTrigger>
+                <Palette /> Color
+              </ContextMenuSubTrigger>
+              <ContextMenuSubContent className="w-auto">
+                <div className="grid grid-cols-9 gap-0.5" role="group" aria-label="Label colors">
+                  {LABEL_COLORS.map((c) => {
+                    const current = l.background === c.background;
+                    return (
+                      <ContextMenuItem
+                        key={c.background}
+                        aria-label={c.name}
+                        aria-checked={current}
+                        role="menuitemradio"
+                        className="justify-center p-1"
+                        onSelect={() => setLabelColor(l, c.background, c.text)}
+                      >
+                        <span
+                          className={cn(
+                            "size-4 rounded-full border border-foreground/20",
+                            current && "ring-2 ring-primary ring-offset-1 ring-offset-popover",
+                          )}
+                          style={{ background: c.background }}
+                        />
+                      </ContextMenuItem>
+                    );
+                  })}
+                </div>
+                <ContextMenuSeparator />
+                <ContextMenuItem disabled={!l.background} onSelect={() => setLabelColor(l, "", "")}>
+                  <X /> No color
+                </ContextMenuItem>
+              </ContextMenuSubContent>
+            </ContextMenuSub>
+          </>
+        )}
+        <ContextMenuItem onSelect={() => createLabel(path)}>
+          <FolderPlus /> New label inside…
+        </ContextMenuItem>
+        {fold && (
+          <ContextMenuItem onSelect={fold.toggle}>
+            {fold.folded ? <ChevronsUpDown /> : <ChevronsDownUp />} {fold.folded ? "Show labels inside" : "Hide labels inside"}
+          </ContextMenuItem>
+        )}
+        {l && (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem variant="destructive" onSelect={() => deleteLabel(l)}>
+              <Trash2 /> Delete label…
+            </ContextMenuItem>
+          </>
+        )}
+      </>
+    );
   }
 
   async function signOut() {
@@ -1400,80 +1623,104 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
             <PanelLeft />
           </IconButton>
         </div>
-        <ScrollArea className="mt-3 min-h-0 w-full flex-1">
-          <nav className="space-y-0.5" aria-label="Mailboxes">
-            {SYSTEM_VIEWS.map(({ id, name, icon: Icon }) => (
-              <NavItem
-                key={id}
-                name={name}
-                icon={<Icon className="size-4 shrink-0" />}
-                collapsed={panes.collapsed}
-                active={view === id && !searching}
-                count={id === "INBOX" || id === "SPAM" ? unread[id] : undefined}
-                quiet={id === "SPAM"}
-                onClick={() => switchView(id)}
-              />
-            ))}
-          </nav>
-          {panes.collapsed ? (
-            userLabels.length > 0 && <Separator className="mx-2 my-3 w-auto!" />
-          ) : (
-            <div className="mt-4 flex items-center justify-between pr-1 pb-1 pl-2">
-              <p className="text-xs font-medium text-muted-foreground">Labels</p>
-              <IconButton size="icon-xs" className="hover:bg-sidebar-accent" label="New label" onClick={createLabel}>
-                <Plus />
-              </IconButton>
-            </div>
-          )}
-          <nav className="space-y-0.5" aria-label="Labels">
-            {panes.collapsed
-              ? userLabels.map((l) => (
+        <ContextMenu>
+          <ContextMenuTrigger asChild>
+            <ScrollArea className="mt-3 min-h-0 w-full flex-1">
+              <nav className="space-y-0.5" aria-label="Mailboxes">
+                {SYSTEM_VIEWS.map(({ id, name, icon: Icon }) => (
                   <NavItem
-                    key={l.id}
-                    name={l.name}
-                    icon={<LabelInitial label={l} />}
-                    collapsed
-                    active={view === l.id && !searching}
-                    count={unread[l.id]}
-                    onClick={() => switchView(l.id)}
+                    key={id}
+                    name={name}
+                    icon={<Icon className="size-4 shrink-0" />}
+                    collapsed={panes.collapsed}
+                    active={view === id && !searching}
+                    count={id === "INBOX" || id === "SPAM" ? unread[id] : undefined}
+                    quiet={id === "SPAM"}
+                    onClick={() => switchView(id)}
+                    menu={mailboxMenu(id, name)}
                   />
-                ))
-              : tree.map((n) => {
-                  const folded = prefs.collapsedLabels.includes(n.path);
-                  const toggle = () =>
-                    setPrefs({
-                      collapsedLabels: folded
-                        ? prefs.collapsedLabels.filter((p) => p !== n.path)
-                        : [...prefs.collapsedLabels, n.path],
-                    });
-                  const l = n.label;
-                  return (
-                    <div key={n.path} className="relative" style={{ paddingLeft: n.depth * 12 }}>
+                ))}
+              </nav>
+              {panes.collapsed ? (
+                userLabels.length > 0 && <Separator className="mx-2 my-3 w-auto!" />
+              ) : (
+                <div className="mt-4 flex items-center justify-between pr-1 pb-1 pl-2">
+                  <p className="text-xs font-medium text-muted-foreground">Labels</p>
+                  <IconButton size="icon-xs" className="hover:bg-sidebar-accent" label="New label" onClick={() => createLabel()}>
+                    <Plus />
+                  </IconButton>
+                </div>
+              )}
+              <nav className="space-y-0.5" aria-label="Labels">
+                {panes.collapsed
+                  ? userLabels.map((l) => (
                       <NavItem
-                        name={n.name}
-                        icon={l ? <LabelDot label={l} /> : <span className="size-2.5" />}
-                        collapsed={false}
-                        active={!!l && view === l.id && !searching}
-                        count={l && unread[l.id]}
-                        onClick={() => (l ? switchView(l.id) : toggle())}
-                        trailing={n.hasChildren}
+                        key={l.id}
+                        name={l.name}
+                        icon={<LabelInitial label={l} />}
+                        collapsed
+                        active={view === l.id && !searching}
+                        count={unread[l.id]}
+                        onClick={() => switchView(l.id)}
+                        menu={labelMenu(l, l.name)}
                       />
-                      {n.hasChildren && (
-                        <IconButton
-                          size="icon-xs"
-                          label={`${folded ? "Show" : "Hide"} labels in ${n.name}`}
-                          onClick={toggle}
-                          aria-expanded={!folded}
-                          className="absolute top-1 right-1 text-muted-foreground aria-expanded:bg-transparent hover:bg-foreground/10"
-                        >
-                          <ChevronRight className={cn("size-3.5 transition-transform", !folded && "rotate-90")} />
-                        </IconButton>
-                      )}
-                    </div>
-                  );
-                })}
-          </nav>
-        </ScrollArea>
+                    ))
+                  : tree.map((n) => {
+                      const folded = prefs.collapsedLabels.includes(n.path);
+                      const toggle = () =>
+                        setPrefs({
+                          collapsedLabels: folded
+                            ? prefs.collapsedLabels.filter((p) => p !== n.path)
+                            : [...prefs.collapsedLabels, n.path],
+                        });
+                      const l = n.label;
+                      return (
+                        <div key={n.path} className="relative" style={{ paddingLeft: n.depth * 12 }}>
+                          <NavItem
+                            name={n.name}
+                            icon={l ? <LabelDot label={l} /> : <span className="size-2.5" />}
+                            collapsed={false}
+                            active={!!l && view === l.id && !searching}
+                            count={l && unread[l.id]}
+                            onClick={() => (l ? switchView(l.id) : toggle())}
+                            trailing={n.hasChildren}
+                            menu={labelMenu(l, n.path, n.hasChildren ? { folded, toggle } : undefined)}
+                          />
+                          {n.hasChildren && (
+                            <IconButton
+                              size="icon-xs"
+                              label={`${folded ? "Show" : "Hide"} labels in ${n.name}`}
+                              onClick={toggle}
+                              aria-expanded={!folded}
+                              className="absolute top-1 right-1 text-muted-foreground aria-expanded:bg-transparent hover:bg-foreground/10"
+                            >
+                              <ChevronRight className={cn("size-3.5 transition-transform", !folded && "rotate-90")} />
+                            </IconButton>
+                          )}
+                        </div>
+                      );
+                    })}
+              </nav>
+            </ScrollArea>
+          </ContextMenuTrigger>
+          <ContextMenuContent className="w-52">
+            <ContextMenuItem onSelect={() => createLabel()}>
+              <Plus /> New label…
+            </ContextMenuItem>
+            {prefs.collapsedLabels.length > 0 && (
+              <ContextMenuItem onSelect={() => setPrefs({ collapsedLabels: [] })}>
+                <ChevronsUpDown /> Show all labels
+              </ContextMenuItem>
+            )}
+            <ContextMenuItem onSelect={() => MailService.SyncNow()}>
+              <RefreshCw /> Sync now
+            </ContextMenuItem>
+            <ContextMenuSeparator />
+            <ContextMenuItem onSelect={panes.toggleSidebar}>
+              {panes.collapsed ? <PanelLeftOpen /> : <PanelLeftClose />} {panes.collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            </ContextMenuItem>
+          </ContextMenuContent>
+        </ContextMenu>
         <div className="w-full border-t pt-2">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -1940,7 +2187,7 @@ function BulkBar({ ids, list, view, userLabels, onSelectAll, bulk }: {
   );
 }
 
-function NavItem({ name, icon, active, collapsed, count = 0, quiet, trailing, onClick }: {
+function NavItem({ name, icon, active, collapsed, count = 0, quiet, trailing, onClick, menu }: {
   name: string;
   icon: React.ReactNode;
   active: boolean;
@@ -1952,6 +2199,8 @@ function NavItem({ name, icon, active, collapsed, count = 0, quiet, trailing, on
   /** Leave room for a button on the right. */
   trailing?: boolean;
   onClick: () => void;
+  /** Right-click menu items. */
+  menu?: React.ReactNode;
 }) {
   const button = (
     <ItemButton
@@ -1965,6 +2214,7 @@ function NavItem({ name, icon, active, collapsed, count = 0, quiet, trailing, on
           : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
         collapsed && "relative h-8 justify-center px-0",
         trailing && "pr-8",
+        !active && "data-[state=open]:bg-sidebar-accent data-[state=open]:text-foreground",
         count > 0 && !quiet && !collapsed && "font-semibold text-foreground",
       )}
     >
@@ -1974,10 +2224,21 @@ function NavItem({ name, icon, active, collapsed, count = 0, quiet, trailing, on
       {collapsed && count > 0 && !quiet && <span className="absolute top-1 right-1 size-2 rounded-full bg-primary" />}
     </ItemButton>
   );
+  const tip = collapsed && (count > 0 ? `${name} (${count} unread)` : name);
+  if (!menu) {
+    return (
+      <Tip label={tip} side="right">
+        {button}
+      </Tip>
+    );
+  }
   return (
-    <Tip label={collapsed && (count > 0 ? `${name} (${count} unread)` : name)} side="right">
-      {button}
-    </Tip>
+    <ContextMenu>
+      <Tip label={tip} side="right">
+        <ContextMenuTrigger asChild>{button}</ContextMenuTrigger>
+      </Tip>
+      <ContextMenuContent className="w-52">{menu}</ContextMenuContent>
+    </ContextMenu>
   );
 }
 

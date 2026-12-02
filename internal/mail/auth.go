@@ -29,9 +29,11 @@ const (
 	signInTimeout  = 5 * time.Minute
 )
 
-// gmail.modify covers read, label, archive, trash and send. It does not allow
-// permanent deletion, which is a deliberate safety margin.
-var scopes = []string{gmail.GmailModifyScope}
+// Full Gmail access: read, label, archive, trash and send, plus permanent
+// deletion, which emptying Trash and Spam needs. Sign-ins made before this
+// only granted gmail.modify; deleting with one of those tokens fails with
+// ErrNeedsFullAccess and the app asks to sign in again.
+var scopes = []string{gmail.MailGoogleComScope}
 
 // ErrNoCredentials means the Google OAuth client file has not been placed yet.
 var ErrNoCredentials = errors.New("google OAuth client credentials not found")

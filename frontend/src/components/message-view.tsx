@@ -3,7 +3,9 @@ import { Events } from "@wailsio/runtime";
 import {
   Archive,
   ArrowLeft,
+  Copy,
   Download,
+  FolderOpen,
   Forward,
   ImageOff,
   Inbox as InboxIcon,
@@ -19,6 +21,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Star,
+  StarOff,
   Sun,
   Tag,
   Trash2,
@@ -28,6 +31,13 @@ import { useTheme } from "next-themes";
 import { toast } from "sonner";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -514,11 +524,14 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
     };
   }, [id, wanted, attempt]);
 
-  async function saveAttachment(index: number, name: string) {
+  /** `reveal` opens the folder it was saved to. */
+  async function saveAttachment(index: number, name: string, reveal = false) {
     setSaving((s) => new Set(s).add(index));
     try {
       const path = await MailService.SaveAttachment(id, index);
-      if (path) {
+      if (path && reveal) {
+        MailService.ShowSavedFile(path).catch((e) => toast.error(errorMessage(e)));
+      } else if (path) {
         toast(`Saved ${name}`, {
           action: {
             label: "Show in folder",
@@ -529,7 +542,7 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
         });
       }
     } catch (e) {
-      notifyError(e, () => saveAttachment(index, name));
+      notifyError(e, () => saveAttachment(index, name, reveal));
     } finally {
       setSaving((s) => {
         const next = new Set(s);
@@ -543,30 +556,102 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
   const sent = has(item, "SENT");
   const name = msg?.fromName || item.fromName;
   const date = msg?.date || item.date;
+  const fromEmail = msg?.fromEmail || item.fromEmail;
+
+  function copy(text: string, what: string) {
+    navigator.clipboard.writeText(text).then(
+      () => toast(`Copied ${what}`),
+      (e) => notifyError(e),
+    );
+  }
+
+  /** The right-click menu of the message's header. */
+  const menu = (
+    <ContextMenuContent className="w-56">
+      {draft ? (
+        <>
+          <ContextMenuItem onSelect={() => actions.editDraft(id)}>
+            <PenSquare /> Edit draft
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => actions.discardDraft(id)}>
+            <Trash2 /> Discard draft
+          </ContextMenuItem>
+        </>
+      ) : (
+        <>
+          <ContextMenuItem onSelect={() => actions.compose("reply", id)}>
+            <Reply /> Reply
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => actions.compose("replyAll", id)}>
+            <ReplyAll /> Reply all
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => actions.compose("forward", id)}>
+            <Forward /> Forward
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem onSelect={onStar}>
+            {item.starred ? <StarOff /> : <Star />} {item.starred ? "Remove star" : "Star"}
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => actions.markUnread(id)}>
+            <Mail /> Mark as unread
+          </ContextMenuItem>
+          {has(item, "TRASH") ? (
+            <ContextMenuItem onSelect={() => actions.restore(id)}>
+              <Undo2 /> Restore this message
+            </ContextMenuItem>
+          ) : (
+            <ContextMenuItem onSelect={() => actions.trash(id)}>
+              <Trash2 /> Delete this message
+            </ContextMenuItem>
+          )}
+          <ContextMenuSeparator />
+          <ContextMenuItem onSelect={onSummarize}>
+            <Sparkles /> Summarize with AI
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => actions.aiReply(id)}>
+            <Sparkles /> Draft a reply with AI
+          </ContextMenuItem>
+        </>
+      )}
+      {fromEmail && (
+        <>
+          <ContextMenuSeparator />
+          <ContextMenuItem onSelect={() => copy(fromEmail, "address")}>
+            <Copy /> Copy sender's address
+          </ContextMenuItem>
+        </>
+      )}
+    </ContextMenuContent>
+  );
 
   if (!expanded) {
     return (
-      <ItemButton
-        aria-expanded={false}
-        onClick={onToggle}
-        className="flex w-full items-center gap-3 px-3 py-2 hover:bg-accent/50"
-      >
-        <Avatar size="sm">
-          <AvatarFallback>{initials(name)}</AvatarFallback>
-        </Avatar>
-        {item.unread && <span className="size-2 shrink-0 rounded-full bg-primary" role="img" aria-label="Unread" />}
-        <span className={cn("max-w-40 shrink-0 truncate", item.unread && "font-semibold")}>
-          {draft ? <span className="text-destructive">Draft</span> : sent ? "me" : name}
-        </span>
-        <span className="min-w-0 flex-1 truncate text-muted-foreground">{item.snippet}</span>
-        {item.starred && <Star className="size-3.5 shrink-0 fill-yellow-400 text-yellow-400" aria-label="Starred" />}
-        <span className="shrink-0 text-xs text-muted-foreground">{formatMailDate(date)}</span>
-      </ItemButton>
+      <ContextMenu>
+        <ContextMenuTrigger asChild>
+          <ItemButton
+            aria-expanded={false}
+            onClick={onToggle}
+            className="flex w-full items-center gap-3 px-3 py-2 hover:bg-accent/50 data-[state=open]:bg-accent/50"
+          >
+            <Avatar size="sm">
+              <AvatarFallback>{initials(name)}</AvatarFallback>
+            </Avatar>
+            {item.unread && <span className="size-2 shrink-0 rounded-full bg-primary" role="img" aria-label="Unread" />}
+            <span className={cn("max-w-40 shrink-0 truncate", item.unread && "font-semibold")}>
+              {draft ? <span className="text-destructive">Draft</span> : sent ? "me" : name}
+            </span>
+            <span className="min-w-0 flex-1 truncate text-muted-foreground">{item.snippet}</span>
+            {item.starred && <Star className="size-3.5 shrink-0 fill-yellow-400 text-yellow-400" aria-label="Starred" />}
+            <span className="shrink-0 text-xs text-muted-foreground">{formatMailDate(date)}</span>
+          </ItemButton>
+        </ContextMenuTrigger>
+        {menu}
+      </ContextMenu>
     );
   }
 
   const inSpam = has(item, "SPAM") || !!msg?.labels?.includes("SPAM");
-  const sender = (msg?.fromEmail || item.fromEmail).toLowerCase();
+  const sender = fromEmail.toLowerCase();
   // Never automatic in spam, whoever it claims to be from.
   const allowRemote = showImages || (!inSpam && prefs.imageSenders.includes(sender));
   const dark = resolvedTheme === "dark" && (darkChoice ?? prefs.darkEmails);
@@ -579,7 +664,7 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
       <span className="min-w-0 flex-1 text-sm">
         <span className="block wrap-anywhere">
           <span className="font-medium">{name}</span>{" "}
-          <span className="text-muted-foreground">&lt;{msg?.fromEmail || item.fromEmail}&gt;</span>
+          <span className="text-muted-foreground">&lt;{fromEmail}&gt;</span>
         </span>
         {msg?.to && <span className="block truncate text-xs text-muted-foreground">To: {msg.to}</span>}
         {msg?.cc && <span className="block truncate text-xs text-muted-foreground">Cc: {msg.cc}</span>}
@@ -589,77 +674,82 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
 
   return (
     <article className={cn("space-y-4", !single && "p-3")} aria-label={`Message from ${name}`}>
-      <div className="flex items-start gap-3">
-        {single ? (
-          <div className="flex min-w-0 flex-1 items-start gap-3">{header}</div>
-        ) : (
-          <ItemButton aria-expanded onClick={onToggle} className="flex min-w-0 flex-1 items-start gap-3 rounded-md">
-            {header}
-          </ItemButton>
-        )}
-        <div className="flex shrink-0 items-center gap-0.5">
-          <span className="mr-1 text-xs text-muted-foreground">{date > 0 && new Date(date).toLocaleString()}</span>
-          {resolvedTheme === "dark" && (
-            <IconButton label={dark ? "Show in original colors" : "Show in dark colors"} onClick={() => setDarkChoice(!dark)}>
-              {dark ? <Sun /> : <Moon />}
-            </IconButton>
-          )}
-          {!single &&
-            (draft ? (
-              <>
-                <IconButton label="Edit draft" onClick={() => actions.editDraft(id)}>
-                  <PenSquare />
-                </IconButton>
-                <IconButton label="Discard draft" onClick={() => actions.discardDraft(id)}>
-                  <Trash2 />
-                </IconButton>
-              </>
+      <ContextMenu>
+        <ContextMenuTrigger asChild>
+          <div className="flex items-start gap-3">
+            {single ? (
+              <div className="flex min-w-0 flex-1 items-start gap-3">{header}</div>
             ) : (
-              <>
-                <IconButton label={item.starred ? "Unstar this message" : "Star this message"} onClick={onStar}>
-                  <Star className={cn(item.starred && "fill-yellow-400 text-yellow-400")} />
+              <ItemButton aria-expanded onClick={onToggle} className="flex min-w-0 flex-1 items-start gap-3 rounded-md">
+                {header}
+              </ItemButton>
+            )}
+            <div className="flex shrink-0 items-center gap-0.5">
+              <span className="mr-1 text-xs text-muted-foreground">{date > 0 && new Date(date).toLocaleString()}</span>
+              {resolvedTheme === "dark" && (
+                <IconButton label={dark ? "Show in original colors" : "Show in dark colors"} onClick={() => setDarkChoice(!dark)}>
+                  {dark ? <Sun /> : <Moon />}
                 </IconButton>
-                <IconButton label="Reply to this message" onClick={() => actions.compose("reply", id)}>
-                  <Reply />
-                </IconButton>
-                <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-                  <DropdownMenuTrigger asChild>
-                    <IconButton label="More for this message">
-                      <MoreVertical />
+              )}
+              {!single &&
+                (draft ? (
+                  <>
+                    <IconButton label="Edit draft" onClick={() => actions.editDraft(id)}>
+                      <PenSquare />
                     </IconButton>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-52" onCloseAutoFocus={(e) => e.preventDefault()}>
-                    <DropdownMenuItem onSelect={() => actions.compose("replyAll", id)}>
-                      <ReplyAll /> Reply all
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => actions.compose("forward", id)}>
-                      <Forward /> Forward
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={onSummarize}>
-                      <Sparkles /> Summarize with AI
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => actions.aiReply(id)}>
-                      <Sparkles /> Draft a reply with AI
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem onSelect={() => actions.markUnread(id)}>
-                      <Mail /> Mark as unread
-                    </DropdownMenuItem>
-                    {has(item, "TRASH") ? (
-                      <DropdownMenuItem onSelect={() => actions.restore(id)}>
-                        <Undo2 /> Restore this message
-                      </DropdownMenuItem>
-                    ) : (
-                      <DropdownMenuItem onSelect={() => actions.trash(id)}>
-                        <Trash2 /> Delete this message
-                      </DropdownMenuItem>
-                    )}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </>
-            ))}
-        </div>
-      </div>
+                    <IconButton label="Discard draft" onClick={() => actions.discardDraft(id)}>
+                      <Trash2 />
+                    </IconButton>
+                  </>
+                ) : (
+                  <>
+                    <IconButton label={item.starred ? "Unstar this message" : "Star this message"} onClick={onStar}>
+                      <Star className={cn(item.starred && "fill-yellow-400 text-yellow-400")} />
+                    </IconButton>
+                    <IconButton label="Reply to this message" onClick={() => actions.compose("reply", id)}>
+                      <Reply />
+                    </IconButton>
+                    <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+                      <DropdownMenuTrigger asChild>
+                        <IconButton label="More for this message">
+                          <MoreVertical />
+                        </IconButton>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="w-52" onCloseAutoFocus={(e) => e.preventDefault()}>
+                        <DropdownMenuItem onSelect={() => actions.compose("replyAll", id)}>
+                          <ReplyAll /> Reply all
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => actions.compose("forward", id)}>
+                          <Forward /> Forward
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={onSummarize}>
+                          <Sparkles /> Summarize with AI
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => actions.aiReply(id)}>
+                          <Sparkles /> Draft a reply with AI
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem onSelect={() => actions.markUnread(id)}>
+                          <Mail /> Mark as unread
+                        </DropdownMenuItem>
+                        {has(item, "TRASH") ? (
+                          <DropdownMenuItem onSelect={() => actions.restore(id)}>
+                            <Undo2 /> Restore this message
+                          </DropdownMenuItem>
+                        ) : (
+                          <DropdownMenuItem onSelect={() => actions.trash(id)}>
+                            <Trash2 /> Delete this message
+                          </DropdownMenuItem>
+                        )}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </>
+                ))}
+            </div>
+          </div>
+        </ContextMenuTrigger>
+        {menu}
+      </ContextMenu>
 
       {summary && <SummaryCard id={id} onClose={onCloseSummary} />}
 
@@ -693,22 +783,39 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
           {msg.attachments && msg.attachments.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {msg.attachments.map((a, i) => (
-                <Tip key={i} label={`Save ${a.filename || "attachment"}…`}>
-                  <ItemButton
-                    onClick={() => saveAttachment(i, a.filename || "attachment")}
-                    disabled={saving.has(i)}
-                    className="group flex items-center gap-2 rounded-md border px-3 py-2 hover:bg-accent"
-                  >
-                    <Paperclip className="size-4 text-muted-foreground" />
-                    <span className="max-w-56 truncate">{a.filename || "attachment"}</span>
-                    <span className="text-xs text-muted-foreground">{formatSize(a.size)}</span>
-                    {saving.has(i) ? (
-                      <Loader2 className="size-4 animate-spin text-muted-foreground" />
-                    ) : (
-                      <Download className="size-4 text-muted-foreground group-hover:text-foreground" />
+                <ContextMenu key={i}>
+                  <Tip label={`Save ${a.filename || "attachment"}…`}>
+                    <ContextMenuTrigger asChild>
+                      <ItemButton
+                        onClick={() => saveAttachment(i, a.filename || "attachment")}
+                        disabled={saving.has(i)}
+                        className="group flex items-center gap-2 rounded-md border px-3 py-2 hover:bg-accent"
+                      >
+                        <Paperclip className="size-4 text-muted-foreground" />
+                        <span className="max-w-56 truncate">{a.filename || "attachment"}</span>
+                        <span className="text-xs text-muted-foreground">{formatSize(a.size)}</span>
+                        {saving.has(i) ? (
+                          <Loader2 className="size-4 animate-spin text-muted-foreground" />
+                        ) : (
+                          <Download className="size-4 text-muted-foreground group-hover:text-foreground" />
+                        )}
+                      </ItemButton>
+                    </ContextMenuTrigger>
+                  </Tip>
+                  <ContextMenuContent className="w-56">
+                    <ContextMenuItem disabled={saving.has(i)} onSelect={() => saveAttachment(i, a.filename || "attachment")}>
+                      <Download /> Save…
+                    </ContextMenuItem>
+                    <ContextMenuItem disabled={saving.has(i)} onSelect={() => saveAttachment(i, a.filename || "attachment", true)}>
+                      <FolderOpen /> Save and show in folder…
+                    </ContextMenuItem>
+                    {a.filename && (
+                      <ContextMenuItem onSelect={() => copy(a.filename, "file name")}>
+                        <Copy /> Copy file name
+                      </ContextMenuItem>
                     )}
-                  </ItemButton>
-                </Tip>
+                  </ContextMenuContent>
+                </ContextMenu>
               ))}
             </div>
           )}
