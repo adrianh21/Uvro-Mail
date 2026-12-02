@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorBox } from "@/components/error-box";
 import { SectionHeading } from "@/components/section-heading";
-import { SecurityFindings } from "@/components/security";
+import { AISecurityCheck, SecurityFindings } from "@/components/security";
 import { useSecurityReport } from "@/lib/security";
 import { cn } from "@/lib/utils";
 import { errorMessage } from "@/lib/format";
@@ -168,6 +168,7 @@ export function MessageDetailsDialog({ id, open, onOpenChange }: {
               ) : (
                 <Skeleton className="h-16 w-full" />
               )}
+              {security && !security.skipped && <AISecurityCheck id={id} />}
             </section>
 
             <section className="space-y-2">

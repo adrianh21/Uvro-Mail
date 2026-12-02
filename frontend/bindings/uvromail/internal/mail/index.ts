@@ -8,6 +8,8 @@ export {
 
 export type {
     AIModel,
+    AISecurity,
+    AISecurityReason,
     AIStatus,
     Attachment,
     AuthCheck,

@@ -11,6 +11,46 @@ export interface AIModel {
 }
 
 /**
+ * AISecurity is Claude's assessment of whether a message is a scam,
+ * phishing or malware. It is advice only: nothing is moved or deleted.
+ */
+export interface AISecurity {
+    /**
+     * Verdict is "safe", "suspicious" or "dangerous".
+     */
+    "verdict": string;
+    "summary": string;
+    "reasons": AISecurityReason[] | null;
+
+    /**
+     * Advice is what to do, e.g. "Don't use the link; sign in from the bank's own site".
+     */
+    "advice": string;
+
+    /**
+     * the email was too long to send in full
+     */
+    "truncated": boolean;
+
+    /**
+     * Raised is set when the verdict was raised because the local checks
+     * found a serious problem Claude played down.
+     */
+    "raised": boolean;
+}
+
+/**
+ * AISecurityReason is one point in Claude's assessment.
+ */
+export interface AISecurityReason {
+    /**
+     * "info", "warning" or "danger"
+     */
+    "severity": string;
+    "text": string;
+}
+
+/**
  * AIStatus tells the UI whether AI features can be used, and with which model.
  */
 export interface AIStatus {
