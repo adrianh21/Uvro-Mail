@@ -33,7 +33,7 @@ func TestListConversations(t *testing.T) {
 		var out []MessageSummary
 		cursor := ""
 		for {
-			page, next, err := s.listConversations(view, cursor, 2)
+			page, next, err := s.listConversations(view, cursor, 2, ListOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}

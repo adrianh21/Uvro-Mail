@@ -29,7 +29,7 @@ type Thread struct {
 
 // ListConversations is ListMessages with one row per conversation: its newest
 // message in the view, with Thread set.
-func (m *MailService) ListConversations(view, cursor string, limit int) (InboxPage, error) {
+func (m *MailService) ListConversations(view, cursor string, limit int, opts ListOptions) (InboxPage, error) {
 	if view == "" {
 		view = "INBOX"
 	}
@@ -40,7 +40,7 @@ func (m *MailService) ListConversations(view, cursor string, limit int) (InboxPa
 	if cursor == "" && view != "INBOX" {
 		m.backfill(view)
 	}
-	msgs, next, err := m.store.listConversations(view, cursor, limit)
+	msgs, next, err := m.store.listConversations(view, cursor, limit, opts)
 	if err != nil {
 		return InboxPage{}, err
 	}
@@ -323,7 +323,7 @@ func (s *Store) threadMessages(threadIDs []string) (map[string][]MessageSummary,
 
 // listConversations is ListByLabel with one row per thread. A thread shows up
 // as its newest message in the view; a draft only if nothing else is.
-func (s *Store) listConversations(label, cursor string, limit int) ([]MessageSummary, string, error) {
+func (s *Store) listConversations(label, cursor string, limit int, opts ListOptions) ([]MessageSummary, string, error) {
 	const drafts = `EXISTS(SELECT 1 FROM message_labels d WHERE d.message_id = %s.id AND d.label_id = 'DRAFT')`
 	mDraft, nDraft := fmt.Sprintf(drafts, "m"), fmt.Sprintf(drafts, "n")
 	newer := `SELECT 1 FROM messages n WHERE n.thread_id = m.thread_id AND n.id <> m.id`
@@ -338,9 +338,10 @@ func (s *Store) listConversations(label, cursor string, limit int) ([]MessageSum
 	newer += ` AND (` + nDraft + ` < ` + mDraft + ` OR (` + nDraft + ` = ` + mDraft + `
 		AND (n.date > m.date OR (n.date = m.date AND n.id > m.id))))`
 	if label == "DRAFT" {
-		return s.ListByLabel(label, cursor, limit)
+		return s.listByLabel(label, cursor, limit, opts, "1")
 	}
-	msgs, next, err := s.listByLabel(label, cursor, limit, `NOT EXISTS (`+newer+`)`, newerArgs...)
+	opts.threads, opts.scope = true, viewScope(label)
+	msgs, next, err := s.listByLabel(label, cursor, limit, opts, `NOT EXISTS (`+newer+`)`, newerArgs...)
 	if err != nil {
 		return nil, "", err
 	}

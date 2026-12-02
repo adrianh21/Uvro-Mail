@@ -1,10 +1,13 @@
 import { useSyncExternalStore } from "react";
 
 export type EmailColors = "original" | "theme" | "dark";
+export type ListSort = "newest" | "oldest" | "sender";
+export const LIST_SORTS: ListSort[] = ["newest", "oldest", "sender"];
 
 export type Prefs = {
   density: "comfortable" | "compact";
   conversations: boolean; // one row per conversation
+  sort: ListSort; // order of the message list
   /** How emails are colored: as sent, dark when the app is, or always dark. */
   emailColors: EmailColors;
   notifications: boolean;
@@ -23,6 +26,7 @@ export const UNDO_CHOICES = [5, 10, 20, 30];
 const DEFAULTS: Prefs = {
   density: "comfortable",
   conversations: true,
+  sort: "newest",
   emailColors: "original",
   notifications: true,
   closeToTray: false,
@@ -45,6 +49,7 @@ function load(): Prefs {
   return {
     density: raw.density === "compact" ? "compact" : "comfortable",
     conversations: bool(raw.conversations, DEFAULTS.conversations),
+    sort: LIST_SORTS.includes(raw.sort as ListSort) ? raw.sort! : DEFAULTS.sort,
     emailColors: emailColors(raw),
     notifications: bool(raw.notifications, DEFAULTS.notifications),
     closeToTray: bool(raw.closeToTray, DEFAULTS.closeToTray),

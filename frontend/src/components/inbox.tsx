@@ -14,6 +14,7 @@ import {
   FolderPlus,
   Forward,
   Inbox as InboxIcon,
+  ListFilter,
   Keyboard,
   Loader2,
   LogOut,
@@ -66,6 +67,8 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuTrigger,
@@ -93,7 +96,7 @@ import {
 } from "@/lib/mail-text";
 import { notifyError } from "@/lib/notify";
 import { LIST, SIDEBAR, usePanes } from "@/lib/panes";
-import { getPrefs, setPrefs, usePrefs } from "@/lib/prefs";
+import { getPrefs, setPrefs, usePrefs, type ListSort } from "@/lib/prefs";
 import { overlayOpen, useShortcuts, type ShortcutMap } from "@/lib/shortcuts";
 import { membersOf, newestOf, replyTarget, setMembers, threadOf, toRows } from "@/lib/threads";
 import { MessageView, type MessageActions, type MessageViewHandle } from "@/components/message-view";
@@ -146,10 +149,26 @@ const SYSTEM_VIEWS = [
   { id: "TRASH", name: "Trash", icon: Trash2 },
 ];
 
-const listPage = (view: string, cursor: string, limit: number) =>
-  getPrefs().conversations
-    ? MailService.ListConversations(view, cursor, limit)
-    : MailService.ListMessages(view, cursor, limit);
+const SORTS: { value: ListSort; label: string }[] = [
+  { value: "newest", label: "Newest first" },
+  { value: "oldest", label: "Oldest first" },
+  { value: "sender", label: "Sender (A–Z)" },
+];
+
+/** Ways to narrow down a view; they reset when you switch views. */
+const LIST_FILTERS = [
+  { value: "unread", label: "Unread" },
+  { value: "starred", label: "Starred" },
+  { value: "suspicious", label: "Suspicious" },
+];
+
+const listPage = (view: string, cursor: string, limit: number, filters: string[]) => {
+  const { conversations, sort } = getPrefs();
+  const opts = { sort, filters };
+  return conversations
+    ? MailService.ListConversations(view, cursor, limit, opts)
+    : MailService.ListMessages(view, cursor, limit, opts);
+};
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const isDraft = (m: MessageSummary) => !!m.labels?.includes("DRAFT") && !m.labels?.includes("SENT");
@@ -184,10 +203,13 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [announcement, setAnnouncement] = useState(""); // for screen readers
+  const [filters, setFilters] = useState<string[]>([]);
   const prefs = usePrefs();
   const { setTheme } = useTheme();
 
   const viewRef = useRef(view);
+  const filtersRef = useRef(filters);
+  filtersRef.current = filters;
   const countRef = useRef(PAGE_SIZE); // rows to keep when reloading after a sync
   const queryRef = useRef("");
   const reloadSeq = useRef(0);
@@ -219,9 +241,17 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   const reload = useCallback(async () => {
     const seq = ++reloadSeq.current;
     try {
-      const page = await listPage(viewRef.current, "", countRef.current);
+      const page = await listPage(viewRef.current, "", countRef.current, filtersRef.current);
       if (seq !== reloadSeq.current) return; // a newer reload won
-      setMessages(toRows(page.messages).filter((m) => !leaving.current.has(m.id)));
+      setMessages((prev) => {
+        const rows = toRows(page.messages).filter((m) => !leaving.current.has(m.id));
+        // A filtered view keeps the open message where it was, even once it
+        // no longer matches (say, it was read), until the view changes.
+        const open = cursor.current;
+        if (!filtersRef.current.length || !open || leaving.current.has(open) || rows.some((m) => m.id === open)) return rows;
+        const i = prev.findIndex((m) => m.id === open);
+        return i < 0 ? rows : [...rows.slice(0, i), prev[i], ...rows.slice(i)];
+      });
       setNextPage(page.nextPageToken);
       setError(null);
     } catch (e) {
@@ -314,9 +344,26 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     if (queryRef.current && !aiMode) runSearch(queryRef.current, searchKind.current === "gmail");
   }, [prefs.conversations, reload, loadUnread, runSearch, aiMode]);
 
+  // Changing the order or filters.
+  const listKey = `${prefs.sort}|${filters.join(",")}`;
+  const shownKey = useRef(listKey);
+  useEffect(() => {
+    if (shownKey.current === listKey) return;
+    shownKey.current = listKey;
+    countRef.current = PAGE_SIZE;
+    setChecked(new Set());
+    anchor.current = null;
+    scrollRef.current?.scrollTo({ top: 0 });
+    reload();
+  }, [listKey, reload]);
+
   // Switching views.
   useEffect(() => {
     viewRef.current = view;
+    // Filters are for the view they were chosen in.
+    filtersRef.current = [];
+    shownKey.current = `${getPrefs().sort}|`;
+    setFilters([]);
     countRef.current = PAGE_SIZE;
     setMessages([]);
     setNextPage("");
@@ -379,7 +426,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     const forView = view;
     const seq = reloadSeq.current;
     try {
-      const page = await listPage(forView, nextPage, PAGE_SIZE);
+      const page = await listPage(forView, nextPage, PAGE_SIZE, filtersRef.current);
       // Drop the page if the view changed or a reload replaced the list meanwhile.
       if (viewRef.current !== forView || reloadSeq.current !== seq) return;
       setMessages((m) => {
@@ -1590,7 +1637,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   const tree = useMemo(() => labelTree(userLabels, prefs.collapsedLabels), [labels, prefs.collapsedLabels]); // eslint-disable-line react-hooks/exhaustive-deps
   const now = new Date();
   const groupAt = (i: number) => {
-    if (aiResults) return undefined;
+    if (aiResults || (!searching && prefs.sort === "sender")) return undefined;
     const group = dateGroup(list[i].date, now);
     return i > 0 && dateGroup(list[i - 1].date, now) === group ? undefined : group;
   };
@@ -1805,20 +1852,27 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
             <header className="flex h-12 items-center gap-2 border-b px-4">
               <h2 className="truncate font-semibold">{aiResults ? "AI search" : searching ? "Search" : viewName}</h2>
               <SyncIndicator sync={sync} />
+              <span className="flex-1" />
               {view === "INBOX" && !searching && (
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="ml-auto"
                   onClick={() => requireAI() && setTriageOpen(true)}
                 >
                   <Sparkles /> Triage
                 </Button>
               )}
+              {!searching && (
+                <SortFilterMenu
+                  sort={prefs.sort}
+                  onSort={(sort) => setPrefs({ sort })}
+                  filters={filters}
+                  onFilters={setFilters}
+                />
+              )}
               <IconButton
                 label="Sync now"
                 tip={sync?.lastSync ? `Last synced ${new Date(sync.lastSync).toLocaleTimeString()}` : "Sync now"}
-                className={cn(!(view === "INBOX" && !searching) && "ml-auto")}
                 onClick={() => MailService.SyncNow()}
                 disabled={syncing}
               >
@@ -1903,6 +1957,18 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
 
           {error && <ErrorBox className="m-3" text={error.text} onRetry={retryList} />}
 
+          {filters.length > 0 && !searching && (
+            <div className="flex items-center gap-2 border-b bg-muted/40 px-4 py-1.5 text-xs text-muted-foreground">
+              <ListFilter className="size-3.5 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">
+                Showing only {filterNames(filters)}
+              </span>
+              <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => setFilters([])}>
+                Clear
+              </Button>
+            </div>
+          )}
+
           <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
             {!loaded && !searching ? (
               <ListSkeleton />
@@ -1914,6 +1980,8 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
                   ? "Searching Gmail…"
                   : searching
                   ? "No messages match."
+                  : filters.length
+                  ? `No ${filterNames(filters)} messages here.`
                   : downloading
                     ? `Downloading your mail… ${sync?.total ? `${sync.done} of ${sync.total}` : ""}`
                     : view === "INBOX"
@@ -2281,6 +2349,65 @@ function Highlight({ text, terms }: { text: string; terms: string[] }) {
     ) : (
       p.text
     ),
+  );
+}
+
+/** "unread and starred", for the filter bar. */
+function filterNames(filters: string[]) {
+  const names = LIST_FILTERS.filter((f) => filters.includes(f.value)).map((f) => f.label.toLowerCase());
+  return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names.join("");
+}
+
+function SortFilterMenu({ sort, onSort, filters, onFilters }: {
+  sort: ListSort;
+  onSort: (sort: ListSort) => void;
+  filters: string[];
+  onFilters: (filters: string[]) => void;
+}) {
+  const sortLabel = SORTS.find((s) => s.value === sort)?.label ?? "";
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <IconButton
+          label="Sort and filter"
+          tip={filters.length ? `Sorted ${sortLabel.toLowerCase()}, showing only ${filterNames(filters)}` : `Sort and filter (${sortLabel.toLowerCase()})`}
+          className={cn("relative", filters.length > 0 && "text-primary")}
+        >
+          <ListFilter />
+          {filters.length > 0 && <span className="absolute top-1 right-1 size-1.5 rounded-full bg-primary" />}
+        </IconButton>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-48">
+        <DropdownMenuLabel>Sort by</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={sort} onValueChange={(v) => onSort(v as ListSort)}>
+          {SORTS.map((s) => (
+            <DropdownMenuRadioItem key={s.value} value={s.value}>
+              {s.label}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel>Show only</DropdownMenuLabel>
+        {LIST_FILTERS.map((f) => (
+          <DropdownMenuCheckboxItem
+            key={f.value}
+            checked={filters.includes(f.value)}
+            onSelect={(e) => e.preventDefault()}
+            onCheckedChange={(on) =>
+              onFilters(on ? [...filters, f.value] : filters.filter((x) => x !== f.value))
+            }
+          >
+            {f.label}
+          </DropdownMenuCheckboxItem>
+        ))}
+        {filters.length > 0 && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => onFilters([])}>Clear filters</DropdownMenuItem>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

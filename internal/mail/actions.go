@@ -21,8 +21,8 @@ func (m *MailService) ListLabels() ([]Label, error) {
 // ListMessages returns a page of messages in a view: a label id such as
 // "INBOX", "STARRED", "SENT", a user label id, or "ALL" for all mail.
 // Opening a view other than the inbox for the first time downloads its
-// recent messages in the background.
-func (m *MailService) ListMessages(view, cursor string, limit int) (InboxPage, error) {
+// recent messages in the background. opts sorts and filters the view.
+func (m *MailService) ListMessages(view, cursor string, limit int, opts ListOptions) (InboxPage, error) {
 	if view == "" {
 		view = "INBOX"
 	}
@@ -33,7 +33,7 @@ func (m *MailService) ListMessages(view, cursor string, limit int) (InboxPage, e
 	if cursor == "" && view != "INBOX" {
 		m.backfill(view)
 	}
-	msgs, next, err := m.store.ListByLabel(view, cursor, limit)
+	msgs, next, err := m.store.listByLabel(view, cursor, limit, opts, "1")
 	if err != nil {
 		return InboxPage{}, err
 	}

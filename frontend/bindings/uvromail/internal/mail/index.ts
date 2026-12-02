@@ -21,6 +21,7 @@ export type {
     Header,
     InboxPage,
     Label,
+    ListOptions,
     MessageDetail,
     MessageInfo,
     MessageSummary,

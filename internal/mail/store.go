@@ -386,12 +386,21 @@ const notSpamOrTrash = `NOT EXISTS (SELECT 1 FROM message_labels x
 // those labels. cursor is "" for the first page, otherwise the value
 // returned previously.
 func (s *Store) ListByLabel(label, cursor string, limit int) ([]MessageSummary, string, error) {
-	return s.listByLabel(label, cursor, limit, "1")
+	return s.listByLabel(label, cursor, limit, ListOptions{}, "1")
 }
 
-// listByLabel is ListByLabel with an extra condition on m.
-func (s *Store) listByLabel(label, cursor string, limit int, where string, whereArgs ...any) ([]MessageSummary, string, error) {
-	afterDate, afterID, hasCursor := parseCursor(cursor)
+// listByLabel is ListByLabel in the order and with the filters of opts,
+// and an extra condition on m.
+func (s *Store) listByLabel(label, cursor string, limit int, opts ListOptions, where string, whereArgs ...any) ([]MessageSummary, string, error) {
+	opts, err := opts.normalized()
+	if err != nil {
+		return nil, "", err
+	}
+	after, hasCursor := decodeCursor(cursor)
+	order, afterCond, afterArgs := opts.orderSQL(after)
+	if !hasCursor {
+		afterCond, afterArgs = "1", nil
+	}
 	from := `FROM messages m JOIN message_labels l ON l.message_id = m.id AND l.label_id = ?`
 	args := []any{label}
 	filter := "1"
@@ -403,10 +412,11 @@ func (s *Store) listByLabel(label, cursor string, limit int, where string, where
 		filter = notSpamOrTrash
 	}
 	args = append(args, whereArgs...)
-	args = append(args, hasCursor, afterDate, afterDate, afterID, limit+1)
+	args = append(args, afterArgs...)
+	args = append(args, limit+1)
 	rows, err := s.db.Query(`SELECT `+summaryColumns+` `+from+`
-		WHERE `+filter+` AND `+where+` AND (? = 0 OR m.date < ? OR (m.date = ? AND m.id < ?))
-		ORDER BY m.date DESC, m.id DESC
+		WHERE `+filter+` AND `+where+` AND `+opts.filterSQL()+` AND `+afterCond+`
+		ORDER BY `+order+`
 		LIMIT ?`, args...)
 	if err != nil {
 		return nil, "", err
@@ -418,22 +428,9 @@ func (s *Store) listByLabel(label, cursor string, limit int, where string, where
 	next := ""
 	if len(msgs) > limit {
 		msgs = msgs[:limit]
-		last := msgs[len(msgs)-1]
-		next = fmt.Sprintf("%d:%s", last.Date, last.ID)
+		next = opts.cursorAfter(msgs[len(msgs)-1])
 	}
 	return msgs, next, nil
-}
-
-func parseCursor(c string) (date int64, id string, ok bool) {
-	d, rest, found := strings.Cut(c, ":")
-	if !found {
-		return 0, "", false
-	}
-	n, err := strconv.ParseInt(d, 10, 64)
-	if err != nil {
-		return 0, "", false
-	}
-	return n, rest, true
 }
 
 // Search does a full-text search over subject, sender and snippet, excluding
