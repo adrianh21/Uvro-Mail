@@ -30,6 +30,28 @@ export interface Attachment {
 }
 
 /**
+ * AuthCheck is one result from the Authentication-Results header Gmail
+ * adds when it receives a message, e.g. spf=pass.
+ */
+export interface AuthCheck {
+    /**
+     * "spf", "dkim", "dmarc", ...
+     */
+    "method": string;
+
+    /**
+     * "pass", "fail", "softfail", "none", ...
+     */
+    "result": string;
+
+    /**
+     * Domain is what the check was about: the envelope sender's domain for
+     * SPF, the signing domain for DKIM, the From domain for DMARC.
+     */
+    "domain"?: string;
+}
+
+/**
  * ComposeAIRequest asks Claude to write or rewrite text in the compose window.
  */
 export interface ComposeAIRequest {
@@ -115,6 +137,14 @@ export interface DraftAttachment {
 }
 
 /**
+ * Header is one header line of a message, in the order it appears.
+ */
+export interface Header {
+    "name": string;
+    "value": string;
+}
+
+/**
  * InboxPage is a page of messages plus the cursor for the next page.
  */
 export interface InboxPage {
@@ -174,6 +204,42 @@ export interface MessageDetail {
      */
     "html": string;
     "attachments": Attachment[] | null;
+}
+
+/**
+ * MessageInfo is the technical detail of a message: its headers and what
+ * Gmail checked when it arrived.
+ */
+export interface MessageInfo {
+    "id": string;
+    "threadId": string;
+
+    /**
+     * Size is Gmail's estimate of the message size in bytes.
+     */
+    "size": number;
+
+    /**
+     * MailedBy is the domain the message was sent from (SPF), SignedBy the
+     * domains that signed it (DKIM, passing signatures only). Both come
+     * from Gmail's own checks and are empty for mail that didn't arrive
+     * from outside (sent mail, drafts).
+     */
+    "mailedBy"?: string;
+    "signedBy"?: string[] | null;
+
+    /**
+     * Encrypted says whether the message reached Gmail over TLS; nil when
+     * it can't be told (sent mail, drafts).
+     */
+    "encrypted": boolean | null;
+    "auth": AuthCheck[] | null;
+
+    /**
+     * Headers are all of the message's headers in order, unfolded, with
+     * encoded words (=?utf-8?...?=) decoded.
+     */
+    "headers": Header[] | null;
 }
 
 /**

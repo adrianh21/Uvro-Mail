@@ -8,6 +8,7 @@ import {
   FolderOpen,
   Forward,
   ImageOff,
+  Info,
   Inbox as InboxIcon,
   Loader2,
   Mail,
@@ -55,6 +56,7 @@ import { ErrorBox } from "@/components/error-box";
 import { LabelBadge, LabelDot } from "@/components/mail-label";
 import { IconButton, Tip } from "@/components/tip";
 import { EmailFrame } from "@/components/email-frame";
+import { MessageDetailsDialog } from "@/components/message-details-dialog";
 import { SummaryCard } from "@/components/ai";
 import type { ComposeMode } from "@/components/compose-dialog";
 import { cn } from "@/lib/utils";
@@ -510,6 +512,7 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
   const [showQuote, setShowQuote] = useState(false);
   const [saving, setSaving] = useState<Set<number>>(new Set());
   const [menuOpen, setMenuOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const wanted = expanded && !msg;
 
   useEffect(() => {
@@ -613,16 +616,19 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
           </ContextMenuItem>
         </>
       )}
+      <ContextMenuSeparator />
       {fromEmail && (
-        <>
-          <ContextMenuSeparator />
-          <ContextMenuItem onSelect={() => copy(fromEmail, "address")}>
-            <Copy /> Copy sender's address
-          </ContextMenuItem>
-        </>
+        <ContextMenuItem onSelect={() => copy(fromEmail, "address")}>
+          <Copy /> Copy sender's address
+        </ContextMenuItem>
       )}
+      <ContextMenuItem onSelect={() => setDetailsOpen(true)}>
+        <Info /> Show details
+      </ContextMenuItem>
     </ContextMenuContent>
   );
+
+  const details = <MessageDetailsDialog id={id} open={detailsOpen} onOpenChange={setDetailsOpen} />;
 
   if (!expanded) {
     return (
@@ -646,6 +652,7 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
           </ItemButton>
         </ContextMenuTrigger>
         {menu}
+        {details}
       </ContextMenu>
     );
   }
@@ -689,6 +696,11 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
               {resolvedTheme === "dark" && (
                 <IconButton label={dark ? "Show in original colors" : "Show in dark colors"} onClick={() => setDarkChoice(!dark)}>
                   {dark ? <Sun /> : <Moon />}
+                </IconButton>
+              )}
+              {single && (
+                <IconButton label="Message details" onClick={() => setDetailsOpen(true)}>
+                  <Info />
                 </IconButton>
               )}
               {!single &&
@@ -741,6 +753,10 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
                             <Trash2 /> Delete this message
                           </DropdownMenuItem>
                         )}
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem onSelect={() => setDetailsOpen(true)}>
+                          <Info /> Show details
+                        </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </>
@@ -750,6 +766,7 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
         </ContextMenuTrigger>
         {menu}
       </ContextMenu>
+      {details}
 
       {summary && <SummaryCard id={id} onClose={onCloseSummary} />}
 
