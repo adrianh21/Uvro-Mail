@@ -5,6 +5,7 @@ export type Prefs = {
   conversations: boolean; // one row per conversation
   darkEmails: boolean; // show emails on a dark background in the dark theme
   notifications: boolean;
+  closeToTray: boolean; // closing the window keeps the app running in the tray
   undoSeconds: number;
   signature: string; // plain text
   imageSenders: string[]; // addresses whose remote images load automatically
@@ -19,6 +20,7 @@ const DEFAULTS: Prefs = {
   conversations: true,
   darkEmails: false,
   notifications: true,
+  closeToTray: false,
   undoSeconds: 10,
   signature: "",
   imageSenders: [],
@@ -39,6 +41,7 @@ function load(): Prefs {
     conversations: bool(raw.conversations, DEFAULTS.conversations),
     darkEmails: bool(raw.darkEmails, DEFAULTS.darkEmails),
     notifications: bool(raw.notifications, DEFAULTS.notifications),
+    closeToTray: bool(raw.closeToTray, DEFAULTS.closeToTray),
     undoSeconds: UNDO_CHOICES.includes(raw.undoSeconds as number) ? raw.undoSeconds! : DEFAULTS.undoSeconds,
     signature: typeof raw.signature === "string" ? raw.signature : "",
     imageSenders: strings(raw.imageSenders),

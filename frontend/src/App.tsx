@@ -7,13 +7,21 @@ import { Inbox } from "@/components/inbox";
 import { TitleBar } from "@/components/title-bar";
 import { AppDialogs, confirmDialog } from "@/components/app-dialogs";
 import { notifyError } from "@/lib/notify";
-import { useComposing } from "@/lib/prefs";
+import { useComposing, usePrefs } from "@/lib/prefs";
+import { TrayService } from "../bindings/uvromail/internal/desktop";
 import { MailService } from "../bindings/uvromail/internal/mail";
 import type { Status } from "../bindings/uvromail/internal/mail/models";
 
 export default function App() {
   const [status, setStatus] = useState<Status | null>(null);
   const composing = useComposing();
+  const { closeToTray } = usePrefs();
+
+  // The setting lives with the other preferences; the window's close
+  // button is handled in Go, so it's told whenever it changes.
+  useEffect(() => {
+    TrayService.SetCloseToTray(closeToTray).catch(() => {});
+  }, [closeToTray]);
 
   const recheck = useCallback(async () => {
     setStatus(await MailService.GetStatus());

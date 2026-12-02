@@ -6,6 +6,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	"uvromail/internal/desktop"
 	"uvromail/internal/mail"
 )
 
@@ -14,12 +15,24 @@ import (
 //go:embed all:frontend/dist
 var assets embed.FS
 
+//go:embed build/appicon.png
+var trayIcon []byte
+
 func main() {
+	tray := desktop.NewTrayService(trayIcon)
 	app := application.New(application.Options{
 		Name:        "Uvro Mail",
 		Description: "Personal Gmail client",
 		Services: []application.Service{
 			application.NewService(mail.NewService()),
+			application.NewService(tray),
+		},
+		// Starting the app again (say from the Start menu while it's in the
+		// tray) brings back the running one instead of opening a second
+		// copy on the same mail cache.
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID:               "com.uvromail.app",
+			OnSecondInstanceLaunch: func(application.SecondInstanceData) { tray.ShowWindow() },
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
@@ -36,7 +49,7 @@ func main() {
 		background = application.NewRGB(10, 10, 10)
 	}
 
-	app.Window.NewWithOptions(application.WebviewWindowOptions{
+	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:     "Uvro Mail",
 		Width:     1280,
 		Height:    800,
@@ -48,6 +61,7 @@ func main() {
 		BackgroundColour: background,
 		URL:              "/",
 	})
+	desktop.Attach(tray, app, window)
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
