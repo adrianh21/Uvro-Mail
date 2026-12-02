@@ -23,7 +23,11 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Badge } from "@/components/ui/badge";
+import { ItemButton } from "@/components/ui/item-button";
+import { CheckboxField } from "@/components/checkbox-field";
+import { ErrorBox } from "@/components/error-box";
+import { IconButton, Tip } from "@/components/tip";
 import { cn } from "@/lib/utils";
 import { errorMessage, formatMailDate } from "@/lib/format";
 import { MailService } from "../../bindings/uvromail/internal/mail";
@@ -118,7 +122,7 @@ export function AISettingsDialog({ open, onOpenChange, status, onStatus }: {
           <p className="text-xs text-muted-foreground">
             Create a key in the Claude Console under API keys. It's stored in Windows Credential Manager.
           </p>
-          {error && <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
+          {error && <ErrorBox text={error} />}
         </form>
 
         {status?.configured && (
@@ -171,12 +175,12 @@ export function SummaryCard({ id, onClose }: { id: string; onClose: () => void }
         <Sparkles className="size-4 text-primary" />
         <h2 className="font-medium">Summary</h2>
         <div className="ml-auto flex gap-0.5">
-          <Button variant="ghost" size="icon-sm" aria-label="Summarize again" disabled={loading} onClick={() => load(true)}>
+          <IconButton label="Summarize again" disabled={loading} onClick={() => load(true)}>
             <RefreshCw className={cn(loading && "animate-spin")} />
-          </Button>
-          <Button variant="ghost" size="icon-sm" aria-label="Hide summary" onClick={onClose}>
+          </IconButton>
+          <IconButton label="Hide summary" onClick={onClose}>
             <X />
-          </Button>
+          </IconButton>
         </div>
       </div>
       {loading && !summary ? (
@@ -278,11 +282,8 @@ export function AIReplyDialog({ messageId, onClose, onDraft }: {
               if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) generate();
             }}
           />
-          <label className="flex items-center gap-2 text-sm">
-            <Checkbox checked={replyAll} onCheckedChange={(v) => setReplyAll(v === true)} />
-            Reply to everyone
-          </label>
-          {error && <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
+          <CheckboxField label="Reply to everyone" checked={replyAll} onChange={setReplyAll} />
+          {error && <ErrorBox text={error} />}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
               Cancel
@@ -388,12 +389,7 @@ export function TriageDialog({ open, onOpenChange, onApply, onOpenMessage }: {
 
         <div className="-mx-6 min-h-0 flex-1 overflow-y-auto px-6">
           {error ? (
-            <div className="flex items-center gap-3 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
-              <span className="flex-1">{error}</span>
-              <Button variant="outline" size="sm" onClick={() => setAttempt((n) => n + 1)}>
-                Retry
-              </Button>
-            </div>
+            <ErrorBox text={error} onRetry={() => setAttempt((n) => n + 1)} />
           ) : items === null ? (
             <p className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
               <Loader2 className="size-4 animate-spin" /> Sorting your inbox…
@@ -420,8 +416,8 @@ export function TriageDialog({ open, onOpenChange, onApply, onOpenMessage }: {
                         ) : (
                           <span className="size-4 shrink-0" />
                         )}
-                        <button
-                          className="min-w-0 flex-1 text-left"
+                        <ItemButton
+                          className="min-w-0 flex-1 rounded-sm"
                           onClick={() => {
                             onOpenMessage(it.message.id);
                             onOpenChange(false);
@@ -437,7 +433,7 @@ export function TriageDialog({ open, onOpenChange, onApply, onOpenMessage }: {
                           </div>
                           <div className="truncate text-foreground/80">{it.message.subject || "(no subject)"}</div>
                           <div className="truncate text-xs text-muted-foreground">{it.reason}</div>
-                        </button>
+                        </ItemButton>
                         {it.action !== "none" && (
                           <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs">{ACTION_LABEL[it.action]}</span>
                         )}
@@ -470,7 +466,7 @@ export function TriageDialog({ open, onOpenChange, onApply, onOpenMessage }: {
 
 export function CategoryBadge({ category }: { category: string }) {
   const info = CATEGORY_INFO[category] ?? { label: category, className: "bg-muted" };
-  return <span className={cn("rounded px-1.5 py-0.5 text-xs font-medium", info.className)}>{info.label}</span>;
+  return <Badge className={cn("h-auto rounded border-0 px-1.5", info.className)}>{info.label}</Badge>;
 }
 
 /* ------------------------------------------------------------------ */
@@ -603,16 +599,13 @@ export function ComposeAssist({ editor, to, subject, onSubject, aiReady, onNeedA
   return (
     <>
       <DropdownMenu>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" disabled={busy} aria-label="AI writing help">
-                {busy ? <Loader2 className="animate-spin" /> : <Sparkles />} AI
-              </Button>
-            </DropdownMenuTrigger>
-          </TooltipTrigger>
-          <TooltipContent>Write or improve with AI</TooltipContent>
-        </Tooltip>
+        <Tip label="Write or improve with AI">
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="sm" disabled={busy} aria-label="AI writing help">
+              {busy ? <Loader2 className="animate-spin" /> : <Sparkles />} AI
+            </Button>
+          </DropdownMenuTrigger>
+        </Tip>
         <DropdownMenuContent
           align="start"
           className="w-60"
@@ -648,9 +641,9 @@ export function ComposeAssist({ editor, to, subject, onSubject, aiReady, onNeedA
           <div className="flex items-center gap-2 text-sm font-medium">
             <Sparkles className="size-4" />
             {panel === "write" ? "Write with AI" : "Rewrite with AI"}
-            <Button type="button" variant="ghost" size="icon-sm" className="ml-auto" aria-label="Close" onClick={() => setPanel(null)}>
+            <IconButton label="Close" className="ml-auto" onClick={() => setPanel(null)}>
               <X />
-            </Button>
+            </IconButton>
           </div>
           <Textarea
             autoFocus

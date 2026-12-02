@@ -39,6 +39,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -59,12 +60,18 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { ItemButton } from "@/components/ui/item-button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Separator } from "@/components/ui/separator";
+import { Toggle } from "@/components/ui/toggle";
+import { ErrorBox } from "@/components/error-box";
+import { LabelBadge, LabelDot, LabelInitial } from "@/components/mail-label";
+import { IconButton, Tip } from "@/components/tip";
 import { cn } from "@/lib/utils";
 import { errorMessage, formatMailDate, initials } from "@/lib/format";
 import {
@@ -81,7 +88,7 @@ import { LIST, SIDEBAR, usePanes } from "@/lib/panes";
 import { getPrefs, setPrefs, usePrefs } from "@/lib/prefs";
 import { overlayOpen, useShortcuts, type ShortcutMap } from "@/lib/shortcuts";
 import { membersOf, newestOf, replyTarget, setMembers, threadOf, toRows } from "@/lib/threads";
-import { LabelDot, MessageView, type MessageActions, type MessageViewHandle } from "@/components/message-view";
+import { MessageView, type MessageActions, type MessageViewHandle } from "@/components/message-view";
 import {
   ComposeWindow,
   EMPTY_DRAFT,
@@ -1373,34 +1380,25 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
       >
         <div className={cn("flex w-full items-center gap-2", panes.collapsed && "flex-col")}>
           {panes.collapsed ? (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button size="icon" onClick={newCompose} aria-label="Compose">
-                  <PenSquare />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="right">Compose (C)</TooltipContent>
-            </Tooltip>
+            <IconButton variant="default" size="icon" label="Compose" tip="Compose (C)" side="right" onClick={newCompose}>
+              <PenSquare />
+            </IconButton>
           ) : (
             <Button className="min-w-0 flex-1" onClick={newCompose}>
               <PenSquare /> Compose
             </Button>
           )}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={panes.toggleSidebar}
-                aria-label={panes.collapsed ? "Expand sidebar" : "Collapse sidebar"}
-                aria-expanded={!panes.collapsed}
-                className="aria-expanded:bg-transparent hover:bg-sidebar-accent"
-              >
-                <PanelLeft />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="right">{panes.collapsed ? "Expand sidebar" : "Collapse sidebar"} (Ctrl+B)</TooltipContent>
-          </Tooltip>
+          <IconButton
+            size="icon"
+            label={panes.collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            tip={`${panes.collapsed ? "Expand sidebar" : "Collapse sidebar"} (Ctrl+B)`}
+            side="right"
+            onClick={panes.toggleSidebar}
+            aria-expanded={!panes.collapsed}
+            className="aria-expanded:bg-transparent hover:bg-sidebar-accent"
+          >
+            <PanelLeft />
+          </IconButton>
         </div>
         <ScrollArea className="mt-3 min-h-0 w-full flex-1">
           <nav className="space-y-0.5" aria-label="Mailboxes">
@@ -1418,20 +1416,13 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
             ))}
           </nav>
           {panes.collapsed ? (
-            userLabels.length > 0 && <div className="mx-2 my-3 border-t" />
+            userLabels.length > 0 && <Separator className="mx-2 my-3 w-auto!" />
           ) : (
             <div className="mt-4 flex items-center justify-between pr-1 pb-1 pl-2">
               <p className="text-xs font-medium text-muted-foreground">Labels</p>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                className="hover:bg-sidebar-accent"
-                onClick={createLabel}
-                aria-label="New label"
-                title="New label"
-              >
+              <IconButton size="icon-xs" className="hover:bg-sidebar-accent" label="New label" onClick={createLabel}>
                 <Plus />
-              </Button>
+              </IconButton>
             </div>
           )}
           <nav className="space-y-0.5" aria-label="Labels">
@@ -1468,14 +1459,15 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
                         trailing={n.hasChildren}
                       />
                       {n.hasChildren && (
-                        <button
+                        <IconButton
+                          size="icon-xs"
+                          label={`${folded ? "Show" : "Hide"} labels in ${n.name}`}
                           onClick={toggle}
-                          aria-label={`${folded ? "Show" : "Hide"} labels in ${n.name}`}
                           aria-expanded={!folded}
-                          className="absolute top-1 right-1 flex size-6 items-center justify-center rounded text-muted-foreground outline-none hover:bg-foreground/10 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                          className="absolute top-1 right-1 text-muted-foreground aria-expanded:bg-transparent hover:bg-foreground/10"
                         >
                           <ChevronRight className={cn("size-3.5 transition-transform", !folded && "rotate-90")} />
-                        </button>
+                        </IconButton>
                       )}
                     </div>
                   );
@@ -1485,10 +1477,10 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
         <div className="w-full border-t pt-2">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button
+              <ItemButton
                 aria-label={`Account: ${email}`}
                 className={cn(
-                  "flex w-full items-center gap-2 rounded-md p-1 text-left outline-none transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-sidebar-accent",
+                  "flex w-full items-center gap-2 rounded-md p-1 hover:bg-sidebar-accent aria-expanded:bg-sidebar-accent",
                   panes.collapsed && "justify-center",
                 )}
               >
@@ -1497,24 +1489,24 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
                 </Avatar>
                 {!panes.collapsed && (
                   <>
-                    <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={email}>
-                      {email}
-                    </span>
+                    <Tip label={email} side="top">
+                      <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{email}</span>
+                    </Tip>
                     <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
                   </>
                 )}
-              </button>
+              </ItemButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent side="top" align="start" className="w-56">
               <DropdownMenuLabel className="truncate text-xs font-normal text-muted-foreground">{email}</DropdownMenuLabel>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
                 <Settings /> Settings
-                <kbd className="ml-auto font-mono text-xs text-muted-foreground">Ctrl+,</kbd>
+                <DropdownMenuShortcut>Ctrl+,</DropdownMenuShortcut>
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setPaletteOpen(true)}>
                 <CommandIcon /> Command palette
-                <kbd className="ml-auto font-mono text-xs text-muted-foreground">Ctrl+K</kbd>
+                <DropdownMenuShortcut>Ctrl+K</DropdownMenuShortcut>
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setAISettingsOpen(true)}>
                 <Sparkles className={cn(ai?.configured && "text-primary")} />
@@ -1522,7 +1514,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setHelpOpen(true)}>
                 <Keyboard /> Keyboard shortcuts
-                <kbd className="ml-auto font-mono text-xs text-muted-foreground">?</kbd>
+                <DropdownMenuShortcut>?</DropdownMenuShortcut>
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => void signOut()}>
@@ -1575,23 +1567,15 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
                   <Sparkles /> Triage
                 </Button>
               )}
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    className={cn(!(view === "INBOX" && !searching) && "ml-auto")}
-                    onClick={() => MailService.SyncNow()}
-                    disabled={syncing}
-                    aria-label="Sync now"
-                  >
-                    <RefreshCw className={cn(syncing && "animate-spin")} />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  {sync?.lastSync ? `Last synced ${new Date(sync.lastSync).toLocaleTimeString()}` : "Sync now"}
-                </TooltipContent>
-              </Tooltip>
+              <IconButton
+                label="Sync now"
+                tip={sync?.lastSync ? `Last synced ${new Date(sync.lastSync).toLocaleTimeString()}` : "Sync now"}
+                className={cn(!(view === "INBOX" && !searching) && "ml-auto")}
+                onClick={() => MailService.SyncNow()}
+                disabled={syncing}
+              >
+                <RefreshCw className={cn(syncing && "animate-spin")} />
+              </IconButton>
             </header>
           )}
 
@@ -1627,69 +1611,49 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
               aria-label={aiMode ? "Ask AI about your mail" : "Search mail"}
             />
             {query && (
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="absolute top-1/2 right-8 size-7 -translate-y-1/2"
+              <IconButton
+                className="absolute top-1/2 right-8 -translate-y-1/2"
+                label="Clear search"
+                tip="Clear search (Esc)"
                 onClick={() => {
                   setQuery("");
                   searchRef.current?.focus();
                 }}
-                aria-label="Clear search"
-                title="Clear search (Esc)"
               >
                 <X />
-              </Button>
+              </IconButton>
             )}
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className="absolute top-1/2 right-0.5 size-7 -translate-y-1/2"
-                  onClick={toggleAIMode}
-                  aria-label={aiMode ? "Switch to keyword search" : "Ask AI instead"}
-                  aria-pressed={aiMode}
-                >
-                  {aiSearching ? <Loader2 className="animate-spin" /> : <Sparkles className={cn(aiMode && "fill-primary/25 text-primary")} />}
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{aiMode ? "Switch to keyword search" : "Ask AI: search in plain language"}</TooltipContent>
-            </Tooltip>
+            <IconButton
+              className="absolute top-1/2 right-0.5 -translate-y-1/2"
+              label={aiMode ? "Switch to keyword search" : "Ask AI instead"}
+              tip={aiMode ? "Switch to keyword search" : "Ask AI: search in plain language"}
+              onClick={toggleAIMode}
+              aria-pressed={aiMode}
+            >
+              {aiSearching ? <Loader2 className="animate-spin" /> : <Sparkles className={cn(aiMode && "fill-primary/25 text-primary")} />}
+            </IconButton>
             </div>
             {!aiMode && (searchFocused || query) && (
               <div className="flex flex-wrap items-center gap-1 pt-2" role="group" aria-label="Search filters">
                 {FILTERS.map(({ token, label }) => {
                   const on = query.split(/\s+/).includes(token);
                   return (
-                    <button
-                      key={token}
-                      type="button"
-                      aria-pressed={on}
-                      title={token}
-                      onMouseDown={(e) => e.preventDefault()} // keep focus in the search box
-                      onClick={() => toggleFilter(token)}
-                      className={cn(
-                        "rounded-full border px-2 py-0.5 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
-                        on ? "border-primary bg-primary/12" : "text-muted-foreground hover:bg-accent hover:text-foreground",
-                      )}
-                    >
-                      {label}
-                    </button>
+                    <Tip key={token} label={token} side="bottom">
+                      <Toggle
+                        pressed={on}
+                        onPressedChange={() => toggleFilter(token)}
+                        onMouseDown={(e) => e.preventDefault()} // keep focus in the search box
+                      >
+                        {label}
+                      </Toggle>
+                    </Tip>
                   );
                 })}
               </div>
             )}
           </div>
 
-          {error && (
-            <div role="alert" className="m-3 flex items-center gap-3 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
-              <span className="min-w-0 flex-1 wrap-anywhere">{error.text}</span>
-              <Button size="sm" variant="outline" onClick={retryList}>
-                Retry
-              </Button>
-            </div>
-          )}
+          {error && <ErrorBox className="m-3" text={error.text} onRetry={retryList} />}
 
           <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
             {!loaded && !searching ? (
@@ -1889,58 +1853,53 @@ function BulkBar({ ids, list, view, userLabels, onSelectAll, bulk }: {
       <span className="mr-auto min-w-0 truncate text-sm font-medium">{ids.length} selected</span>
 
       {view === "DRAFT" ? (
-        <BarButton label="Discard drafts (#)" onClick={() => bulk.discardDrafts(ids)}>
+        <IconButton label="Discard drafts (#)" onClick={() => bulk.discardDrafts(ids)}>
           <Trash2 />
-        </BarButton>
+        </IconButton>
       ) : view === "TRASH" ? (
-        <BarButton label="Restore from trash" onClick={() => bulk.restore(ids)}>
+        <IconButton label="Restore from trash" onClick={() => bulk.restore(ids)}>
           <Undo2 />
-        </BarButton>
+        </IconButton>
       ) : (
         <>
           {view === "SPAM" ? (
-            <BarButton label="Not spam" onClick={() => bulk.notSpam(ids)}>
+            <IconButton label="Not spam" onClick={() => bulk.notSpam(ids)}>
               <ShieldCheck />
-            </BarButton>
+            </IconButton>
           ) : view === "INBOX" || anyInInbox ? (
-            <BarButton label="Archive (E)" onClick={() => bulk.archive(ids)}>
+            <IconButton label="Archive (E)" onClick={() => bulk.archive(ids)}>
               <Archive />
-            </BarButton>
+            </IconButton>
           ) : (
-            <BarButton label="Move to inbox" onClick={() => bulk.moveToInbox(ids)}>
+            <IconButton label="Move to inbox" onClick={() => bulk.moveToInbox(ids)}>
               <InboxIcon />
-            </BarButton>
+            </IconButton>
           )}
-          <BarButton label="Delete (#)" onClick={() => bulk.trash(ids)}>
+          <IconButton label="Delete (#)" onClick={() => bulk.trash(ids)}>
             <Trash2 />
-          </BarButton>
+          </IconButton>
         </>
       )}
       {view !== "DRAFT" && (
         <>
           {anyUnread ? (
-            <BarButton label="Mark as read (Shift+I)" onClick={() => bulk.setUnread(ids, false)}>
+            <IconButton label="Mark as read (Shift+I)" onClick={() => bulk.setUnread(ids, false)}>
               <MailOpen />
-            </BarButton>
+            </IconButton>
           ) : (
-            <BarButton label="Mark as unread (Shift+U)" onClick={() => bulk.setUnread(ids, true)}>
+            <IconButton label="Mark as unread (Shift+U)" onClick={() => bulk.setUnread(ids, true)}>
               <Mail />
-            </BarButton>
+            </IconButton>
           )}
-          <BarButton label={allStarred ? "Remove star (S)" : "Star (S)"} onClick={() => bulk.setStarred(ids, !allStarred)}>
+          <IconButton label={allStarred ? "Remove star (S)" : "Star (S)"} onClick={() => bulk.setStarred(ids, !allStarred)}>
             {allStarred ? <StarOff /> : <Star />}
-          </BarButton>
+          </IconButton>
           <DropdownMenu>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon-sm" aria-label="Labels">
-                    <Tag />
-                  </Button>
-                </DropdownMenuTrigger>
-              </TooltipTrigger>
-              <TooltipContent>Labels</TooltipContent>
-            </Tooltip>
+            <DropdownMenuTrigger asChild>
+              <IconButton label="Labels">
+                <Tag />
+              </IconButton>
+            </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="max-h-80 w-56 overflow-y-auto">
               <DropdownMenuLabel>Label {plural(ids.length, ids.some(threadOf) ? "conversation" : "message")}</DropdownMenuLabel>
               <DropdownMenuSeparator />
@@ -1961,9 +1920,11 @@ function BulkBar({ ids, list, view, userLabels, onSelectAll, bulk }: {
                     <LabelDot label={l} />
                     <span className="truncate">{l.name}</span>
                     {n > 0 && n < ids.length && (
-                      <span className="ml-auto pl-2 text-xs text-muted-foreground" title={`On ${n} of ${ids.length}`}>
-                        {n}/{ids.length}
-                      </span>
+                      <Tip label={`On ${n} of ${ids.length}`}>
+                        <span className="ml-auto pl-2 text-xs text-muted-foreground">
+                          {n}/{ids.length}
+                        </span>
+                      </Tip>
                     )}
                   </DropdownMenuCheckboxItem>
                 );
@@ -1972,23 +1933,10 @@ function BulkBar({ ids, list, view, userLabels, onSelectAll, bulk }: {
           </DropdownMenu>
         </>
       )}
-      <BarButton label="Clear selection (Esc)" onClick={() => onSelectAll(false)}>
+      <IconButton label="Clear selection (Esc)" onClick={() => onSelectAll(false)}>
         <X />
-      </BarButton>
+      </IconButton>
     </header>
-  );
-}
-
-function BarButton({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button variant="ghost" size="icon-sm" onClick={onClick} aria-label={label}>
-          {children}
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
-    </Tooltip>
   );
 }
 
@@ -2006,12 +1954,12 @@ function NavItem({ name, icon, active, collapsed, count = 0, quiet, trailing, on
   onClick: () => void;
 }) {
   const button = (
-    <button
+    <ItemButton
       onClick={onClick}
       aria-current={active ? "page" : undefined}
       aria-label={count > 0 ? `${name}, ${count} unread` : collapsed ? name : undefined}
       className={cn(
-        "flex w-full items-center gap-3 rounded-md px-2 py-1.5 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+        "flex w-full items-center gap-3 rounded-md px-2 py-1.5",
         active
           ? "bg-primary/12 font-medium text-foreground [&_svg]:text-primary"
           : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
@@ -2024,27 +1972,12 @@ function NavItem({ name, icon, active, collapsed, count = 0, quiet, trailing, on
       {!collapsed && <span className="min-w-0 flex-1 truncate text-left">{name}</span>}
       {!collapsed && count > 0 && <span className="shrink-0 text-xs tabular-nums">{count > 999 ? "999+" : count}</span>}
       {collapsed && count > 0 && !quiet && <span className="absolute top-1 right-1 size-2 rounded-full bg-primary" />}
-    </button>
+    </ItemButton>
   );
-  if (!collapsed) return button;
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>{button}</TooltipTrigger>
-      <TooltipContent side="right">{count > 0 ? `${name} (${count} unread)` : name}</TooltipContent>
-    </Tooltip>
-  );
-}
-
-/** Stands in for a label's name while the sidebar is collapsed. */
-function LabelInitial({ label }: { label: Label }) {
-  return (
-    <span
-      aria-hidden="true"
-      className="flex size-5 items-center justify-center rounded border border-foreground/10 text-[11px] font-medium"
-      style={{ background: label.background || "var(--muted)", color: label.textColor || "var(--foreground)" }}
-    >
-      {label.name.slice(0, 1).toUpperCase()}
-    </span>
+    <Tip label={collapsed && (count > 0 ? `${name} (${count} unread)` : name)} side="right">
+      {button}
+    </Tip>
   );
 }
 
@@ -2058,14 +1991,11 @@ function SyncIndicator({ sync }: { sync: SyncStatus | null }) {
   }
   if (sync?.state === "error") {
     return (
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span className="flex shrink-0 items-center gap-1 text-xs text-destructive">
-            <AlertCircle className="size-3.5" /> Sync failed
-          </span>
-        </TooltipTrigger>
-        <TooltipContent className="max-w-80">{sync.error}</TooltipContent>
-      </Tooltip>
+      <Tip label={sync.error} className="max-w-80">
+        <span className="flex shrink-0 items-center gap-1 text-xs text-destructive">
+          <AlertCircle className="size-3.5" /> Sync failed
+        </span>
+      </Tip>
     );
   }
   return null;
@@ -2151,11 +2081,10 @@ function MessageRow({
               }}
               aria-label={`Select message from ${msg.fromName}`}
             />
-            <button
+            <ItemButton
               onClick={onClick}
               onDoubleClick={onDoubleClick}
-              title={onDoubleClick ? "Double-click to edit" : undefined}
-              className={cn("flex min-w-0 flex-1 flex-col gap-0.5 pr-4 text-left", compact ? "py-1.5" : "py-3")}
+              className={cn("flex min-w-0 flex-1 flex-col gap-0.5 pr-4", compact ? "py-1.5" : "py-3")}
             >
               <div className="flex w-full items-center gap-2">
                 {msg.unread && <span className="size-2 shrink-0 rounded-full bg-primary" role="img" aria-label="Unread" />}
@@ -2173,13 +2102,12 @@ function MessageRow({
                   )}
                 </span>
                 {size > 1 && (
-                  <span
-                    className="shrink-0 rounded bg-muted px-1 text-[11px] leading-4 text-muted-foreground tabular-nums"
-                    title={`${size} messages`}
-                  >
-                    {size}
-                    <span className="sr-only"> messages</span>
-                  </span>
+                  <Tip label={`${size} messages`}>
+                    <Badge className="h-4 rounded border-0 bg-muted px-1 text-[11px] font-normal text-muted-foreground tabular-nums">
+                      {size}
+                      <span className="sr-only"> messages</span>
+                    </Badge>
+                  </Tip>
                 )}
                 {msg.starred && <Star className="size-3.5 shrink-0 fill-yellow-400 text-yellow-400" aria-label="Starred" />}
                 <span className="shrink-0 text-xs text-muted-foreground">{formatMailDate(msg.date)}</span>
@@ -2189,19 +2117,12 @@ function MessageRow({
                   <Highlight text={msg.subject || "(no subject)"} terms={terms} />
                 </span>
                 {chips.slice(0, 2).map((l) => (
-                  <span
-                    key={l.id}
-                    title={l.name}
-                    className="max-w-24 shrink-0 truncate rounded px-1.5 text-[11px] leading-4"
-                    style={{ background: l.background || "var(--muted)", color: l.textColor || "var(--muted-foreground)" }}
-                  >
-                    {l.name.slice(l.name.lastIndexOf("/") + 1)}
-                  </span>
+                  <LabelBadge key={l.id} label={l} short className="max-w-24 py-0 text-[11px] leading-4" />
                 ))}
                 {chips.length > 2 && (
-                  <span className="shrink-0 text-[11px] text-muted-foreground" title={chips.map((l) => l.name).join(", ")}>
-                    +{chips.length - 2}
-                  </span>
+                  <Tip label={chips.map((l) => l.name).join(", ")}>
+                    <span className="shrink-0 text-[11px] text-muted-foreground">+{chips.length - 2}</span>
+                  </Tip>
                 )}
               </div>
               {!compact && (
@@ -2215,7 +2136,7 @@ function MessageRow({
                   <span>{note}</span>
                 </div>
               )}
-            </button>
+            </ItemButton>
             <div
               className={cn(
                 "absolute right-2 hidden rounded-md bg-popover p-0.5 shadow-sm ring-1 ring-foreground/10 group-hover:flex group-has-[:focus-visible]:flex",
@@ -2223,9 +2144,16 @@ function MessageRow({
               )}
             >
               {draft ? (
-                <RowButton label="Discard draft" onClick={() => bulk.discardDrafts(ids)}>
-                  <Trash2 />
-                </RowButton>
+                <>
+                  {onDoubleClick && (
+                    <RowButton label="Edit draft" tip="Edit draft (or double-click)" onClick={onDoubleClick}>
+                      <PenSquare />
+                    </RowButton>
+                  )}
+                  <RowButton label="Discard draft" onClick={() => bulk.discardDrafts(ids)}>
+                    <Trash2 />
+                  </RowButton>
+                </>
               ) : (
                 <>
                   {has("TRASH") ? (
@@ -2278,12 +2206,8 @@ function RowMenu({ render }: { render: () => React.ReactNode }) {
   return <>{render()}</>;
 }
 
-function RowButton({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <Button variant="ghost" size="icon-xs" onClick={onClick} aria-label={label} title={label}>
-      {children}
-    </Button>
-  );
+function RowButton(props: Omit<React.ComponentProps<typeof IconButton>, "size">) {
+  return <IconButton size="icon-xs" {...props} />;
 }
 
 function ListSkeleton() {

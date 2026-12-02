@@ -37,10 +37,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { ItemButton } from "@/components/ui/item-button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { ErrorBox } from "@/components/error-box";
+import { LabelBadge, LabelDot } from "@/components/mail-label";
+import { IconButton, Tip } from "@/components/tip";
 import { EmailFrame } from "@/components/email-frame";
 import { SummaryCard } from "@/components/ai";
 import type { ComposeMode } from "@/components/compose-dialog";
@@ -185,9 +188,9 @@ export function MessageView({ id, openIds, userLabels, actions, handle, onBack }
   }, [load, thread, attempt]);
 
   const back = onBack && (
-    <ToolButton label="Back to list (Esc)" onClick={onBack}>
+    <IconButton label="Back to list (Esc)" onClick={onBack}>
       <ArrowLeft />
-    </ToolButton>
+    </IconButton>
   );
 
   if (!items) {
@@ -195,7 +198,7 @@ export function MessageView({ id, openIds, userLabels, actions, handle, onBack }
       <div className="space-y-4 p-4">
         {back}
         {error ? (
-          <LoadError text={error} onRetry={() => setAttempt((n) => n + 1)} />
+          <ErrorBox text={error} onRetry={() => setAttempt((n) => n + 1)} />
         ) : (
           <>
             <Skeleton className="h-7 w-2/3" />
@@ -322,82 +325,77 @@ export function MessageView({ id, openIds, userLabels, actions, handle, onBack }
           <span className="hidden truncate text-xs text-muted-foreground xl:inline">
             or press Enter, or double-click it in the list
           </span>
-          <ToolButton label="Discard draft (#)" onClick={() => actions.discardDraft(target.id)}>
+          <IconButton label="Discard draft (#)" onClick={() => actions.discardDraft(target.id)}>
             <Trash2 />
-          </ToolButton>
+          </IconButton>
           <span className="ml-auto rounded bg-destructive/15 px-1.5 py-0.5 text-xs font-medium text-destructive">Draft</span>
         </div>
       ) : (
         <div className="flex h-12 shrink-0 items-center gap-0.5 border-b px-3">
           {back}
-          <ToolButton label="Reply (R)" onClick={() => actions.compose("reply", target.id)}>
+          <IconButton label="Reply (R)" onClick={() => actions.compose("reply", target.id)}>
             <Reply />
-          </ToolButton>
-          <ToolButton label="Reply all (A)" onClick={() => actions.compose("replyAll", target.id)}>
+          </IconButton>
+          <IconButton label="Reply all (A)" onClick={() => actions.compose("replyAll", target.id)}>
             <ReplyAll />
-          </ToolButton>
-          <ToolButton label="Forward (F)" onClick={() => actions.compose("forward", target.id)}>
+          </IconButton>
+          <IconButton label="Forward (F)" onClick={() => actions.compose("forward", target.id)}>
             <Forward />
-          </ToolButton>
+          </IconButton>
           <Separator orientation="vertical" className="mx-1 h-5! self-center!" />
-          <ToolButton label="Summarize with AI (Shift+S)" onClick={() => summarize(target.id)}>
+          <IconButton label="Summarize with AI (Shift+S)" onClick={() => summarize(target.id)}>
             <Sparkles className={cn(summaryFor && "text-primary")} />
-          </ToolButton>
-          <ToolButton label="Draft a reply with AI (Shift+R)" onClick={() => actions.aiReply(target.id)}>
+          </IconButton>
+          <IconButton label="Draft a reply with AI (Shift+R)" onClick={() => actions.aiReply(target.id)}>
             <span className="relative">
               <Reply />
               <Sparkles className="absolute -top-1.5 -right-1.5 size-2.5!" />
             </span>
-          </ToolButton>
+          </IconButton>
           <Separator orientation="vertical" className="mx-1 h-5! self-center!" />
           {inTrash ? (
-            <ToolButton label={`Restore ${all}from trash`} onClick={() => actions.restore(id)}>
+            <IconButton label={`Restore ${all}from trash`} onClick={() => actions.restore(id)}>
               <Undo2 />
-            </ToolButton>
+            </IconButton>
           ) : (
             <>
               {inSpam ? null : inInbox ? (
-                <ToolButton label={`Archive ${all}(E)`} onClick={() => actions.archive(id)}>
+                <IconButton label={`Archive ${all}(E)`} onClick={() => actions.archive(id)}>
                   <Archive />
-                </ToolButton>
+                </IconButton>
               ) : (
-                <ToolButton label={`Move ${all}to inbox`} onClick={() => actions.moveToInbox(id)}>
+                <IconButton label={`Move ${all}to inbox`} onClick={() => actions.moveToInbox(id)}>
                   <InboxIcon />
-                </ToolButton>
+                </IconButton>
               )}
-              <ToolButton label={`Delete ${all}(#)`} onClick={() => actions.trash(id)}>
+              <IconButton label={`Delete ${all}(#)`} onClick={() => actions.trash(id)}>
                 <Trash2 />
-              </ToolButton>
+              </IconButton>
               {inSpam ? (
-                <ToolButton label="Not spam" onClick={() => actions.notSpam(id)}>
+                <IconButton label="Not spam" onClick={() => actions.notSpam(id)}>
                   <ShieldCheck />
-                </ToolButton>
+                </IconButton>
               ) : (
                 received.length > 0 && (
-                  <ToolButton label="Report spam (!)" onClick={() => actions.spam(id)}>
+                  <IconButton label="Report spam (!)" onClick={() => actions.spam(id)}>
                     <ShieldAlert />
-                  </ToolButton>
+                  </IconButton>
                 )
               )}
             </>
           )}
-          <ToolButton label="Mark as unread (Shift+U)" onClick={() => actions.markUnread(id)}>
+          <IconButton label="Mark as unread (Shift+U)" onClick={() => actions.markUnread(id)}>
             <Mail />
-          </ToolButton>
-          <ToolButton label={starred ? "Unstar (S)" : "Star (S)"} onClick={toggleStar}>
+          </IconButton>
+          <IconButton label={starred ? "Unstar (S)" : "Star (S)"} onClick={toggleStar}>
             <Star className={cn(starred && "fill-yellow-400 text-yellow-400")} />
-          </ToolButton>
+          </IconButton>
           <DropdownMenu>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon-sm" aria-label="Labels">
-                    <Tag />
-                  </Button>
-                </DropdownMenuTrigger>
-              </TooltipTrigger>
-              <TooltipContent>Labels</TooltipContent>
-            </Tooltip>
+            <DropdownMenuTrigger asChild>
+              <IconButton label="Labels">
+                <Tag />
+              </IconButton>
+            </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="max-h-80 w-56 overflow-y-auto">
               <DropdownMenuLabel>Labels</DropdownMenuLabel>
               <DropdownMenuSeparator />
@@ -434,16 +432,7 @@ export function MessageView({ id, openIds, userLabels, actions, handle, onBack }
             {applied.length > 0 && (
               <div className="flex flex-wrap gap-1">
                 {applied.map((l) => (
-                  <span
-                    key={l.id}
-                    className="rounded px-1.5 py-0.5 text-xs"
-                    style={{
-                      background: l.background || "var(--muted)",
-                      color: l.textColor || "var(--muted-foreground)",
-                    }}
-                  >
-                    {l.name}
-                  </span>
+                  <LabelBadge key={l.id} label={l} />
                 ))}
               </div>
             )}
@@ -454,14 +443,13 @@ export function MessageView({ id, openIds, userLabels, actions, handle, onBack }
               if (folded && i > 0 && i <= folded) {
                 return (
                   i === 1 && (
-                    <button
+                    <ItemButton
                       key="folded"
-                      type="button"
-                      className="w-full px-3 py-2 text-left text-sm text-primary outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                      className="w-full px-3 py-2 text-primary hover:bg-accent"
                       onClick={() => setShowAll(true)}
                     >
                       Show {folded} more messages
-                    </button>
+                    </ItemButton>
                   )
                 );
               }
@@ -483,17 +471,6 @@ export function MessageView({ id, openIds, userLabels, actions, handle, onBack }
           </div>
         </div>
       </ScrollArea>
-    </div>
-  );
-}
-
-function LoadError({ text, onRetry }: { text: string; onRetry: () => void }) {
-  return (
-    <div role="alert" className="flex items-center gap-3 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
-      <span className="min-w-0 flex-1 wrap-anywhere">{text}</span>
-      <Button size="sm" variant="outline" onClick={onRetry}>
-        Retry
-      </Button>
     </div>
   );
 }
@@ -569,11 +546,10 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
 
   if (!expanded) {
     return (
-      <button
-        type="button"
+      <ItemButton
         aria-expanded={false}
         onClick={onToggle}
-        className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        className="flex w-full items-center gap-3 px-3 py-2 hover:bg-accent/50"
       >
         <Avatar size="sm">
           <AvatarFallback>{initials(name)}</AvatarFallback>
@@ -585,7 +561,7 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
         <span className="min-w-0 flex-1 truncate text-muted-foreground">{item.snippet}</span>
         {item.starred && <Star className="size-3.5 shrink-0 fill-yellow-400 text-yellow-400" aria-label="Starred" />}
         <span className="shrink-0 text-xs text-muted-foreground">{formatMailDate(date)}</span>
-      </button>
+      </ItemButton>
     );
   }
 
@@ -617,46 +593,40 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
         {single ? (
           <div className="flex min-w-0 flex-1 items-start gap-3">{header}</div>
         ) : (
-          <button
-            type="button"
-            aria-expanded
-            onClick={onToggle}
-            title="Close this message"
-            className="flex min-w-0 flex-1 items-start gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
+          <ItemButton aria-expanded onClick={onToggle} className="flex min-w-0 flex-1 items-start gap-3 rounded-md">
             {header}
-          </button>
+          </ItemButton>
         )}
         <div className="flex shrink-0 items-center gap-0.5">
           <span className="mr-1 text-xs text-muted-foreground">{date > 0 && new Date(date).toLocaleString()}</span>
           {resolvedTheme === "dark" && (
-            <ToolButton label={dark ? "Show in original colors" : "Show in dark colors"} onClick={() => setDarkChoice(!dark)}>
+            <IconButton label={dark ? "Show in original colors" : "Show in dark colors"} onClick={() => setDarkChoice(!dark)}>
               {dark ? <Sun /> : <Moon />}
-            </ToolButton>
+            </IconButton>
           )}
           {!single &&
             (draft ? (
               <>
-                <ToolButton label="Edit draft" onClick={() => actions.editDraft(id)}>
+                <IconButton label="Edit draft" onClick={() => actions.editDraft(id)}>
                   <PenSquare />
-                </ToolButton>
-                <ToolButton label="Discard draft" onClick={() => actions.discardDraft(id)}>
+                </IconButton>
+                <IconButton label="Discard draft" onClick={() => actions.discardDraft(id)}>
                   <Trash2 />
-                </ToolButton>
+                </IconButton>
               </>
             ) : (
               <>
-                <ToolButton label={item.starred ? "Unstar this message" : "Star this message"} onClick={onStar}>
+                <IconButton label={item.starred ? "Unstar this message" : "Star this message"} onClick={onStar}>
                   <Star className={cn(item.starred && "fill-yellow-400 text-yellow-400")} />
-                </ToolButton>
-                <ToolButton label="Reply to this message" onClick={() => actions.compose("reply", id)}>
+                </IconButton>
+                <IconButton label="Reply to this message" onClick={() => actions.compose("reply", id)}>
                   <Reply />
-                </ToolButton>
+                </IconButton>
                 <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="icon-sm" aria-label="More for this message" title="More for this message">
+                    <IconButton label="More for this message">
                       <MoreVertical />
-                    </Button>
+                    </IconButton>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="w-52" onCloseAutoFocus={(e) => e.preventDefault()}>
                     <DropdownMenuItem onSelect={() => actions.compose("replyAll", id)}>
@@ -694,7 +664,7 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
       {summary && <SummaryCard id={id} onClose={onCloseSummary} />}
 
       {error ? (
-        <LoadError text={error} onRetry={() => setAttempt((n) => n + 1)} />
+        <ErrorBox text={error} onRetry={() => setAttempt((n) => n + 1)} />
       ) : !msg ? (
         <Skeleton className="h-40 w-full" />
       ) : (
@@ -707,14 +677,15 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
                 Show images
               </Button>
               {!inSpam && sender && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  title={`Always show images from ${sender}`}
-                  onClick={() => setPrefs({ imageSenders: [...new Set([...getPrefs().imageSenders, sender])] })}
-                >
-                  Always from this sender
-                </Button>
+                <Tip label={`Always show images from ${sender}`}>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setPrefs({ imageSenders: [...new Set([...getPrefs().imageSenders, sender])] })}
+                  >
+                    Always from this sender
+                  </Button>
+                </Tip>
               )}
             </div>
           )}
@@ -722,23 +693,22 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
           {msg.attachments && msg.attachments.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {msg.attachments.map((a, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  onClick={() => saveAttachment(i, a.filename || "attachment")}
-                  disabled={saving.has(i)}
-                  title={`Save ${a.filename || "attachment"}…`}
-                  className="group flex items-center gap-2 rounded-md border px-3 py-2 text-left text-sm transition-colors hover:bg-accent disabled:opacity-60"
-                >
-                  <Paperclip className="size-4 text-muted-foreground" />
-                  <span className="max-w-56 truncate">{a.filename || "attachment"}</span>
-                  <span className="text-xs text-muted-foreground">{formatSize(a.size)}</span>
-                  {saving.has(i) ? (
-                    <Loader2 className="size-4 animate-spin text-muted-foreground" />
-                  ) : (
-                    <Download className="size-4 text-muted-foreground group-hover:text-foreground" />
-                  )}
-                </button>
+                <Tip key={i} label={`Save ${a.filename || "attachment"}…`}>
+                  <ItemButton
+                    onClick={() => saveAttachment(i, a.filename || "attachment")}
+                    disabled={saving.has(i)}
+                    className="group flex items-center gap-2 rounded-md border px-3 py-2 hover:bg-accent"
+                  >
+                    <Paperclip className="size-4 text-muted-foreground" />
+                    <span className="max-w-56 truncate">{a.filename || "attachment"}</span>
+                    <span className="text-xs text-muted-foreground">{formatSize(a.size)}</span>
+                    {saving.has(i) ? (
+                      <Loader2 className="size-4 animate-spin text-muted-foreground" />
+                    ) : (
+                      <Download className="size-4 text-muted-foreground group-hover:text-foreground" />
+                    )}
+                  </ItemButton>
+                </Tip>
               ))}
             </div>
           )}
@@ -763,25 +733,3 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
   );
 }
 
-export function LabelDot({ label }: { label: Label }) {
-  return (
-    <span
-      className="size-2.5 shrink-0 rounded-full border border-foreground/20"
-      style={{ background: label.background || "transparent" }}
-      aria-hidden="true"
-    />
-  );
-}
-
-function ToolButton({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button variant="ghost" size="icon-sm" onClick={onClick} aria-label={label}>
-          {children}
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
-    </Tooltip>
-  );
-}

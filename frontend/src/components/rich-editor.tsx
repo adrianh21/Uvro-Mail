@@ -13,8 +13,8 @@ import {
   TextQuote,
   Underline,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Separator } from "@/components/ui/separator";
+import { IconButton } from "@/components/tip";
 import { cn } from "@/lib/utils";
 import { promptDialog } from "@/components/app-dialogs";
 
@@ -100,12 +100,12 @@ function FormatBar({ editor }: { editor: Editor }) {
       <Fmt label="Italic (Ctrl+I)" active={s.italic} onClick={() => c().toggleItalic().run()}><Italic /></Fmt>
       <Fmt label="Underline (Ctrl+U)" active={s.underline} onClick={() => c().toggleUnderline().run()}><Underline /></Fmt>
       <Fmt label="Strikethrough" active={s.strike} onClick={() => c().toggleStrike().run()}><Strikethrough /></Fmt>
-      <span className="mx-1 h-4 w-px bg-border" />
+      <Separator orientation="vertical" className="mx-1 h-4! self-center!" />
       <Fmt label="Bulleted list" active={s.bullet} onClick={() => c().toggleBulletList().run()}><List /></Fmt>
       <Fmt label="Numbered list" active={s.ordered} onClick={() => c().toggleOrderedList().run()}><ListOrdered /></Fmt>
       <Fmt label="Quote" active={s.quote} onClick={() => c().toggleBlockquote().run()}><TextQuote /></Fmt>
       <Fmt label="Link" active={s.link} onClick={editLink}><LinkIcon /></Fmt>
-      <span className="mx-1 h-4 w-px bg-border" />
+      <Separator orientation="vertical" className="mx-1 h-4! self-center!" />
       <Fmt label="Clear formatting" active={false} onClick={() => c().unsetAllMarks().clearNodes().run()}>
         <RemoveFormatting />
       </Fmt>
@@ -120,23 +120,15 @@ function Fmt({ label, active, onClick, children }: {
   children: React.ReactNode;
 }) {
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label={label}
-          aria-pressed={active}
-          onMouseDown={(e) => e.preventDefault()} // keep the editor selection
-          onClick={onClick}
-          className={cn(active && "bg-accent text-accent-foreground")}
-        >
-          {children}
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
-    </Tooltip>
+    <IconButton
+      label={label}
+      aria-pressed={active}
+      onMouseDown={(e) => e.preventDefault()} // keep the editor selection
+      onClick={onClick}
+      className={cn(active && "bg-accent text-accent-foreground")}
+    >
+      {children}
+    </IconButton>
   );
 }
 

@@ -4,7 +4,10 @@ import { ChevronDown, ChevronUp, Loader2, Maximize2, Minimize2, Paperclip, Send,
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { ItemButton } from "@/components/ui/item-button";
+import { Chip } from "@/components/chip";
+import { ErrorBox } from "@/components/error-box";
+import { IconButton } from "@/components/tip";
 import { RichEditor, editorPlainText } from "@/components/rich-editor";
 import { RecipientInput } from "@/components/recipient-input";
 import { ComposeAssist } from "@/components/ai";
@@ -436,9 +439,8 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
       }}
     >
       <header className="flex h-10 shrink-0 items-center gap-0.5 rounded-t-xl bg-muted pr-1 pl-4">
-        <button
-          type="button"
-          className="flex h-full min-w-0 flex-1 items-center gap-3 text-left outline-none focus-visible:underline"
+        <ItemButton
+          className="flex h-full min-w-0 flex-1 items-center gap-3"
           aria-expanded={!minimized}
           onClick={() => setMinimized(!minimized)}
         >
@@ -446,18 +448,18 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
           <span className="shrink-0 text-xs text-muted-foreground" aria-live="polite">
             {status}
           </span>
-        </button>
-        <HeaderButton label={minimized ? "Restore" : "Minimize"} onClick={() => setMinimized(!minimized)}>
+        </ItemButton>
+        <IconButton label={minimized ? "Restore" : "Minimize"} onClick={() => setMinimized(!minimized)}>
           {minimized ? <ChevronUp /> : <ChevronDown />}
-        </HeaderButton>
+        </IconButton>
         {!minimized && (
-          <HeaderButton label={expanded ? "Smaller window" : "Larger window"} onClick={() => setExpanded(!expanded)}>
+          <IconButton label={expanded ? "Smaller window" : "Larger window"} onClick={() => setExpanded(!expanded)}>
             {expanded ? <Minimize2 /> : <Maximize2 />}
-          </HeaderButton>
+          </IconButton>
         )}
-        <HeaderButton label="Save and close (Esc)" onClick={() => void close()}>
+        <IconButton label="Save and close (Esc)" onClick={() => void close()}>
           <X />
-        </HeaderButton>
+        </IconButton>
       </header>
 
       {/* Kept mounted while minimized, so nothing typed is lost. */}
@@ -503,37 +505,30 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
         {d.attachments.length > 0 && (
           <div className="flex flex-wrap gap-2">
             {d.attachments.map((a, i) => (
-              <span key={i} className="flex items-center gap-2 rounded-md border px-2 py-1 text-sm">
+              <Chip key={i} name={a.filename} onRemove={() => removeAttachment(i)} className="gap-2 border py-1 pr-1">
                 <Paperclip className="size-3.5 text-muted-foreground" />
                 <span className="max-w-48 truncate">{a.filename}</span>
                 <span className="text-xs text-muted-foreground">{formatSize(attachmentSize(a))}</span>
-                <button
-                  className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-                  onClick={() => removeAttachment(i)}
-                  aria-label={`Remove ${a.filename}`}
-                >
-                  <X className="size-3.5" />
-                </button>
-              </span>
+              </Chip>
             ))}
           </div>
         )}
 
-        {error && <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
+        {error && <ErrorBox text={error} />}
 
         <div className="flex flex-wrap items-center gap-2">
           <Button onClick={send} disabled={sending}>
             {sending ? <Loader2 className="animate-spin" /> : <Send />}
             Send
           </Button>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon" onClick={() => fileRef.current?.click()} aria-label="Attach files">
-                <Paperclip />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Attach files (or drop them here)</TooltipContent>
-          </Tooltip>
+          <IconButton
+            size="icon"
+            label="Attach files"
+            tip="Attach files (or drop them here)"
+            onClick={() => fileRef.current?.click()}
+          >
+            <Paperclip />
+          </IconButton>
           <ComposeAssist
             editor={() => editorRef.current}
             to={[d.to, d.cc].filter(Boolean).join(", ")}
@@ -560,25 +555,12 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
           <span className="text-xs text-muted-foreground">
             {d.attachments.length > 0 && `${formatSize(totalSize)} of 25 MB · `}Ctrl+Enter to send
           </span>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon" className="ml-auto" onClick={discard} aria-label="Discard draft">
-                <Trash2 />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Discard draft</TooltipContent>
-          </Tooltip>
+          <IconButton size="icon" className="ml-auto" label="Discard draft" onClick={discard}>
+            <Trash2 />
+          </IconButton>
         </div>
       </div>
     </section>
-  );
-}
-
-function HeaderButton({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <Button type="button" variant="ghost" size="icon-sm" onClick={onClick} aria-label={label} title={label}>
-      {children}
-    </Button>
   );
 }
 

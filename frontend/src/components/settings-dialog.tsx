@@ -1,8 +1,13 @@
+import { useId } from "react";
 import { useTheme } from "next-themes";
 import { Sparkles, X } from "lucide-react";
+import { CheckboxField } from "@/components/checkbox-field";
+import { SectionHeading } from "@/components/section-heading";
+import { IconButton } from "@/components/tip";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { notifyError } from "@/lib/notify";
 import { setPrefs, UNDO_CHOICES, usePrefs } from "@/lib/prefs";
@@ -15,6 +20,7 @@ export function SettingsDialog({ open, onOpenChange, aiConfigured, onAISettings 
   onAISettings: () => void;
 }) {
   const prefs = usePrefs();
+  const signatureId = useId();
   const { theme = "system", setTheme } = useTheme();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -25,29 +31,25 @@ export function SettingsDialog({ open, onOpenChange, aiConfigured, onAISettings 
         </DialogHeader>
         <div className="-mx-4 min-h-0 flex-1 space-y-6 overflow-y-auto px-4 pb-1">
           <Section title="Appearance">
-            <Row label="Theme">
-              <Choice
-                label="Theme"
-                value={theme}
-                onChange={setTheme}
-                options={[["light", "Light"], ["dark", "Dark"], ["system", "System"]]}
-              />
-            </Row>
-            <Row label="Message list">
-              <Choice
-                label="Message list density"
-                value={prefs.density}
-                onChange={(v) => setPrefs({ density: v as typeof prefs.density })}
-                options={[["comfortable", "Comfortable"], ["compact", "Compact"]]}
-              />
-            </Row>
-            <Check
+            <Choice
+              label="Theme"
+              value={theme}
+              onChange={setTheme}
+              options={[["light", "Light"], ["dark", "Dark"], ["system", "System"]]}
+            />
+            <Choice
+              label="Message list"
+              value={prefs.density}
+              onChange={(v) => setPrefs({ density: v as typeof prefs.density })}
+              options={[["comfortable", "Comfortable"], ["compact", "Compact"]]}
+            />
+            <CheckboxField
               label="Group messages into conversations"
               hint="Replies are listed and read together with the message they answer."
               checked={prefs.conversations}
               onChange={(conversations) => setPrefs({ conversations })}
             />
-            <Check
+            <CheckboxField
               label="Dark emails in the dark theme"
               hint="Inverts email colors. You can switch it for a single message with the sun/moon button."
               checked={prefs.darkEmails}
@@ -56,7 +58,7 @@ export function SettingsDialog({ open, onOpenChange, aiConfigured, onAISettings 
           </Section>
 
           <Section title="Notifications">
-            <Check
+            <CheckboxField
               label="Notify me about new inbox mail"
               hint="Shows the sender and subject when Uvro Mail isn't the active window."
               checked={prefs.notifications}
@@ -74,23 +76,24 @@ export function SettingsDialog({ open, onOpenChange, aiConfigured, onAISettings 
           </Section>
 
           <Section title="Writing">
-            <Row label="Undo send">
-              <Choice
-                label="Undo send time"
-                value={String(prefs.undoSeconds)}
-                onChange={(v) => setPrefs({ undoSeconds: Number(v) })}
-                options={UNDO_CHOICES.map((n) => [String(n), `${n} seconds`])}
-              />
-            </Row>
-            <label className="block space-y-1.5">
-              <span>Signature</span>
+            <Choice
+              label="Undo send"
+              value={String(prefs.undoSeconds)}
+              onChange={(v) => setPrefs({ undoSeconds: Number(v) })}
+              options={UNDO_CHOICES.map((n) => [String(n), `${n} seconds`])}
+            />
+            <div className="space-y-1.5">
+              <Label htmlFor={signatureId} className="leading-5 font-normal">
+                Signature
+              </Label>
               <Textarea
+                id={signatureId}
                 rows={3}
                 value={prefs.signature}
                 placeholder="Added to new messages, replies and forwards"
                 onChange={(e) => setPrefs({ signature: e.target.value })}
               />
-            </label>
+            </div>
           </Section>
 
           <Section title="Images">
@@ -107,14 +110,13 @@ export function SettingsDialog({ open, onOpenChange, aiConfigured, onAISettings 
                   {prefs.imageSenders.map((s) => (
                     <li key={s} className="flex items-center gap-2 py-1 pr-1 pl-3">
                       <span className="min-w-0 flex-1 truncate">{s}</span>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={`Block images from ${s}`}
+                      <IconButton
+                        label={`Block images from ${s}`}
+                        tip="Block images"
                         onClick={() => setPrefs({ imageSenders: prefs.imageSenders.filter((x) => x !== s) })}
                       >
                         <X />
-                      </Button>
+                      </IconButton>
                     </li>
                   ))}
                 </ul>
@@ -136,18 +138,9 @@ export function SettingsDialog({ open, onOpenChange, aiConfigured, onAISettings 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="space-y-3">
-      <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{title}</h3>
+      <SectionHeading>{title}</SectionHeading>
       {children}
     </section>
-  );
-}
-
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex items-center justify-between gap-4">
-      <span>{label}</span>
-      {children}
-    </div>
   );
 }
 
@@ -157,35 +150,24 @@ function Choice({ label, value, onChange, options }: {
   onChange: (v: string) => void;
   options: [value: string, label: string][];
 }) {
+  const id = useId();
   return (
-    <select
-      aria-label={label}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      className="h-8 rounded-lg border border-input bg-popover px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
-    >
-      {options.map(([v, l]) => (
-        <option key={v} value={v}>
-          {l}
-        </option>
-      ))}
-    </select>
-  );
-}
-
-function Check({ label, hint, checked, onChange }: {
-  label: string;
-  hint: string;
-  checked: boolean;
-  onChange: (on: boolean) => void;
-}) {
-  return (
-    <label className="flex items-start gap-2">
-      <Checkbox className="mt-0.5" checked={checked} onCheckedChange={(v) => onChange(v === true)} />
-      <span>
+    <div className="flex items-center justify-between gap-4">
+      <Label htmlFor={id} className="leading-5 font-normal">
         {label}
-        <span className="block text-xs text-muted-foreground">{hint}</span>
-      </span>
-    </label>
+      </Label>
+      <Select value={value} onValueChange={onChange}>
+        <SelectTrigger id={id}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {options.map(([v, l]) => (
+            <SelectItem key={v} value={v}>
+              {l}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
   );
 }

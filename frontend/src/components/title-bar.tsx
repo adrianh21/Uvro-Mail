@@ -1,16 +1,17 @@
 import { useEffect, useState } from "react";
 import { System, Window } from "@wailsio/runtime";
 import { useTheme } from "next-themes";
-import { Check, Copy, Minus, Monitor, Moon, Square, Sun, X } from "lucide-react";
+import { Copy, Minus, Monitor, Moon, Square, Sun, X } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { IconButton } from "@/components/tip";
 import { Logo } from "@/components/logo";
 import { cn } from "@/lib/utils";
 
@@ -108,19 +109,20 @@ function WindowButton({ label, danger, onClick, children }: {
   children: React.ReactNode;
 }) {
   return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
+    <IconButton
+      label={label}
+      side="bottom"
       tabIndex={-1}
       onClick={onClick}
       className={cn(
-        "flex h-full w-11 items-center justify-center text-sidebar-foreground/80 transition-colors",
-        danger ? "hover:bg-[#c42b1c] hover:text-white" : "hover:bg-sidebar-accent hover:text-sidebar-foreground",
+        "h-full w-11 rounded-none border-0 text-sidebar-foreground/80",
+        danger
+          ? "hover:bg-[#c42b1c] hover:text-white dark:hover:bg-[#c42b1c]"
+          : "hover:bg-sidebar-accent hover:text-sidebar-foreground dark:hover:bg-sidebar-accent",
       )}
     >
       {children}
-    </button>
+    </IconButton>
   );
 }
 
@@ -130,29 +132,25 @@ function ThemeMenu() {
   const Icon = current.icon;
   return (
     <DropdownMenu>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              aria-label={`Theme: ${current.label}`}
-              className="mr-1 flex size-7 items-center justify-center rounded-md text-sidebar-foreground/80 transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground"
-            >
-              <Icon className="size-4" />
-            </button>
-          </DropdownMenuTrigger>
-        </TooltipTrigger>
-        <TooltipContent>Theme: {current.label}</TooltipContent>
-      </Tooltip>
+      <DropdownMenuTrigger asChild>
+        <IconButton
+          label={`Theme: ${current.label}`}
+          side="bottom"
+          className="mr-1 text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground dark:hover:bg-sidebar-accent"
+        >
+          <Icon />
+        </IconButton>
+      </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-40">
         <DropdownMenuLabel>Theme</DropdownMenuLabel>
         <DropdownMenuSeparator />
-        {THEMES.map(({ value, label, icon: ItemIcon }) => (
-          <DropdownMenuItem key={value} onSelect={() => setTheme(value)}>
-            <ItemIcon /> {label}
-            {theme === value && <Check className="ml-auto" />}
-          </DropdownMenuItem>
-        ))}
+        <DropdownMenuRadioGroup value={theme} onValueChange={setTheme}>
+          {THEMES.map(({ value, label, icon: ItemIcon }) => (
+            <DropdownMenuRadioItem key={value} value={value}>
+              <ItemIcon /> {label}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>
   );
