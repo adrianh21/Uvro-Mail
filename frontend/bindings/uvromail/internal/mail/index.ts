@@ -24,6 +24,8 @@ export type {
     MessageSummary,
     QueuedSend,
     SearchResult,
+    SecurityFinding,
+    SecurityReport,
     SendResult,
     Status,
     Summary,

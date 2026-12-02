@@ -6,6 +6,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorBox } from "@/components/error-box";
 import { SectionHeading } from "@/components/section-heading";
+import { SecurityFindings } from "@/components/security";
+import { useSecurityReport } from "@/lib/security";
 import { cn } from "@/lib/utils";
 import { errorMessage } from "@/lib/format";
 import { notifyError } from "@/lib/notify";
@@ -46,6 +48,7 @@ export function MessageDetailsDialog({ id, open, onOpenChange }: {
   const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);
+  const { report: security, error: securityError } = useSecurityReport(id, open);
 
   useEffect(() => {
     if (!open) return;
@@ -103,7 +106,7 @@ export function MessageDetailsDialog({ id, open, onOpenChange }: {
   if (info?.signedBy?.length) rows.push(["Signed by", info.signedBy.join(", ")]);
   if (info?.encrypted != null) {
     rows.push([
-      "Security",
+      "Encryption",
       <span className="inline-flex items-center gap-1.5">
         {info.encrypted ? (
           <>
@@ -135,7 +138,7 @@ export function MessageDetailsDialog({ id, open, onOpenChange }: {
       <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>Message details</DialogTitle>
-          <DialogDescription>Headers and the checks Gmail ran when the message arrived.</DialogDescription>
+          <DialogDescription>Security checks, headers and what Gmail verified when the message arrived.</DialogDescription>
         </DialogHeader>
         {error ? (
           <ErrorBox text={error} onRetry={() => setAttempt((n) => n + 1)} />
@@ -155,6 +158,17 @@ export function MessageDetailsDialog({ id, open, onOpenChange }: {
                 </div>
               ))}
             </dl>
+
+            <section className="space-y-2">
+              <SectionHeading>Security</SectionHeading>
+              {security ? (
+                <SecurityFindings report={security} />
+              ) : securityError ? (
+                <p className="text-sm text-muted-foreground">Couldn’t check this message: {errorMessage(securityError)}</p>
+              ) : (
+                <Skeleton className="h-16 w-full" />
+              )}
+            </section>
 
             <section className="space-y-2">
               <div className="flex items-center justify-between gap-2">
