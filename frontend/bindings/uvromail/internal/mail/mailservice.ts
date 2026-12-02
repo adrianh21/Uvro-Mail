@@ -142,6 +142,13 @@ export function GetMessage(id: string): $CancellablePromise<$models.MessageDetai
 }
 
 /**
+ * GetMessageInfo returns a message's headers and authentication results.
+ */
+export function GetMessageInfo(id: string): $CancellablePromise<$models.MessageInfo> {
+    return $Call.ByID(2269792405, id);
+}
+
+/**
  * GetMessageLabels returns the cached label ids of each message, so the UI can
  * refresh the open message and undo exactly what changed. Messages that aren't
  * cached are left out.
@@ -290,6 +297,14 @@ export function SaveAttachment(messageID: string, index: number): $CancellablePr
  */
 export function SaveDraft(d: $models.Draft): $CancellablePromise<string> {
     return $Call.ByID(194979330, d);
+}
+
+/**
+ * SaveOriginal writes the message exactly as Gmail has it (an .eml file)
+ * where the user chooses. It returns the path, or "" if cancelled.
+ */
+export function SaveOriginal(id: string): $CancellablePromise<string> {
+    return $Call.ByID(2600998540, id);
 }
 
 /**
