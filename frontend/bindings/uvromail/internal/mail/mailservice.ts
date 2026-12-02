@@ -41,6 +41,14 @@ export function Archive(ids: string[] | null): $CancellablePromise<void> {
 }
 
 /**
+ * CachedSecurityAI returns Claude's earlier assessment of a message, or nil
+ * if it hasn't been checked; it never calls the API.
+ */
+export function CachedSecurityAI(id: string): $CancellablePromise<$models.AISecurity | null> {
+    return $Call.ByID(3244251552, id);
+}
+
+/**
  * CancelSend stops a queued message. It fails if the message is already on
  * its way. The draft stays in Gmail.
  */
@@ -55,6 +63,15 @@ export function CancelSend(id: string): $CancellablePromise<void> {
  */
 export function CheckSecurity(id: string): $CancellablePromise<$models.SecurityReport> {
     return $Call.ByID(4056350932, id);
+}
+
+/**
+ * CheckSecurityAI asks Claude whether a message looks like phishing, a
+ * scam or malware, giving it the local checks' findings too. The result is
+ * cached; refresh asks again.
+ */
+export function CheckSecurityAI(id: string, refresh: boolean): $CancellablePromise<$models.AISecurity> {
+    return $Call.ByID(1460704690, id, refresh);
 }
 
 /**
