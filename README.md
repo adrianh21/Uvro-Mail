@@ -2,6 +2,31 @@
 
 A personal Gmail desktop client. Go backend + React/TypeScript frontend (shadcn/ui, Tailwind v4), built with Wails v3.
 
+## Install
+
+Download **Uvro-Mail-Setup.exe** from the [latest release](https://github.com/adrianh21/Uvro-Mail/releases/latest)
+and run it. It installs for your Windows account only (into `%LOCALAPPDATA%ProgramsUvro Mail`), so it doesn't
+need an administrator. The installer isn't code-signed, so Windows SmartScreen may warn the first time: choose
+**More info → Run anyway**.
+
+Installed copies check GitHub for a newer release shortly after starting and every 6 hours, download it in the
+background (verified against the release's `SHA256SUMS`), and offer **Restart** when it's ready. You can also
+check from **Settings → Updates**. Builds made with `wails3 build`/`wails3 dev` report version `dev` and don't
+update themselves.
+
+## Releasing
+
+Push a version tag and GitHub Actions ([release.yml](.github/workflows/release.yml)) builds the app and installer
+and publishes the release:
+
+```powershell
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+The version comes from the tag (`v1.2.3` → `1.2.3`). Release notes are generated from the merged pull requests
+and can be edited on GitHub afterwards.
+
 ## One-time Google setup
 
 1. In [Google Cloud Console](https://console.cloud.google.com/), create a project and enable the **Gmail API**.

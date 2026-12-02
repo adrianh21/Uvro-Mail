@@ -1,0 +1,105 @@
+# Builds Windows release files and publishes them as a GitHub release when a
+# version tag is pushed:
+#
+#   git tag v0.2.0
+#   git push origin v0.2.0
+#
+# The release gets:
+#   Uvro-Mail-Setup.exe          installer (per-user, no admin prompt)
+#   uvromail-windows-amd64.exe   the app itself; installed copies download
+#                                this to update themselves
+#   SHA256SUMS                   checksums the updater verifies downloads with
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version from tag
+        id: version
+        run: |
+          $v = "${{ github.ref_name }}".TrimStart("v")
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "Tag must look like v1.2.3, got ${{ github.ref_name }}" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install tools
+        run: |
+          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-alpha2.119
+          choco install nsis -y --no-progress
+          "C:\Program Files (x86)\NSIS" >> $env:GITHUB_PATH
+
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build app
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # Version, icon and manifest embedded in the .exe.
+          $info = Get-Content build/windows/info.json -Raw | ConvertFrom-Json
+          $info.fixed.file_version = $env:VERSION
+          $info.info."0000".ProductVersion = $env:VERSION
+          $info | ConvertTo-Json -Depth 5 | Set-Content build/windows/info.json
+          Push-Location build
+          wails3 generate syso -arch amd64 -icon windows/icon.ico -manifest windows/wails.exe.manifest -info windows/info.json -out ../wails_windows_amd64.syso
+          Pop-Location
+
+          $env:CGO_ENABLED = "0"
+          go build -tags production -trimpath -buildvcs=false `
+            -ldflags "-w -s -H windowsgui -X main.version=$env:VERSION" `
+            -o bin/uvromail.exe .
+
+      - name: Build installer
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        working-directory: build/windows/nsis
+        run: |
+          wails3 generate webview2bootstrapper -dir .
+          makensis -DWAILS_INSTALL_SCOPE=user -DREQUEST_EXECUTION_LEVEL=user `
+            "-DINFO_PRODUCTVERSION=$env:VERSION" `
+            "-DARG_WAILS_AMD64_BINARY=$env:GITHUB_WORKSPACE\bin\uvromail.exe" project.nsi
+
+      - name: Collect release files
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item bin/uvromail-amd64-installer.exe dist/Uvro-Mail-Setup.exe
+          Copy-Item bin/uvromail.exe dist/uvromail-windows-amd64.exe
+          Push-Location dist
+          Get-ChildItem -File | ForEach-Object {
+            "$((Get-FileHash $_.Name -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Set-Content -Encoding ascii SHA256SUMS
+          Get-Content SHA256SUMS
+          Pop-Location
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" dist/* `
+            --title "Uvro Mail ${{ steps.version.outputs.version }}" `
+            --generate-notes

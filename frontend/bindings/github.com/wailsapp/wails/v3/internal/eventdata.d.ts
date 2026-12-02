@@ -7,6 +7,9 @@ import type { Events } from "@wailsio/runtime";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import type * as desktop$0 from "../../../../../uvromail/internal/desktop/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import type * as mail$0 from "../../../../../uvromail/internal/mail/models.js";
 
 declare module "@wailsio/runtime" {
@@ -17,6 +20,7 @@ declare module "@wailsio/runtime" {
             "notification:open": string;
             "send:done": mail$0.SendResult;
             "sync:status": mail$0.SyncStatus;
+            "update:status": desktop$0.UpdateStatus;
         }
     }
 }
