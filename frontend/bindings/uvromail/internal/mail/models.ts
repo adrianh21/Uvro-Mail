@@ -208,6 +208,24 @@ export interface Label {
 }
 
 /**
+ * ListOptions picks the order of a view and narrows it down.
+ */
+export interface ListOptions {
+    /**
+     * Sort is "newest" (the default), "oldest" or "sender" (A to Z, then
+     * newest first).
+     */
+    "sort": string;
+
+    /**
+     * Filters keep only messages that match all of them: "unread",
+     * "starred" and "suspicious" (flagged by the security checks). In
+     * conversations, a thread matches when any of its messages does.
+     */
+    "filters": string[] | null;
+}
+
+/**
  * MessageDetail is a fully parsed message for the reading pane.
  */
 export interface MessageDetail {

@@ -216,8 +216,8 @@ export function GroupConversations(ids: string[] | null): $CancellablePromise<$m
  * ListConversations is ListMessages with one row per conversation: its newest
  * message in the view, with Thread set.
  */
-export function ListConversations(view: string, cursor: string, limit: number): $CancellablePromise<$models.InboxPage> {
-    return $Call.ByID(4226645482, view, cursor, limit);
+export function ListConversations(view: string, cursor: string, limit: number, opts: $models.ListOptions): $CancellablePromise<$models.InboxPage> {
+    return $Call.ByID(4226645482, view, cursor, limit, opts);
 }
 
 /**
@@ -231,10 +231,10 @@ export function ListLabels(): $CancellablePromise<$models.Label[] | null> {
  * ListMessages returns a page of messages in a view: a label id such as
  * "INBOX", "STARRED", "SENT", a user label id, or "ALL" for all mail.
  * Opening a view other than the inbox for the first time downloads its
- * recent messages in the background.
+ * recent messages in the background. opts sorts and filters the view.
  */
-export function ListMessages(view: string, cursor: string, limit: number): $CancellablePromise<$models.InboxPage> {
-    return $Call.ByID(3008545618, view, cursor, limit);
+export function ListMessages(view: string, cursor: string, limit: number, opts: $models.ListOptions): $CancellablePromise<$models.InboxPage> {
+    return $Call.ByID(3008545618, view, cursor, limit, opts);
 }
 
 /**
