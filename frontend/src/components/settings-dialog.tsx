@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { notifyError } from "@/lib/notify";
-import { setPrefs, UNDO_CHOICES, usePrefs } from "@/lib/prefs";
+import { type EmailColors, setPrefs, UNDO_CHOICES, usePrefs } from "@/lib/prefs";
 import { checkForUpdates, restartToUpdate, useUpdateStatus } from "@/lib/updates";
 import { MailService } from "../../bindings/uvromail/internal/mail";
 
@@ -50,12 +50,17 @@ export function SettingsDialog({ open, onOpenChange, aiConfigured, onAISettings 
               checked={prefs.conversations}
               onChange={(conversations) => setPrefs({ conversations })}
             />
-            <CheckboxField
-              label="Dark emails in the dark theme"
-              hint="Inverts email colors. You can switch it for a single message with the sun/moon button."
-              checked={prefs.darkEmails}
-              onChange={(darkEmails) => setPrefs({ darkEmails })}
-            />
+            <div className="space-y-1">
+              <Choice
+                label="Email colors"
+                value={prefs.emailColors}
+                onChange={(v) => setPrefs({ emailColors: v as EmailColors })}
+                options={[["original", "Original colors"], ["theme", "Match app theme"], ["dark", "Always dark"]]}
+              />
+              <p className="text-xs text-muted-foreground">
+                Dark colors invert the email. You can switch a single message with the sun/moon button.
+              </p>
+            </div>
           </Section>
 
           <Section title="Window">

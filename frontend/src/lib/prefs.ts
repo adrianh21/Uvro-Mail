@@ -1,9 +1,12 @@
 import { useSyncExternalStore } from "react";
 
+export type EmailColors = "original" | "theme" | "dark";
+
 export type Prefs = {
   density: "comfortable" | "compact";
   conversations: boolean; // one row per conversation
-  darkEmails: boolean; // show emails on a dark background in the dark theme
+  /** How emails are colored: as sent, dark when the app is, or always dark. */
+  emailColors: EmailColors;
   notifications: boolean;
   closeToTray: boolean; // closing the window keeps the app running in the tray
   undoSeconds: number;
@@ -18,7 +21,7 @@ export const UNDO_CHOICES = [5, 10, 20, 30];
 const DEFAULTS: Prefs = {
   density: "comfortable",
   conversations: true,
-  darkEmails: false,
+  emailColors: "original",
   notifications: true,
   closeToTray: false,
   undoSeconds: 10,
@@ -39,7 +42,7 @@ function load(): Prefs {
   return {
     density: raw.density === "compact" ? "compact" : "comfortable",
     conversations: bool(raw.conversations, DEFAULTS.conversations),
-    darkEmails: bool(raw.darkEmails, DEFAULTS.darkEmails),
+    emailColors: emailColors(raw),
     notifications: bool(raw.notifications, DEFAULTS.notifications),
     closeToTray: bool(raw.closeToTray, DEFAULTS.closeToTray),
     undoSeconds: UNDO_CHOICES.includes(raw.undoSeconds as number) ? raw.undoSeconds! : DEFAULTS.undoSeconds,
@@ -47,6 +50,12 @@ function load(): Prefs {
     imageSenders: strings(raw.imageSenders),
     collapsedLabels: strings(raw.collapsedLabels),
   };
+}
+
+// Older versions had a darkEmails checkbox: on meant "match the app theme".
+function emailColors(raw: Partial<Prefs> & { darkEmails?: unknown }): EmailColors {
+  if (raw.emailColors === "original" || raw.emailColors === "theme" || raw.emailColors === "dark") return raw.emailColors;
+  return raw.darkEmails === true ? "theme" : DEFAULTS.emailColors;
 }
 
 let prefs = load();
