@@ -661,7 +661,10 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
   const sender = fromEmail.toLowerCase();
   // Never automatic in spam, whoever it claims to be from.
   const allowRemote = showImages || (!inSpam && prefs.imageSenders.includes(sender));
-  const dark = resolvedTheme === "dark" && (darkChoice ?? prefs.darkEmails);
+  // The sun/moon button switches one message, wherever dark emails can show.
+  const canDarken = resolvedTheme === "dark" || prefs.emailColors === "dark";
+  const autoDark = prefs.emailColors === "dark" || (prefs.emailColors === "theme" && resolvedTheme === "dark");
+  const dark = canDarken && (darkChoice ?? autoDark);
 
   const header = (
     <>
@@ -693,7 +696,7 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
             )}
             <div className="flex shrink-0 items-center gap-0.5">
               <span className="mr-1 text-xs text-muted-foreground">{date > 0 && new Date(date).toLocaleString()}</span>
-              {resolvedTheme === "dark" && (
+              {canDarken && (
                 <IconButton label={dark ? "Show in original colors" : "Show in dark colors"} onClick={() => setDarkChoice(!dark)}>
                   {dark ? <Sun /> : <Moon />}
                 </IconButton>
