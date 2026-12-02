@@ -1,9 +1,19 @@
 import { useEffect, useId, useMemo, useRef, useState, type Ref } from "react";
+import { Copy, Pencil, X } from "lucide-react";
+import { toast } from "sonner";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
 import { Input } from "@/components/ui/input";
 import { Listbox, ListboxOption } from "@/components/ui/listbox";
 import { Chip } from "@/components/chip";
 import { Tip } from "@/components/tip";
 import { cn } from "@/lib/utils";
+import { notifyError } from "@/lib/notify";
 import { formatAddress, formatAddresses, isEmail, parseAddresses, unique } from "@/lib/addresses";
 import { MailService } from "../../bindings/uvromail/internal/mail";
 import type { Contact } from "../../bindings/uvromail/internal/mail/models";
@@ -86,6 +96,18 @@ export function RecipientInput({ label, value, text, onValue, onText, exclude, i
     ownRef.current?.focus();
   }
 
+  /** Turns a chip back into text, to fix a typo in it. */
+  function edit(index: number) {
+    const address = formatAddress(chips[index]);
+    onValue(formatAddresses(chips.filter((_, i) => i !== index)));
+    onText(text.trim() ? `${address}, ${text}` : address);
+    setTimeout(() => {
+      const el = ownRef.current;
+      el?.focus();
+      el?.setSelectionRange(address.length, address.length);
+    });
+  }
+
   function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.nativeEvent.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
     switch (e.key) {
@@ -146,17 +168,36 @@ export function RecipientInput({ label, value, text, onValue, onText, exclude, i
         }}
       >
         {chips.map((c, i) => (
-          <Chip
-            key={c.email}
-            name={c.name || c.email}
-            onRemove={() => remove(i)}
-            removeTabIndex={-1}
-            className="bg-primary/10 dark:bg-primary/20"
-          >
-            <Tip label={formatAddress(c)}>
-              <span className="truncate">{c.name || c.email}</span>
-            </Tip>
-          </Chip>
+          <ContextMenu key={c.email}>
+            <ContextMenuTrigger asChild>
+              <Chip
+                name={c.name || c.email}
+                onRemove={() => remove(i)}
+                removeTabIndex={-1}
+                className="bg-primary/10 data-[state=open]:bg-primary/20 dark:bg-primary/20 dark:data-[state=open]:bg-primary/30"
+              >
+                <Tip label={formatAddress(c)}>
+                  <span className="truncate">{c.name || c.email}</span>
+                </Tip>
+              </Chip>
+            </ContextMenuTrigger>
+            <ContextMenuContent className="w-48" onCloseAutoFocus={(e) => e.preventDefault()}>
+              <ContextMenuItem
+                onSelect={() =>
+                  navigator.clipboard.writeText(c.email).then(() => toast("Copied address"), (e) => notifyError(e))
+                }
+              >
+                <Copy /> Copy address
+              </ContextMenuItem>
+              <ContextMenuItem onSelect={() => edit(i)}>
+                <Pencil /> Edit
+              </ContextMenuItem>
+              <ContextMenuSeparator />
+              <ContextMenuItem onSelect={() => remove(i)}>
+                <X /> Remove
+              </ContextMenuItem>
+            </ContextMenuContent>
+          </ContextMenu>
         ))}
         <Input
           variant="plain"

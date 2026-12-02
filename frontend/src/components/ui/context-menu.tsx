@@ -20,8 +20,15 @@ function ContextMenuContent({ className, ...props }: React.ComponentProps<typeof
   )
 }
 
-function ContextMenuItem({ className, ...props }: React.ComponentProps<typeof ContextMenuPrimitive.Item>) {
-  return <ContextMenuPrimitive.Item className={cn(item, className)} {...props} />
+const destructive =
+  "data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 data-[variant=destructive]:*:[svg]:text-destructive"
+
+function ContextMenuItem({
+  className,
+  variant = "default",
+  ...props
+}: React.ComponentProps<typeof ContextMenuPrimitive.Item> & { variant?: "default" | "destructive" }) {
+  return <ContextMenuPrimitive.Item data-variant={variant} className={cn(item, destructive, className)} {...props} />
 }
 
 function ContextMenuCheckboxItem({

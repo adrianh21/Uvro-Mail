@@ -38,6 +38,7 @@ type fakeGmail struct {
 	getCalls    atomic.Int32
 	historyHits atomic.Int32
 	threadCalls atomic.Int32
+	modifyOnly  bool // token only has gmail.modify: permanent deletion is refused
 }
 
 func newFakeGmail() *fakeGmail {
@@ -238,6 +239,64 @@ func (f *fakeGmail) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == "labels":
 		writeJSON(w, &gmail.ListLabelsResponse{Labels: f.labels})
 
+	case strings.HasPrefix(path, "labels/"):
+		id := strings.TrimPrefix(path, "labels/")
+		i := slices.IndexFunc(f.labels, func(l *gmail.Label) bool { return l.Id == id })
+		if i < 0 && r.Method == http.MethodGet && id == strings.ToUpper(id) {
+			// System labels such as TRASH and SPAM always exist.
+			f.labels = append(f.labels, &gmail.Label{Id: id, Name: id, Type: "system"})
+			i = len(f.labels) - 1
+		}
+		if i < 0 {
+			gerror(w, http.StatusNotFound, "notFound")
+			return
+		}
+		l := f.labels[i]
+		switch r.Method {
+		case http.MethodGet:
+			out := *l
+			for _, m := range f.messages {
+				if slices.Contains(m.LabelIds, id) {
+					out.MessagesTotal++
+				}
+			}
+			writeJSON(w, &out)
+		case http.MethodPatch:
+			var raw map[string]json.RawMessage
+			json.NewDecoder(r.Body).Decode(&raw)
+			if v, ok := raw["name"]; ok {
+				json.Unmarshal(v, &l.Name)
+			}
+			if v, ok := raw["color"]; ok {
+				l.Color = nil
+				json.Unmarshal(v, &l.Color)
+			}
+			writeJSON(w, l)
+		case http.MethodDelete:
+			f.labels = slices.Delete(f.labels, i, i+1)
+			for _, m := range f.messages {
+				m.LabelIds = slices.DeleteFunc(m.LabelIds, func(x string) bool { return x == id })
+			}
+			w.WriteHeader(http.StatusNoContent)
+		}
+
+	case path == "messages/batchDelete" && r.Method == http.MethodPost:
+		if f.modifyOnly {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{
+				"code": 403, "message": "Request had insufficient authentication scopes.",
+				"errors": []map[string]string{{"reason": "insufficientPermissions"}},
+			}})
+			return
+		}
+		var req gmail.BatchDeleteMessagesRequest
+		json.NewDecoder(r.Body).Decode(&req)
+		for _, id := range req.Ids {
+			delete(f.messages, id)
+		}
+		w.WriteHeader(http.StatusNoContent)
+
 	case path == "messages/batchModify" && r.Method == http.MethodPost:
 		var req gmail.BatchModifyMessagesRequest
 		json.NewDecoder(r.Body).Decode(&req)
@@ -284,7 +343,10 @@ func (f *fakeGmail) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.lastQuery = q.Get("q")
 		var list []*gmail.Message
 		for _, m := range f.messages {
-			if l := q.Get("labelIds"); l == "" || slices.Contains(m.LabelIds, l) {
+			want := q["labelIds"]
+			if !slices.ContainsFunc(want, func(l string) bool { return !slices.Contains(m.LabelIds, l) }) &&
+				(q.Get("includeSpamTrash") == "true" || slices.Contains(want, "SPAM") || slices.Contains(want, "TRASH") ||
+					!slices.ContainsFunc(m.LabelIds, func(l string) bool { return l == "SPAM" || l == "TRASH" })) {
 				list = append(list, m)
 			}
 		}

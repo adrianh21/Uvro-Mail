@@ -81,6 +81,14 @@ export function CreateLabel(name: string): $CancellablePromise<$models.Label> {
 }
 
 /**
+ * DeleteLabel deletes a user label. Its messages stay in the mailbox; labels
+ * inside it are kept.
+ */
+export function DeleteLabel(id: string): $CancellablePromise<void> {
+    return $Call.ByID(209344477, id);
+}
+
+/**
  * DiscardDraft deletes a saved draft.
  */
 export function DiscardDraft(draftID: string): $CancellablePromise<void> {
@@ -93,6 +101,14 @@ export function DiscardDraft(draftID: string): $CancellablePromise<void> {
  */
 export function DiscardDraftMessages(messageIDs: string[] | null): $CancellablePromise<void> {
     return $Call.ByID(545774407, messageIDs);
+}
+
+/**
+ * EmptyMailbox permanently deletes every message in Trash or Spam. It can't
+ * be undone.
+ */
+export function EmptyMailbox(label: string): $CancellablePromise<number> {
+    return $Call.ByID(458974417, label);
 }
 
 /**
@@ -189,6 +205,22 @@ export function ListMessages(view: string, cursor: string, limit: number): $Canc
 }
 
 /**
+ * MailboxCount returns how many messages Gmail has in a label, such as TRASH
+ * or SPAM, including any that aren't cached.
+ */
+export function MailboxCount(label: string): $CancellablePromise<number> {
+    return $Call.ByID(527785701, label);
+}
+
+/**
+ * MarkAllRead marks every unread message in a view (a label id or "ALL") as
+ * read and returns their ids, so it can be undone with SetUnread.
+ */
+export function MarkAllRead(view: string): $CancellablePromise<string[] | null> {
+    return $Call.ByID(4075343422, view);
+}
+
+/**
  * ModifyLabels adds and removes labels on messages in Gmail, then updates
  * the local cache immediately (the next history sync confirms it).
  */
@@ -225,6 +257,14 @@ export function OpenDraft(messageID: string): $CancellablePromise<$models.Draft>
  */
 export function QueueSend(d: $models.Draft, delaySeconds: number): $CancellablePromise<$models.QueuedSend> {
     return $Call.ByID(1638267399, d, delaySeconds);
+}
+
+/**
+ * RenameLabel renames a user label. Labels inside it ("Old/Child") move
+ * along with it, as in Gmail.
+ */
+export function RenameLabel(id: string, name: string): $CancellablePromise<$models.Label> {
+    return $Call.ByID(4226115202, id, name);
 }
 
 /**
@@ -295,6 +335,14 @@ export function SendQueuedNow(id: string): $CancellablePromise<void> {
  */
 export function SetAIKey(key: string): $CancellablePromise<void> {
     return $Call.ByID(794312871, key);
+}
+
+/**
+ * SetLabelColor sets a user label's colors, which must come from Gmail's
+ * label palette. An empty background removes the color.
+ */
+export function SetLabelColor(id: string, background: string, text: string): $CancellablePromise<void> {
+    return $Call.ByID(984770743, id, background, text);
 }
 
 /**
