@@ -8,6 +8,7 @@ import { TitleBar } from "@/components/title-bar";
 import { AppDialogs, confirmDialog } from "@/components/app-dialogs";
 import { notifyError } from "@/lib/notify";
 import { useComposing, usePrefs } from "@/lib/prefs";
+import { watchUpdates } from "@/lib/updates";
 import { TrayService } from "../bindings/uvromail/internal/desktop";
 import { MailService } from "../bindings/uvromail/internal/mail";
 import type { Status } from "../bindings/uvromail/internal/mail/models";
@@ -22,6 +23,9 @@ export default function App() {
   useEffect(() => {
     TrayService.SetCloseToTray(closeToTray).catch(() => {});
   }, [closeToTray]);
+
+  // Downloaded updates are announced with a toast wherever the user is.
+  useEffect(watchUpdates, []);
 
   const recheck = useCallback(async () => {
     setStatus(await MailService.GetStatus());

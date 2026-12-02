@@ -1,6 +1,6 @@
 import { useId } from "react";
 import { useTheme } from "next-themes";
-import { Sparkles, X } from "lucide-react";
+import { Loader2, Sparkles, X } from "lucide-react";
 import { CheckboxField } from "@/components/checkbox-field";
 import { SectionHeading } from "@/components/section-heading";
 import { IconButton } from "@/components/tip";
@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { notifyError } from "@/lib/notify";
 import { setPrefs, UNDO_CHOICES, usePrefs } from "@/lib/prefs";
+import { checkForUpdates, restartToUpdate, useUpdateStatus } from "@/lib/updates";
 import { MailService } from "../../bindings/uvromail/internal/mail";
 
 export function SettingsDialog({ open, onOpenChange, aiConfigured, onAISettings }: {
@@ -133,6 +134,10 @@ export function SettingsDialog({ open, onOpenChange, aiConfigured, onAISettings 
             )}
           </Section>
 
+          <Section title="Updates">
+            <UpdatesSection />
+          </Section>
+
           <Section title="AI">
             <Button variant="outline" size="sm" onClick={onAISettings}>
               <Sparkles /> {aiConfigured ? "AI settings" : "Set up AI features"}
@@ -141,6 +146,59 @@ export function SettingsDialog({ open, onOpenChange, aiConfigured, onAISettings 
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function UpdatesSection() {
+  const s = useUpdateStatus();
+  if (!s) return null;
+  if (!s.enabled) {
+    return (
+      <p className="text-xs text-muted-foreground">
+        This is a development build ({s.version}), so it doesn’t update itself. Installed releases check GitHub for
+        new versions and download them in the background.
+      </p>
+    );
+  }
+  const busy = s.state === "checking" || s.state === "downloading";
+  let line: string;
+  switch (s.state) {
+    case "checking":
+      line = "Checking for updates…";
+      break;
+    case "downloading":
+      line = `Downloading version ${s.available}…`;
+      break;
+    case "ready":
+      line = `Version ${s.available} is ready. Restart Uvro Mail to start using it.`;
+      break;
+    case "up-to-date":
+      line = "You have the latest version.";
+      break;
+    case "error":
+      line = `Couldn’t update: ${s.error}`;
+      break;
+    default:
+      line = "Updates are checked for in the background and downloaded automatically.";
+  }
+  return (
+    <>
+      <div className="space-y-0.5">
+        <p>Version {s.version}</p>
+        <p className="text-xs text-muted-foreground" aria-live="polite">
+          {line}
+        </p>
+      </div>
+      {s.state === "ready" ? (
+        <Button size="sm" onClick={() => void restartToUpdate()}>
+          Restart to update
+        </Button>
+      ) : (
+        <Button variant="outline" size="sm" disabled={busy} onClick={() => void checkForUpdates()}>
+          {busy && <Loader2 className="animate-spin" />} Check for updates
+        </Button>
+      )}
+    </>
   );
 }
 

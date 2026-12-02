@@ -18,14 +18,20 @@ var assets embed.FS
 //go:embed build/appicon.png
 var trayIcon []byte
 
+// version is set by release builds (-ldflags "-X main.version=1.2.3").
+// Local builds stay "dev" and don't update themselves.
+var version = "dev"
+
 func main() {
 	tray := desktop.NewTrayService(trayIcon)
+	updates := desktop.NewUpdateService(version, tray)
 	app := application.New(application.Options{
 		Name:        "Uvro Mail",
 		Description: "Personal Gmail client",
 		Services: []application.Service{
 			application.NewService(mail.NewService()),
 			application.NewService(tray),
+			application.NewService(updates),
 		},
 		// Starting the app again (say from the Start menu while it's in the
 		// tray) brings back the running one instead of opening a second
@@ -62,6 +68,7 @@ func main() {
 		URL:              "/",
 	})
 	desktop.Attach(tray, app, window)
+	desktop.StartUpdates(updates, app)
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
