@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import DOMPurify from "dompurify";
 import { Browser } from "@wailsio/runtime";
 import { cn } from "@/lib/utils";
@@ -10,7 +11,8 @@ import { cn } from "@/lib/utils";
  *     anything DOMPurify missed cannot execute.
  *  3. A Content-Security-Policy inside the frame blocks all network loads
  *     (tracking pixels, remote CSS/fonts) unless remote images are allowed.
- *  4. Link clicks are intercepted and opened in the system browser.
+ *  4. Link clicks are intercepted and opened in the system browser. Where a
+ *     link really goes is shown at the bottom while it's hovered or focused.
  *
  * allow-same-origin is set (without allow-scripts) only so the parent can
  * measure the content height and intercept clicks.
@@ -122,6 +124,7 @@ export function EmailFrame({ html, allowRemote, dark, hideQuote, onHasQuote, onR
   mailto.current = onMailto;
   const ref = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(200);
+  const [link, setLink] = useState<{ href: string; left: number; bottom: number } | null>(null);
 
   const { doc, remoteCount } = useMemo(() => {
     const { clean, remoteCount } = sanitize(html, allowRemote);
@@ -186,6 +189,26 @@ export function EmailFrame({ html, allowRemote, dark, hideQuote, onHasQuote, onR
         if (!iframe.dispatchEvent(copy)) e.preventDefault();
       });
 
+      // Show where a link goes, like a browser's status bar, at the bottom
+      // left of the visible part of the email.
+      const showLink = (e: Event) => {
+        const a = (e.target as Element | null)?.closest?.("a[href]");
+        const href = a?.getAttribute("href")?.trim() ?? "";
+        if (!/^(https?|mailto):/i.test(href)) return setLink(null);
+        const r = iframe.getBoundingClientRect();
+        setLink({
+          href,
+          left: Math.max(r.left, 0),
+          bottom: window.innerHeight - Math.min(r.bottom, window.innerHeight),
+        });
+      };
+      const hideLink = () => setLink(null);
+      d.addEventListener("mouseover", showLink);
+      d.addEventListener("focusin", showLink);
+      d.addEventListener("focusout", hideLink);
+      d.documentElement.addEventListener("mouseleave", hideLink);
+      d.addEventListener("scroll", hideLink, true);
+
       d.addEventListener("click", (e) => {
         const a = (e.target as Element | null)?.closest?.("a[href]");
         if (!a) return;
@@ -197,13 +220,19 @@ export function EmailFrame({ html, allowRemote, dark, hideQuote, onHasQuote, onR
     };
 
     iframe.addEventListener("load", onLoad);
+    // The app's own scrolling moves the email away from the pointer.
+    const hideLink = () => setLink(null);
+    window.addEventListener("scroll", hideLink, true);
     return () => {
       iframe.removeEventListener("load", onLoad);
+      window.removeEventListener("scroll", hideLink, true);
       observer?.disconnect();
+      setLink(null);
     };
   }, [doc]);
 
   return (
+    <>
     <iframe
       ref={ref}
       aria-label="Email content" // not title, which the browser shows on hover
@@ -212,5 +241,41 @@ export function EmailFrame({ html, allowRemote, dark, hideQuote, onHasQuote, onR
       style={{ height }}
       className={cn("w-full rounded-lg border bg-white", dark && "invert-[.9] hue-rotate-180")}
     />
+    {link && createPortal(<LinkStatus {...link} />, document.body)}
+    </>
+  );
+}
+
+/** Splits a link for display: the site in bold, the rest muted. */
+export function linkParts(href: string): { before: string; host: string; after: string } {
+  if (/^mailto:/i.test(href)) {
+    const address = decodeURIComponent(href.slice(7).split("?")[0] || "");
+    return { before: "Email ", host: address || "(no address)", after: "" };
+  }
+  try {
+    const u = new URL(href);
+    // URL gives the real (punycode) host, so look-alike letters show as xn--…
+    const start = href.toLowerCase().indexOf(u.host.toLowerCase());
+    const after = start >= 0 ? href.slice(start + u.host.length) : u.pathname + u.search + u.hash;
+    return { before: `${u.protocol}//${u.username ? `${u.username}@` : ""}`, host: u.host, after: after === "/" ? "" : after };
+  } catch {
+    return { before: "", host: "", after: href };
+  }
+}
+
+function LinkStatus({ href, left, bottom }: { href: string; left: number; bottom: number }) {
+  const { before, host, after } = linkParts(href);
+  return (
+    <div
+      role="status"
+      style={{ left, bottom }}
+      className="pointer-events-none fixed z-50 flex max-w-[min(40rem,calc(100vw-1rem))] rounded-tr-md border-t border-r bg-popover px-2 py-1 text-xs text-muted-foreground shadow-sm"
+    >
+      <span className="truncate">
+        {before}
+        <span className="font-semibold text-popover-foreground">{host}</span>
+        {after}
+      </span>
+    </div>
   );
 }
