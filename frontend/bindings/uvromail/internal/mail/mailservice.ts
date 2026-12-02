@@ -49,6 +49,15 @@ export function CancelSend(id: string): $CancellablePromise<void> {
 }
 
 /**
+ * CheckSecurity runs the local security checks on a message: sender
+ * verification, look-alike addresses, misleading links and risky
+ * attachments.
+ */
+export function CheckSecurity(id: string): $CancellablePromise<$models.SecurityReport> {
+    return $Call.ByID(4056350932, id);
+}
+
+/**
  * ClearAIKey removes the saved key, turning AI features off.
  */
 export function ClearAIKey(): $CancellablePromise<void> {

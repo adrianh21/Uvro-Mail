@@ -298,6 +298,42 @@ export interface SearchResult {
 }
 
 /**
+ * SecurityFinding is one thing the checks noticed about a message.
+ */
+export interface SecurityFinding {
+    /**
+     * Check is the area: "sender", "auth", "links" or "attachments".
+     */
+    "check": string;
+    "severity": string;
+    "title": string;
+    "detail": string;
+}
+
+/**
+ * SecurityReport is the result of the local security checks on a message.
+ * Nothing leaves the computer for them except, once per message, a request
+ * to Gmail for the message's headers.
+ */
+export interface SecurityReport {
+    /**
+     * Level is the overall verdict: "ok", "info", "warning" or "danger".
+     */
+    "level": string;
+    "findings": SecurityFinding[] | null;
+
+    /**
+     * Passed lists, in plain words, the checks that found nothing wrong.
+     */
+    "passed": string[] | null;
+
+    /**
+     * Skipped says why the message wasn't checked (e.g. you sent it).
+     */
+    "skipped"?: string;
+}
+
+/**
  * SendResult is pushed to the frontend as the "send:done" event.
  */
 export interface SendResult {
