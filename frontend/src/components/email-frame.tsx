@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import DOMPurify from "dompurify";
 import { Browser } from "@wailsio/runtime";
@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
  *  3. A Content-Security-Policy inside the frame blocks all network loads
  *     (tracking pixels, remote CSS/fonts) unless remote images are allowed.
  *  4. Link clicks are intercepted and opened in the system browser. Where a
- *     link really goes is shown at the bottom while it's hovered or focused.
+ *     link really goes is shown in a tooltip while it's hovered or focused.
  *
  * allow-same-origin is set (without allow-scripts) only so the parent can
  * measure the content height and intercept clicks.
@@ -124,7 +124,7 @@ export function EmailFrame({ html, allowRemote, dark, hideQuote, onHasQuote, onR
   mailto.current = onMailto;
   const ref = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(200);
-  const [link, setLink] = useState<{ href: string; left: number; bottom: number } | null>(null);
+  const [link, setLink] = useState<{ href: string; rect: LinkRect } | null>(null);
 
   const { doc, remoteCount } = useMemo(() => {
     const { clean, remoteCount } = sanitize(html, allowRemote);
@@ -147,6 +147,14 @@ export function EmailFrame({ html, allowRemote, dark, hideQuote, onHasQuote, onR
     const iframe = ref.current;
     if (!iframe) return;
     let observer: ResizeObserver | undefined;
+    // The link tooltip: the link it's for, and the pause before showing it.
+    let current: Element | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const hideLink = () => {
+      current = null;
+      clearTimeout(timer);
+      setLink(null);
+    };
 
     const onLoad = () => {
       const d = iframe.contentDocument;
@@ -189,20 +197,28 @@ export function EmailFrame({ html, allowRemote, dark, hideQuote, onHasQuote, onR
         if (!iframe.dispatchEvent(copy)) e.preventDefault();
       });
 
-      // Show where a link goes, like a browser's status bar, at the bottom
-      // left of the visible part of the email.
+      // Show where a link goes in a tooltip by the line of the link that's
+      // hovered (or the first, when focused with the keyboard).
       const showLink = (e: Event) => {
-        const a = (e.target as Element | null)?.closest?.("a[href]");
+        const a = (e.target as Element | null)?.closest?.("a[href]") ?? null;
         const href = a?.getAttribute("href")?.trim() ?? "";
-        if (!/^(https?|mailto):/i.test(href)) return setLink(null);
-        const r = iframe.getBoundingClientRect();
-        setLink({
-          href,
-          left: Math.max(r.left, 0),
-          bottom: window.innerHeight - Math.min(r.bottom, window.innerHeight),
-        });
+        if (!a || !/^(https?|mailto):/i.test(href)) return hideLink();
+        if (a === current) return;
+        current = a;
+        clearTimeout(timer);
+        const rects = [...a.getClientRects()];
+        const { clientX: x, clientY: y } = e as MouseEvent;
+        const line =
+          (e.type === "mouseover" && rects.find((r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)) ||
+          rects[0];
+        if (!line) return;
+        const f = iframe.getBoundingClientRect();
+        const dx = f.left + iframe.clientLeft;
+        const dy = f.top + iframe.clientTop;
+        const rect = { left: line.left + dx, right: line.right + dx, top: line.top + dy, bottom: line.bottom + dy };
+        // A short pause, like other tooltips, so sweeping across links is calm.
+        timer = setTimeout(() => setLink({ href, rect }), e.type === "focusin" ? 0 : 250);
       };
-      const hideLink = () => setLink(null);
       d.addEventListener("mouseover", showLink);
       d.addEventListener("focusin", showLink);
       d.addEventListener("focusout", hideLink);
@@ -221,13 +237,12 @@ export function EmailFrame({ html, allowRemote, dark, hideQuote, onHasQuote, onR
 
     iframe.addEventListener("load", onLoad);
     // The app's own scrolling moves the email away from the pointer.
-    const hideLink = () => setLink(null);
     window.addEventListener("scroll", hideLink, true);
     return () => {
       iframe.removeEventListener("load", onLoad);
       window.removeEventListener("scroll", hideLink, true);
       observer?.disconnect();
-      setLink(null);
+      hideLink();
     };
   }, [doc]);
 
@@ -241,7 +256,7 @@ export function EmailFrame({ html, allowRemote, dark, hideQuote, onHasQuote, onR
       style={{ height }}
       className={cn("w-full rounded-lg border bg-white", dark && "invert-[.9] hue-rotate-180")}
     />
-    {link && createPortal(<LinkStatus {...link} />, document.body)}
+    {link && createPortal(<LinkTip key={link.href + link.rect.top + link.rect.left} {...link} />, document.body)}
     </>
   );
 }
@@ -263,18 +278,38 @@ export function linkParts(href: string): { before: string; host: string; after: 
   }
 }
 
-function LinkStatus({ href, left, bottom }: { href: string; left: number; bottom: number }) {
+type LinkRect = { left: number; right: number; top: number; bottom: number };
+
+const GAP = 6; // between the link and the tooltip
+const MARGIN = 8; // from the window's edges
+
+/** The tooltip with a link's address: below the link, or above it when
+ * there's no room, kept inside the window. */
+function LinkTip({ href, rect }: { href: string; rect: LinkRect }) {
   const { before, host, after } = linkParts(href);
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    // offset sizes ignore the zoom-in animation's scaling.
+    const { offsetWidth: width, offsetHeight: height } = el;
+    let top = rect.bottom + GAP;
+    if (top + height > window.innerHeight - MARGIN) top = Math.max(rect.top - GAP - height, MARGIN);
+    const left = Math.min(Math.max(rect.left, MARGIN), window.innerWidth - width - MARGIN);
+    setPos({ left: Math.max(left, MARGIN), top });
+  }, [rect]);
   return (
     <div
-      role="status"
-      style={{ left, bottom }}
-      className="pointer-events-none fixed z-50 flex max-w-[min(40rem,calc(100vw-1rem))] rounded-tr-md border-t border-r bg-popover px-2 py-1 text-xs text-muted-foreground shadow-sm"
+      ref={ref}
+      role="tooltip"
+      style={{ left: pos?.left ?? 0, top: pos?.top ?? 0, visibility: pos ? "visible" : "hidden" }}
+      className="pointer-events-none fixed z-50 w-max max-w-[min(28rem,calc(100vw-1rem))] rounded-md border bg-popover px-3 py-1.5 text-xs text-popover-foreground shadow-md animate-in fade-in-0 zoom-in-95"
     >
-      <span className="truncate">
-        {before}
-        <span className="font-semibold text-popover-foreground">{host}</span>
-        {after}
+      <span className="line-clamp-3 break-all">
+        <span className="opacity-70">{before}</span>
+        <span className="font-semibold">{host}</span>
+        <span className="opacity-70">{after}</span>
       </span>
     </div>
   );
