@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	aopt "github.com/anthropics/anthropic-sdk-go/v2/option"
@@ -59,6 +60,9 @@ type MessageSummary struct {
 	// Thread is set when the row stands for a conversation; Unread, Starred
 	// and Labels are then the whole conversation's.
 	Thread *Thread `json:"thread"`
+	// Security is "danger" or "warning" when the security checks (or
+	// Claude) flagged the message, else "". For a conversation, the worst.
+	Security string `json:"security"`
 }
 
 // InboxPage is a page of messages plus the cursor for the next page.
@@ -80,6 +84,9 @@ type MailService struct {
 	syncDone chan struct{}
 	trigger  chan struct{}
 	outbox   outbox
+
+	autoSecurityAI atomic.Bool // ask Claude about suspicious new mail
+	scanMu         sync.Mutex  // one security scan of new mail at a time
 
 	notifier     notifier // nil when notifications are unavailable
 	stopNotifier func() error
@@ -251,8 +258,12 @@ func (m *MailService) connect(ctx context.Context, cfg *oauth2.Config, tok *oaut
 	s := newSyncer(gm, m.store, emit[SyncStatus](EventSyncStatus), func() {
 		emit[int64](EventMailChanged)(time.Now().UnixMilli())
 	})
-	s.onNew = emit[[]MessageSummary](EventNewMail)
 	loopCtx, cancel := context.WithCancel(context.Background())
+	notify := emit[[]MessageSummary](EventNewMail)
+	s.onNew = func(msgs []MessageSummary) {
+		notify(msgs)
+		go m.scanNewMail(loopCtx, msgs)
+	}
 	done := make(chan struct{})
 	trigger := make(chan struct{}, 1)
 

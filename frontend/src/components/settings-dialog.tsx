@@ -147,6 +147,15 @@ export function SettingsDialog({ open, onOpenChange, aiConfigured, onAISettings 
             <Button variant="outline" size="sm" onClick={onAISettings}>
               <Sparkles /> {aiConfigured ? "AI settings" : "Set up AI features"}
             </Button>
+            <CheckboxField
+              label="Check suspicious new mail with AI"
+              hint={
+                (aiConfigured ? "" : "Needs AI features set up. ") +
+                "When the built-in checks flag a new inbox message, Claude reviews it too, and its verdict shows in the list and over the message. Each check uses your API key."
+              }
+              checked={prefs.autoAICheck}
+              onChange={(autoAICheck) => setPrefs({ autoAICheck })}
+            />
           </Section>
         </div>
       </DialogContent>

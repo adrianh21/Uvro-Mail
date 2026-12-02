@@ -94,7 +94,9 @@ func (m *MailService) CheckSecurity(ctx context.Context, id string) (SecurityRep
 	checkSender(&r, d, wroteTo, received, known)
 	checkLinks(&r, d.HTML)
 	checkAttachments(&r, d.Attachments)
-	return r.report(), nil
+	report := r.report()
+	m.noteLocalAlert(id, report.Level)
+	return report, nil
 }
 
 // messageAuth returns Gmail's authentication results for a message.

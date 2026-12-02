@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 )
@@ -133,6 +134,9 @@ func (m *MailService) CheckSecurityAI(ctx context.Context, id string, refresh bo
 	}
 	s.Truncated = truncated
 	m.cacheAI(securityAIKind, id, s)
+	// The list and an open message show the verdict.
+	m.setAlert(id, alertFromLevel(s.Verdict))
+	emit[int64](EventMailChanged)(time.Now().UnixMilli())
 	return s, nil
 }
 

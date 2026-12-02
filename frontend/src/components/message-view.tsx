@@ -58,7 +58,7 @@ import { IconButton, Tip } from "@/components/tip";
 import { EmailFrame } from "@/components/email-frame";
 import { MessageDetailsDialog } from "@/components/message-details-dialog";
 import { SecurityBanner } from "@/components/security";
-import { isAlarming, useSecurityReport } from "@/lib/security";
+import { isAlarming, useCachedSecurityAI, useSecurityReport } from "@/lib/security";
 import { SummaryCard } from "@/components/ai";
 import type { ComposeMode } from "@/components/compose-dialog";
 import { cn } from "@/lib/utils";
@@ -128,6 +128,7 @@ const stub = (id: string): MessageSummary => ({
   to: "",
   labels: [],
   thread: null,
+  security: "",
 });
 
 /**
@@ -561,6 +562,7 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
   const sent = has(item, "SENT");
   // Checked once the message is open; your own mail isn't.
   const { report: security } = useSecurityReport(id, expanded && !!msg && !draft && !sent);
+  const securityAI = useCachedSecurityAI(id, isAlarming(security));
   const name = msg?.fromName || item.fromName;
   const date = msg?.date || item.date;
   const fromEmail = msg?.fromEmail || item.fromEmail;
@@ -783,8 +785,8 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
         <Skeleton className="h-40 w-full" />
       ) : (
         <>
-          {security && isAlarming(security) && (
-            <SecurityBanner report={security} onDetails={() => setDetailsOpen(true)} />
+          {security && isAlarming(security) && securityAI?.verdict !== "safe" && (
+            <SecurityBanner report={security} ai={securityAI} onDetails={() => setDetailsOpen(true)} />
           )}
           {remoteCount > 0 && !allowRemote && (
             <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/40 px-3 py-2 text-sm">

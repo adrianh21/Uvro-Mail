@@ -211,6 +211,7 @@ func viewScope(view string) string {
 type conversation struct {
 	thread          Thread
 	unread, starred bool
+	security        string
 	labels          []string
 }
 
@@ -242,6 +243,9 @@ func buildThread(msgs []MessageSummary, scope string) *conversation {
 			c.thread.UnreadIDs = append(c.thread.UnreadIDs, msg.ID)
 		}
 		c.starred = c.starred || msg.Starred
+		if msg.Security == SeverityDanger || c.security == "" {
+			c.security = msg.Security
+		}
 		for _, l := range msg.Labels {
 			labels[l]++
 		}
@@ -284,7 +288,7 @@ func (s *Store) attachThreads(msgs []MessageSummary, scope string) error {
 		if c == nil {
 			continue
 		}
-		msg.Thread, msg.Unread, msg.Starred, msg.Labels = &c.thread, c.unread, c.starred, c.labels
+		msg.Thread, msg.Unread, msg.Starred, msg.Labels, msg.Security = &c.thread, c.unread, c.starred, c.labels, c.security
 	}
 	return nil
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
+import { Events } from "@wailsio/runtime";
 import { MailService } from "../../bindings/uvromail/internal/mail";
-import type { SecurityReport } from "../../bindings/uvromail/internal/mail/models";
+import type { AISecurity, SecurityReport } from "../../bindings/uvromail/internal/mail/models";
 
 // One check per message per session: the banner and Message details share it.
 const reports = new Map<string, Promise<SecurityReport>>();
@@ -33,6 +34,25 @@ export function useSecurityReport(id: string, enabled: boolean) {
     };
   }, [id, enabled]);
   return { report, error };
+}
+
+/** Claude's saved verdict on a message, if it has one. It never asks
+ * Claude, but picks up a verdict from an automatic check that finishes later. */
+export function useCachedSecurityAI(id: string, enabled: boolean) {
+  const [ai, setAI] = useState<AISecurity | null>(null);
+  useEffect(() => {
+    setAI(null);
+    if (!enabled) return;
+    let cancelled = false;
+    const load = () => MailService.CachedSecurityAI(id).then((r) => !cancelled && setAI(r), () => {});
+    load();
+    const off = Events.On("mail:changed", load);
+    return () => {
+      cancelled = true;
+      off();
+    };
+  }, [id, enabled]);
+  return ai;
 }
 
 /** Whether a report should put a banner over the message. */
