@@ -389,6 +389,26 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
 
   const totalSize = d.attachments.reduce((n, a) => n + attachmentSize(a), 0);
 
+  /** Ctrl+Enter sends and Esc closes. Returns whether the key was used. */
+  function windowKey(e: React.KeyboardEvent<HTMLElement>) {
+    // Not for menus and dialogs opened from here.
+    if (!e.currentTarget.contains(e.target as Node)) return false;
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      e.preventDefault();
+      send();
+      return true;
+    }
+    if (e.key === "Escape") {
+      // Esc closes suggestions or the AI prompt first, then the window.
+      if (document.querySelector("[data-recipient-suggestions]")) return false;
+      e.preventDefault();
+      if (aiPanel) setAIPanel(null);
+      else close();
+      return true;
+    }
+    return false;
+  }
+
   if (!open) return null;
   const status =
     saveState === "saving" ? "Saving…" : saveState === "saved" ? "Draft saved" : saveState === "error" ? "Couldn't save draft" : "";
@@ -406,19 +426,14 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
             : "h-[min(38rem,calc(100vh-3.5rem))] w-[min(36rem,calc(100vw-2rem))]",
         dragging && "ring-2 ring-primary",
       )}
+      onKeyDownCapture={(e) => {
+        // The editor marks every Enter and Esc as used, even when it does
+        // nothing with them, so take these two before it sees them.
+        if ((e.target as Element).closest?.(".ProseMirror") && windowKey(e)) e.stopPropagation();
+      }}
       onKeyDown={(e) => {
-        // Not for menus and dialogs opened from here, or keys already used.
-        if (e.defaultPrevented || !e.currentTarget.contains(e.target as Node)) return;
-        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-          e.preventDefault();
-          send();
-        } else if (e.key === "Escape") {
-          // Esc closes suggestions or the AI prompt first, then the window.
-          if (document.querySelector("[data-recipient-suggestions]")) return;
-          e.preventDefault();
-          if (aiPanel) setAIPanel(null);
-          else close();
-        }
+        // Not keys already used.
+        if (!e.defaultPrevented) windowKey(e);
       }}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes("Files")) {
