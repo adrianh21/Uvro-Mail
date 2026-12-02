@@ -315,6 +315,12 @@ export interface MessageSummary {
      * and Labels are then the whole conversation's.
      */
     "thread": Thread | null;
+
+    /**
+     * Security is "danger" or "warning" when the security checks (or
+     * Claude) flagged the message, else "". For a conversation, the worst.
+     */
+    "security": string;
 }
 
 /**

@@ -357,7 +357,8 @@ const summaryColumns = `m.id, m.thread_id, m.from_name, m.from_email, m.subject,
 	EXISTS(SELECT 1 FROM message_labels x WHERE x.message_id = m.id AND x.label_id = 'STARRED'),
 	COALESCE((SELECT group_concat(x.label_id, ' ') FROM message_labels x WHERE x.message_id = m.id), ''),
 	COALESCE((SELECT group_concat(CASE WHEN r.name <> '' THEN r.name ELSE r.email END, ', ')
-		FROM message_recipients r WHERE r.message_id = m.id), '')`
+		FROM message_recipients r WHERE r.message_id = m.id), ''),
+	COALESCE((SELECT a.result FROM ai_results a WHERE a.message_id = m.id AND a.kind = 'alert'), '')`
 
 func scanSummaries(rows *sql.Rows) ([]MessageSummary, error) {
 	defer rows.Close()
@@ -365,7 +366,7 @@ func scanSummaries(rows *sql.Rows) ([]MessageSummary, error) {
 	for rows.Next() {
 		var m MessageSummary
 		var labels string
-		if err := rows.Scan(&m.ID, &m.ThreadID, &m.FromName, &m.FromEmail, &m.Subject, &m.Snippet, &m.Date, &m.Unread, &m.Starred, &labels, &m.To); err != nil {
+		if err := rows.Scan(&m.ID, &m.ThreadID, &m.FromName, &m.FromEmail, &m.Subject, &m.Snippet, &m.Date, &m.Unread, &m.Starred, &labels, &m.To, &m.Security); err != nil {
 			return nil, err
 		}
 		m.Labels = strings.Fields(labels)

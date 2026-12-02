@@ -79,6 +79,7 @@ import { Toggle } from "@/components/ui/toggle";
 import { ErrorBox } from "@/components/error-box";
 import { LABEL_COLORS, LabelBadge, LabelDot, LabelInitial } from "@/components/mail-label";
 import { IconButton, Tip } from "@/components/tip";
+import { SecurityMark } from "@/components/security";
 import { cn } from "@/lib/utils";
 import { errorMessage, formatMailDate, initials } from "@/lib/format";
 import {
@@ -2370,6 +2371,7 @@ function MessageRow({
                     </Badge>
                   </Tip>
                 )}
+                {msg.security && <SecurityMark level={msg.security} />}
                 {msg.starred && <Star className="size-3.5 shrink-0 fill-yellow-400 text-yellow-400" aria-label="Starred" />}
                 <span className="shrink-0 text-xs text-muted-foreground">{formatMailDate(msg.date)}</span>
               </div>

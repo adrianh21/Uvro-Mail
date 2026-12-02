@@ -9,6 +9,8 @@ export type Prefs = {
   emailColors: EmailColors;
   notifications: boolean;
   closeToTray: boolean; // closing the window keeps the app running in the tray
+  /** Ask Claude about new inbox mail the security checks find suspicious. */
+  autoAICheck: boolean;
   undoSeconds: number;
   signature: string; // plain text
   imageSenders: string[]; // addresses whose remote images load automatically
@@ -24,6 +26,7 @@ const DEFAULTS: Prefs = {
   emailColors: "original",
   notifications: true,
   closeToTray: false,
+  autoAICheck: false,
   undoSeconds: 10,
   signature: "",
   imageSenders: [],
@@ -45,6 +48,7 @@ function load(): Prefs {
     emailColors: emailColors(raw),
     notifications: bool(raw.notifications, DEFAULTS.notifications),
     closeToTray: bool(raw.closeToTray, DEFAULTS.closeToTray),
+    autoAICheck: bool(raw.autoAICheck, DEFAULTS.autoAICheck),
     undoSeconds: UNDO_CHOICES.includes(raw.undoSeconds as number) ? raw.undoSeconds! : DEFAULTS.undoSeconds,
     signature: typeof raw.signature === "string" ? raw.signature : "",
     imageSenders: strings(raw.imageSenders),

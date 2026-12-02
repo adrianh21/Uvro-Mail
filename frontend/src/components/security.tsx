@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { CircleCheck, Info, Loader2, RefreshCw, ShieldAlert, ShieldCheck, ShieldX, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { IconButton } from "@/components/tip";
+import { IconButton, Tip } from "@/components/tip";
 import { cn } from "@/lib/utils";
 import { errorMessage } from "@/lib/format";
 import { MailService } from "../../bindings/uvromail/internal/mail";
@@ -15,9 +15,27 @@ const SEVERITY_COLOR: Record<string, string> = {
   info: "text-muted-foreground",
 };
 
-/** The warning shown over a message the checks found suspicious. */
-export function SecurityBanner({ report, onDetails }: { report: SecurityReport; onDetails: () => void }) {
-  const danger = report.level === "danger";
+/** The mark on a list row the checks (or Claude) flagged. */
+export function SecurityMark({ level }: { level: string }) {
+  if (level !== "danger" && level !== "warning") return null;
+  const danger = level === "danger";
+  const label = danger ? "May be a scam" : "Be careful with this message";
+  const Icon = danger ? ShieldX : ShieldAlert;
+  return (
+    <Tip label={label}>
+      <Icon className={cn("size-3.5 shrink-0", SEVERITY_COLOR[level])} role="img" aria-label={label} />
+    </Tip>
+  );
+}
+
+/** The warning shown over a message the checks found suspicious, with
+ * Claude's verdict when it has given one. */
+export function SecurityBanner({ report, ai, onDetails }: {
+  report: SecurityReport;
+  ai?: AISecurity | null;
+  onDetails: () => void;
+}) {
+  const danger = ai ? ai.verdict === "dangerous" : report.level === "danger";
   const shown = (report.findings ?? []).filter((f) => f.severity !== "info");
   return (
     <div
@@ -36,11 +54,17 @@ export function SecurityBanner({ report, onDetails }: { report: SecurityReport; 
       )}
       <div className="min-w-0 flex-1 space-y-0.5">
         <p className="font-medium">{danger ? "This message may be a scam" : "Be careful with this message"}</p>
+        {ai?.summary && (
+          <p className="flex items-start gap-1.5 text-muted-foreground">
+            <Sparkles className="mt-0.5 size-3.5 shrink-0" aria-label="Claude says" />
+            <span className="select-text">{ai.summary}</span>
+          </p>
+        )}
         <ul className="text-muted-foreground">
-          {shown.slice(0, 3).map((f, i) => (
+          {shown.slice(0, ai?.summary ? 2 : 3).map((f, i) => (
             <li key={i}>{f.title}</li>
           ))}
-          {shown.length > 3 && <li>and {shown.length - 3} more</li>}
+          {shown.length > (ai?.summary ? 2 : 3) && <li>and {shown.length - (ai?.summary ? 2 : 3)} more</li>}
         </ul>
       </div>
       <Button size="sm" variant="outline" className="shrink-0" onClick={onDetails}>

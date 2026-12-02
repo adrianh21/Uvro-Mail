@@ -387,6 +387,14 @@ export function SetAIModel(id: string): $CancellablePromise<void> {
 }
 
 /**
+ * SetAutoSecurityAI turns on or off asking Claude about new mail the local
+ * checks find suspicious. It's off until the app says otherwise.
+ */
+export function SetAutoSecurityAI(on: boolean): $CancellablePromise<void> {
+    return $Call.ByID(3720329781, on);
+}
+
+/**
  * SetLabelColor sets a user label's colors, which must come from Gmail's
  * label palette. An empty background removes the color.
  */
