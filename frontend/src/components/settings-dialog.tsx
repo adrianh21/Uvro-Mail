@@ -57,6 +57,15 @@ export function SettingsDialog({ open, onOpenChange, aiConfigured, onAISettings 
             />
           </Section>
 
+          <Section title="Window">
+            <CheckboxField
+              label="Keep running in the tray when closed"
+              hint="Closing the window hides Uvro Mail in the notification area, where it keeps syncing and notifying you about new mail. Click the tray icon to open it again, or choose Quit from its menu to exit."
+              checked={prefs.closeToTray}
+              onChange={(closeToTray) => setPrefs({ closeToTray })}
+            />
+          </Section>
+
           <Section title="Notifications">
             <CheckboxField
               label="Notify me about new inbox mail"
