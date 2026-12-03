@@ -63,8 +63,8 @@ wails3 build    # production build -> bin\uvromail.exe
 Checks:
 
 ```powershell
-go vet ./internal/... .
-go test ./internal/...
+go vet ./...
+go test ./...
 ```
 
 ```powershell
