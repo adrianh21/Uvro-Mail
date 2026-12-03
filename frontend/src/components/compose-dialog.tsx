@@ -1,6 +1,19 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { Editor } from "@tiptap/react";
-import { ChevronDown, ChevronUp, Loader2, Maximize2, Minimize2, Paperclip, Send, Trash2, X } from "lucide-react";
+import {
+  BookmarkPlus,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  FileText,
+  Loader2,
+  Maximize2,
+  Minimize2,
+  Paperclip,
+  Send,
+  Trash2,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,11 +24,21 @@ import { IconButton } from "@/components/tip";
 import { RichEditor, editorPlainText } from "@/components/rich-editor";
 import { RecipientInput } from "@/components/recipient-input";
 import { ComposeAssist } from "@/components/ai";
-import { confirmDialog } from "@/components/app-dialogs";
+import { confirmDialog, promptDialog } from "@/components/app-dialogs";
+import { formatSnooze, SendLaterDialog } from "@/components/snooze";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { formatAddresses, parseAddresses, unique } from "@/lib/addresses";
-import { errorMessage } from "@/lib/format";
-import { getPrefs, setComposing } from "@/lib/prefs";
+import { errorMessage, formatFullDate } from "@/lib/format";
+import { getPrefs, setComposing, setPrefs, usePrefs } from "@/lib/prefs";
+import { notifyError } from "@/lib/notify";
 import { MailService } from "../../bindings/uvromail/internal/mail";
 import type { Draft, DraftAttachment } from "../../bindings/uvromail/internal/mail/models";
 
@@ -62,6 +85,7 @@ export const EMPTY_DRAFT: EditDraft = {
   threadId: "",
   inReplyTo: "",
   references: "",
+  scheduledAt: 0,
 };
 
 type SaveState = "idle" | "saving" | "saved" | "error";
@@ -113,6 +137,10 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
   const [session, setSession] = useState(0); // remounts the editor per draft
   const [minimized, setMinimized] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [sendLaterOpen, setSendLaterOpen] = useState(false);
+  /** When the draft was scheduled to go out before it was opened, else 0. */
+  const [wasScheduled, setWasScheduled] = useState(0);
+  const prefs = usePrefs();
   const initialText = useRef(""); // body text before any edits (e.g. a signature)
   const open = draft !== null;
 
@@ -158,6 +186,8 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
     setAIPanel(null);
     setMinimized(false);
     setSaveState(initial.draftId ? "saved" : "idle");
+    setWasScheduled(draft.scheduledAt ?? 0);
+    setSendLaterOpen(false);
     setSession((s) => s + 1);
     const focusTimer = setTimeout(focusInitial, 0);
     return () => {
@@ -289,31 +319,38 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
     changed();
   }
 
-  async function send() {
-    if (sending) return;
+  /** Checks the message can go; returns it, or null (with the reason shown). */
+  async function ready(verb: string): Promise<EditDraft | null> {
     for (const field of RECIPIENT_FIELDS) {
       const { rest } = parseAddresses(typedRef.current[field]);
       if (rest) {
         if (field !== "to") setShowCcBcc(true);
         setError(`“${rest}” in ${FIELD_NAMES[field]} isn't a complete email address.`);
-        return;
+        return null;
       }
     }
     const s = snapshot();
     if (!s.to.trim() && !s.cc.trim() && !s.bcc.trim()) {
       setError("Add at least one recipient.");
-      return;
+      return null;
     }
     if (
       !s.subject.trim() &&
       !(await confirmDialog({
-        title: "Send without a subject?",
+        title: `${verb} without a subject?`,
         description: "The subject line is empty.",
-        confirmLabel: "Send anyway",
+        confirmLabel: `${verb} anyway`,
       }))
     ) {
-      return;
+      return null;
     }
+    return s;
+  }
+
+  async function send() {
+    if (sending) return;
+    const s = await ready("Send");
+    if (!s) return;
     clearTimeout(timer.current);
     setSending(true);
     setError(null);
@@ -329,6 +366,66 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
       setError(errorMessage(e));
       setSending(false);
     }
+  }
+
+  /** Saves the message to Drafts and sends it at `at` (unix ms). */
+  async function scheduleSend(at: number) {
+    if (sending) return;
+    const s = await ready("Schedule");
+    if (!s) return;
+    clearTimeout(timer.current);
+    setSending(true);
+    setError(null);
+    try {
+      await saveChain.current.catch(() => {});
+      const message = { ...s, draftId: draftIdRef.current };
+      const messageId = await MailService.ScheduleSend(message, at);
+      onClose();
+      toast(`Scheduled for ${formatSnooze(at)}`, {
+        description: "It's in Scheduled until then.",
+        action: {
+          label: "Undo",
+          onClick: () => {
+            MailService.CancelSchedule([messageId])
+              .then(() => toast("Not scheduled anymore", { description: "The message is in Drafts." }))
+              .catch((e) => notifyError(e));
+          },
+        },
+      });
+    } catch (e) {
+      setError(errorMessage(e));
+      setSending(false);
+    }
+  }
+
+  /** Inserts a saved reply where the cursor is. */
+  function insertTemplate(html: string) {
+    const ed = editorRef.current;
+    if (!ed || ed.isDestroyed) return;
+    ed.chain().focus().insertContent(html).run();
+    changed();
+  }
+
+  /** Saves what's written (without the quoted message) as a saved reply. */
+  async function saveTemplate() {
+    const ed = editorRef.current;
+    if (!ed || ed.isDestroyed) return;
+    const html = withoutQuote(ed.getHTML());
+    if (!new DOMParser().parseFromString(html, "text/html").body.textContent?.trim()) {
+      toast("Write something first", { description: "Saved replies keep the text of the message, without the quote." });
+      return;
+    }
+    const name = await promptDialog({
+      title: "Save as a saved reply",
+      description: "Insert it into any message later. Manage saved replies in Settings.",
+      label: "Name",
+      defaultValue: dRef.current.subject.replace(/^(re|fwd?):\s*/i, ""),
+      confirmLabel: "Save",
+    });
+    if (!name?.trim()) return;
+    const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    setPrefs({ templates: [...getPrefs().templates, { id, name: name.trim(), html }] });
+    toast(`Saved “${name.trim()}”`);
   }
 
   /** Closing keeps the work as a Gmail draft (with a Discard option). */
@@ -529,13 +626,64 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
           </div>
         )}
 
+        {wasScheduled > 0 && (
+          <p className="flex items-center gap-2 rounded-md border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
+            <Clock className="size-3.5 shrink-0" />
+            <span className="min-w-0 flex-1">
+              This was scheduled for {formatFullDate(wasScheduled)}. Editing cancelled that: send it now or schedule it
+              again.
+            </span>
+          </p>
+        )}
+
         {error && <ErrorBox text={error} />}
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button onClick={send} disabled={sending}>
-            {sending ? <Loader2 className="animate-spin" /> : <Send />}
-            Send
-          </Button>
+          <div className="flex">
+            <Button onClick={send} disabled={sending} className="rounded-r-none">
+              {sending ? <Loader2 className="animate-spin" /> : <Send />}
+              Send
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  disabled={sending}
+                  size="icon"
+                  className="rounded-l-none border-l border-primary-foreground/25"
+                  aria-label="More send options"
+                >
+                  <ChevronDown />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" side="top" className="min-w-44">
+                <DropdownMenuItem onSelect={() => setSendLaterOpen(true)}>
+                  <Clock /> Schedule send…
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <IconButton size="icon" label="Saved replies">
+                <FileText />
+              </IconButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" side="top" className="max-h-80 w-64 overflow-y-auto">
+              <DropdownMenuLabel>Saved replies</DropdownMenuLabel>
+              {prefs.templates.length === 0 && (
+                <p className="px-2 py-1.5 text-xs text-muted-foreground">None yet. Write one, then save it here.</p>
+              )}
+              {prefs.templates.map((t) => (
+                <DropdownMenuItem key={t.id} onSelect={() => insertTemplate(t.html)}>
+                  <FileText /> <span className="truncate">{t.name}</span>
+                </DropdownMenuItem>
+              ))}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => void saveTemplate()}>
+                <BookmarkPlus /> Save this as a saved reply…
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <IconButton
             size="icon"
             label="Attach files"
@@ -575,8 +723,26 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
           </IconButton>
         </div>
       </div>
+      <SendLaterDialog open={sendLaterOpen} onPick={(at) => void scheduleSend(at)} onClose={() => setSendLaterOpen(false)} />
     </section>
   );
+}
+
+/** A reply's own text: the quoted message (and its "… wrote:" line) left out. */
+function withoutQuote(html: string) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  for (const q of doc.body.querySelectorAll("blockquote")) {
+    const intro = q.previousElementSibling;
+    if (intro && /wrote:\s*$|forwarded message/i.test(intro.textContent ?? "")) intro.remove();
+    q.remove();
+  }
+  // Drop trailing empty paragraphs.
+  let last = doc.body.lastElementChild;
+  while (last && last.tagName === "P" && !last.textContent?.trim() && !last.querySelector("img")) {
+    last.remove();
+    last = doc.body.lastElementChild;
+  }
+  return doc.body.innerHTML;
 }
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {

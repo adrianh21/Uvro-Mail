@@ -37,7 +37,7 @@ func (m *MailService) ListConversations(view, cursor string, limit int, opts Lis
 		limit = defaultPageSize
 	}
 	limit = min(limit, maxPageSize)
-	if cursor == "" && view != "INBOX" && view != ViewSnoozed {
+	if cursor == "" && view != "INBOX" && view != ViewSnoozed && view != ViewScheduled {
 		m.backfill(view)
 	}
 	msgs, next, err := m.store.listConversations(view, cursor, limit, opts)
@@ -344,7 +344,7 @@ func (s *Store) listConversations(label, cursor string, limit int, opts ListOpti
 	}
 	newer += ` AND (` + nDraft + ` < ` + mDraft + ` OR (` + nDraft + ` = ` + mDraft + `
 		AND (n.date > m.date OR (n.date = m.date AND n.id > m.id))))`
-	if label == "DRAFT" {
+	if label == "DRAFT" || label == ViewScheduled {
 		return s.listByLabel(label, cursor, limit, opts, "1")
 	}
 	opts.threads, opts.scope = true, viewScope(label)

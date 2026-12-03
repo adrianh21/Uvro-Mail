@@ -26,6 +26,8 @@ export type {
     MessageInfo,
     MessageSummary,
     QueuedSend,
+    Rule,
+    ScheduledResult,
     SearchResult,
     SecurityFinding,
     SecurityReport,
@@ -34,5 +36,7 @@ export type {
     Summary,
     SyncStatus,
     Thread,
-    TriageItem
+    TriageItem,
+    Unsubscribe,
+    UnsubscribeResult
 } from "./models.js";

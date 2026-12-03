@@ -31,7 +31,7 @@ func (m *MailService) ListMessages(view, cursor string, limit int, opts ListOpti
 		limit = defaultPageSize
 	}
 	limit = min(limit, maxPageSize)
-	if cursor == "" && view != "INBOX" && view != ViewSnoozed {
+	if cursor == "" && view != "INBOX" && view != ViewSnoozed && view != ViewScheduled {
 		m.backfill(view)
 	}
 	msgs, next, err := m.store.listByLabel(view, cursor, limit, opts, "1")

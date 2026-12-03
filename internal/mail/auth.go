@@ -32,8 +32,10 @@ const (
 // Full Gmail access: read, label, archive, trash and send, plus permanent
 // deletion, which emptying Trash and Spam needs. Sign-ins made before this
 // only granted gmail.modify; deleting with one of those tokens fails with
-// ErrNeedsFullAccess and the app asks to sign in again.
-var scopes = []string{gmail.MailGoogleComScope}
+// ErrNeedsFullAccess and the app asks to sign in again. Rules (Gmail
+// filters) need gmail.settings.basic, which the full-access scope doesn't
+// include; older sign-ins get ErrNeedsRulesAccess.
+var scopes = []string{gmail.MailGoogleComScope, gmail.GmailSettingsBasicScope}
 
 // ErrNoCredentials means the Google OAuth client file has not been placed yet.
 var ErrNoCredentials = errors.New("google OAuth client credentials not found")

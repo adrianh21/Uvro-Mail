@@ -37,6 +37,9 @@ type Draft struct {
 	ThreadID   string `json:"threadId"`
 	InReplyTo  string `json:"inReplyTo"`
 	References string `json:"references"`
+	// ScheduledAt is set by OpenDraft when the draft was scheduled to be
+	// sent (unix ms); opening it to edit cancels that, as in Gmail.
+	ScheduledAt int64 `json:"scheduledAt"`
 }
 
 // DraftAttachment is a file attached to a draft. Data is standard base64.
@@ -81,13 +84,22 @@ func (m *MailService) Send(ctx context.Context, d Draft) error {
 // SaveDraft creates or updates a Gmail draft and returns its draft id.
 // Drafts may be incomplete (no recipients or subject).
 func (m *MailService) SaveDraft(ctx context.Context, d Draft) (string, error) {
-	gm, from, err := m.clientAndEmail()
+	saved, err := m.saveDraft(ctx, d)
 	if err != nil {
 		return "", err
 	}
+	return saved.Id, nil
+}
+
+// saveDraft is SaveDraft returning Gmail's draft, with its message id.
+func (m *MailService) saveDraft(ctx context.Context, d Draft) (*gmail.Draft, error) {
+	gm, from, err := m.clientAndEmail()
+	if err != nil {
+		return nil, err
+	}
 	raw, err := buildRawMessage(from, d, false)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	media := []googleapi.MediaOption{googleapi.ContentType("message/rfc822"), googleapi.ChunkSize(0)}
 	draft := &gmail.Draft{Message: &gmail.Message{ThreadId: d.ThreadID}}
@@ -97,10 +109,10 @@ func (m *MailService) SaveDraft(ctx context.Context, d Draft) (string, error) {
 		saved, err := gm.Users.Drafts.Update("me", d.DraftID, draft).
 			Media(bytes.NewReader(raw), media...).Context(ctx).Do()
 		if err == nil {
-			return saved.Id, nil
+			return saved, nil
 		}
 		if !isNotFound(err) {
-			return "", fmt.Errorf("save draft: %w", err)
+			return nil, fmt.Errorf("save draft: %w", err)
 		}
 		// The draft was sent or deleted elsewhere: save it as a new one.
 		draft.Id = ""
@@ -108,9 +120,9 @@ func (m *MailService) SaveDraft(ctx context.Context, d Draft) (string, error) {
 	saved, err := gm.Users.Drafts.Create("me", draft).
 		Media(bytes.NewReader(raw), media...).Context(ctx).Do()
 	if err != nil {
-		return "", fmt.Errorf("save draft: %w", err)
+		return nil, fmt.Errorf("save draft: %w", err)
 	}
-	return saved.Id, nil
+	return saved, nil
 }
 
 // DiscardDraft deletes a saved draft.
@@ -198,6 +210,10 @@ func (m *MailService) OpenDraft(ctx context.Context, messageID string) (Draft, e
 		d.HTML = textToParagraphs(env.Text)
 	}
 	d.Attachments = envelopeAttachments(env)
+	if at, err := m.store.cancelSchedule(messageID); err == nil && at > 0 {
+		d.ScheduledAt = at
+		m.notifyChanged()
+	}
 	return d, nil
 }
 

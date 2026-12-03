@@ -1,0 +1,193 @@
+package mail
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"google.golang.org/api/gmail/v1"
+)
+
+// Schedule send: the message waits in Gmail's Drafts and the app sends it
+// when it's due. Gmail's own scheduled send isn't in its API, so this runs
+// while the app does; anything due while it's closed goes out when it next
+// starts. Schedules are kept in the cache's meta table, keyed by the
+// draft's message id (so the Scheduled view can list them).
+
+// ViewScheduled lists drafts scheduled to be sent.
+const ViewScheduled = "scheduled"
+
+const (
+	EventScheduledSent = "send:scheduled"
+
+	metaSendAt    = "sendat:" // + draft message id → "<unix ms> <draft id>"
+	scheduleCheck = 30 * time.Second
+)
+
+func init() {
+	application.RegisterEvent[ScheduledResult](EventScheduledSent)
+}
+
+// ScheduledResult is pushed to the frontend when a scheduled message was
+// sent, or couldn't be.
+type ScheduledResult struct {
+	Subject string `json:"subject"`
+	Error   string `json:"error"` // empty when sent; otherwise it's kept in Drafts
+}
+
+// scheduleFailures remembers drafts whose send failed, so the failure is
+// reported once rather than every check.
+var scheduleFailures sync.Map
+
+// ScheduleSend saves a message as a draft and sends it at `at` (unix ms).
+// It returns the draft's message id, for CancelSchedule.
+func (m *MailService) ScheduleSend(ctx context.Context, d Draft, at int64) (string, error) {
+	_, from, err := m.clientAndEmail()
+	if err != nil {
+		return "", err
+	}
+	if at <= time.Now().UnixMilli() {
+		return "", errors.New("pick a time in the future")
+	}
+	if _, err := buildRawMessage(from, d, true); err != nil {
+		return "", err
+	}
+	saved, err := m.saveDraft(ctx, d)
+	if err != nil {
+		return "", err
+	}
+	if saved.Message == nil || saved.Message.Id == "" {
+		return "", errors.New("gmail didn't return the saved draft")
+	}
+	if err := m.store.setMeta(metaSendAt+saved.Message.Id, fmt.Sprintf("%d %s", at, saved.Id)); err != nil {
+		return "", err
+	}
+	m.SyncNow() // pick up the draft so the Scheduled view lists it
+	m.notifyChanged()
+	return saved.Message.Id, nil
+}
+
+// CancelSchedule keeps drafts in Drafts but doesn't send them.
+func (m *MailService) CancelSchedule(messageIDs []string) error {
+	if m.store == nil {
+		return errNotSignedIn
+	}
+	for _, id := range messageIDs {
+		if _, err := m.store.cancelSchedule(id); err != nil {
+			return err
+		}
+	}
+	m.notifyChanged()
+	return nil
+}
+
+// runScheduled sends scheduled drafts when they're due, until ctx ends.
+func (m *MailService) runScheduled(ctx context.Context) {
+	t := time.NewTicker(scheduleCheck)
+	defer t.Stop()
+	for {
+		if err := m.sendDue(ctx, time.Now()); err != nil && ctx.Err() == nil {
+			log.Printf("scheduled send: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// sendDue sends the drafts due by now.
+func (m *MailService) sendDue(ctx context.Context, now time.Time) error {
+	due, err := m.store.dueScheduled(now.UnixMilli())
+	if err != nil || len(due) == 0 {
+		return err
+	}
+	gm, err := m.client()
+	if err != nil {
+		return err
+	}
+	sent := false
+	for _, s := range due {
+		subject := s.messageID
+		if msgs, err := m.store.GetSummaries([]string{s.messageID}); err == nil && len(msgs) > 0 {
+			subject = msgs[0].Subject
+		}
+		_, err := withRetry(ctx, gm.Users.Drafts.Send("me", &gmail.Draft{Id: s.draftID}).Context(ctx).Do)
+		switch {
+		case err == nil:
+			sent = true
+			scheduleFailures.Delete(s.draftID)
+			emit[ScheduledResult](EventScheduledSent)(ScheduledResult{Subject: subject})
+		case isNotFound(err):
+			// Sent or deleted elsewhere.
+		case ctx.Err() != nil:
+			return ctx.Err()
+		default:
+			if _, told := scheduleFailures.LoadOrStore(s.draftID, true); !told {
+				emit[ScheduledResult](EventScheduledSent)(ScheduledResult{Subject: subject, Error: err.Error()})
+			}
+			continue // tried again next check
+		}
+		if err := m.store.deleteMeta(metaSendAt + s.messageID); err != nil {
+			return err
+		}
+	}
+	if sent {
+		m.SyncNow()
+	}
+	m.notifyChanged()
+	return nil
+}
+
+type scheduled struct {
+	messageID, draftID string
+	at                 int64
+}
+
+// dueScheduled returns the schedules due by now (unix ms), oldest first.
+func (s *Store) dueScheduled(now int64) ([]scheduled, error) {
+	rows, err := s.db.Query(`SELECT key, value FROM meta WHERE key LIKE ? AND CAST(value AS INTEGER) <= ?
+		ORDER BY CAST(value AS INTEGER)`, metaSendAt+"%", now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []scheduled
+	for rows.Next() {
+		var key, value string
+		if err := rows.Scan(&key, &value); err != nil {
+			return nil, err
+		}
+		if sc, ok := parseSchedule(key, value); ok {
+			out = append(out, sc)
+		}
+	}
+	return out, rows.Err()
+}
+
+func parseSchedule(key, value string) (scheduled, bool) {
+	at, draftID, ok := strings.Cut(value, " ")
+	n, err := strconv.ParseInt(at, 10, 64)
+	if !ok || err != nil || draftID == "" {
+		return scheduled{}, false
+	}
+	return scheduled{messageID: strings.TrimPrefix(key, metaSendAt), draftID: draftID, at: n}, true
+}
+
+// cancelSchedule forgets a draft's schedule and returns when it was due
+// (0 if it wasn't scheduled).
+func (s *Store) cancelSchedule(messageID string) (int64, error) {
+	v, ok, err := s.getMeta(metaSendAt + messageID)
+	if err != nil || !ok {
+		return 0, err
+	}
+	sc, _ := parseSchedule(metaSendAt+messageID, v)
+	return sc.at, s.deleteMeta(metaSendAt + messageID)
+}

@@ -6,6 +6,11 @@ import {
   AlarmClockOff,
   AlertCircle,
   Archive,
+  Bell,
+  BellOff,
+  CalendarClock,
+  CalendarX,
+  Printer,
   CheckCheck,
   ChevronRight,
   ChevronsDownUp,
@@ -115,6 +120,8 @@ import {
 } from "@/components/compose-dialog";
 import { CommandPalette, type Command } from "@/components/command-palette";
 import { SettingsDialog } from "@/components/settings-dialog";
+import { RuleDialog } from "@/components/rules";
+import { NudgeBar } from "@/components/nudges";
 import { PaneResizer } from "@/components/pane-resizer";
 import { ShortcutsDialog } from "@/components/shortcuts-dialog";
 import { confirmDialog, promptDialog } from "@/components/app-dialogs";
@@ -126,9 +133,13 @@ import type {
   Label,
   MessageSummary,
   SearchResult,
+  ScheduledResult,
   SendResult,
   SyncStatus,
 } from "../../bindings/uvromail/internal/mail/models";
+
+/** Drag data: the rows being dragged, as JSON. */
+const ROWS_MIME = "application/x-uvro-rows";
 
 const PAGE_SIZE = 50;
 const SEARCH_LIMIT = 100; // most results a search returns
@@ -151,6 +162,7 @@ const SYSTEM_VIEWS = [
   { id: "snoozed", name: "Snoozed", icon: Clock },
   { id: "SENT", name: "Sent", icon: Send },
   { id: "DRAFT", name: "Drafts", icon: FileText },
+  { id: "scheduled", name: "Scheduled", icon: CalendarClock },
   { id: "ALL", name: "All Mail", icon: Mails },
   { id: "SPAM", name: "Spam", icon: ShieldAlert },
   { id: "TRASH", name: "Trash", icon: Trash2 },
@@ -197,6 +209,8 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   const [helpOpen, setHelpOpen] = useState(false);
   /** Rows the snooze dialog is open for. */
   const [snoozeFor, setSnoozeFor] = useState<string[] | null>(null);
+  /** The sender the rule dialog is open for. */
+  const [ruleFrom, setRuleFrom] = useState<string | null>(null);
   // Kept while the dialog closes, so its text doesn't change as it fades.
   const snoozeWhat = useRef("");
   const [ai, setAI] = useState<AIStatus | null>(null);
@@ -332,8 +346,10 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     });
     const offStatus = Events.On("sync:status", (ev) => setSync(ev.data));
     const offSent = Events.On("send:done", (ev) => onSendDone(ev.data));
+    const offScheduled = Events.On("send:scheduled", (ev) => onScheduledSent(ev.data));
     return () => {
       offSent();
+      offScheduled();
       offNew();
       offOpen();
       offChanged();
@@ -688,6 +704,42 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
         message: count(rows, "Unsnoozed"),
       });
     },
+    /** Archives the conversations and keeps replies out of the inbox. */
+    mute: (rows: string[]) =>
+      withUndo({
+        rows,
+        complete: true,
+        removeFromView: view === "INBOX",
+        run: (ids) => MailService.Mute(ids),
+        undo: (ids, had) => async () => {
+          await MailService.Unmute(ids);
+          const back = had("INBOX");
+          if (back.length) await MailService.MoveToInbox(back);
+        },
+        message: count(rows, "Muted"),
+      }),
+    unmute: (rows: string[]) =>
+      withUndo({
+        rows,
+        complete: true,
+        removeFromView: false,
+        run: (ids) => MailService.Unmute(ids),
+        undo: (ids) => () => MailService.Mute(ids),
+        message: count(rows, "Unmuted"),
+      }),
+    /** Takes message ids (drafts); they stay in Drafts. */
+    cancelSchedule: async (ids: string[]) => {
+      if (view === "scheduled") removeFromList(ids);
+      try {
+        await MailService.CancelSchedule(ids);
+        toast(ids.length === 1 ? "Not scheduled anymore" : `${plural(ids.length, "message")} not scheduled anymore`, {
+          description: "Kept in Drafts.",
+        });
+      } catch (e) {
+        notifyError(e, () => bulk.cancelSchedule(ids));
+      }
+      reload();
+    },
     archive: (rows: string[]) =>
       withUndo({
         rows,
@@ -914,6 +966,18 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     });
   }
 
+  function onScheduledSent({ subject, error }: ScheduledResult) {
+    const what = subject ? `“${subject}”` : "A scheduled message";
+    if (!error) {
+      toast.success(`${what} was sent`, { description: "It was scheduled to go out now." });
+      return;
+    }
+    toast.error(`${what} couldn't be sent`, {
+      description: `${error}. It's still in Scheduled and will be tried again.`,
+      duration: Infinity,
+    });
+  }
+
   /** True when AI is set up; otherwise opens AI settings. */
   function requireAI() {
     if (ai?.configured) return true;
@@ -1049,7 +1113,78 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
       }
     },
     updated: (id, change) => patch([id], () => change),
+    mute: (id) => bulk.mute([id]),
+    unmute: (id) => bulk.unmute([id]),
+    cancelSchedule: (id) => void bulk.cancelSchedule([id]),
+    makeRule: (from) => setRuleFrom(from),
   };
+
+  async function followUp(id: string) {
+    try {
+      await startCompose("replyAll", await MailService.ReplyDraft(id, true));
+    } catch (e) {
+      notifyError(e, () => void followUp(id));
+    }
+  }
+
+  /** What dropping rows on a sidebar item does, or undefined if nothing. */
+  function dropOn(target: string): ((rows: string[]) => void) | undefined {
+    const msgsOf = (rows: string[]) => listRef.current.filter((m) => rows.includes(m.id));
+    const real = (rows: string[]) => msgsOf(rows).filter((m) => !isDraft(m)).map((m) => m.id);
+    switch (target) {
+      case "INBOX":
+        return (rows) => real(rows).length && bulk.moveToInbox(real(rows));
+      case "STARRED":
+        return (rows) => real(rows).length && bulk.setStarred(real(rows), true);
+      case "snoozed":
+        return (rows) => real(rows).length && bulk.snooze(real(rows));
+      case "ALL":
+        return (rows) => {
+          const inInbox = msgsOf(rows).filter((m) => m.labels?.includes("INBOX")).map((m) => m.id);
+          if (inInbox.length) bulk.archive(inInbox);
+        };
+      case "TRASH":
+        return (rows) => {
+          const msgs = msgsOf(rows);
+          const drafts = msgs.filter(isDraft).map((m) => m.id);
+          if (drafts.length) void bulk.discardDrafts(drafts);
+          const rest = msgs.filter((m) => !isDraft(m) && !m.labels?.includes("TRASH")).map((m) => m.id);
+          if (rest.length) bulk.trash(rest);
+        };
+      case "SPAM":
+        return (rows) => {
+          const msgs = msgsOf(rows).filter((m) => canSpam([m]));
+          if (msgs.length) bulk.spam(msgs.map((m) => m.id));
+        };
+      default: {
+        const l = userLabels.find((x) => x.id === target);
+        if (!l) return undefined;
+        return (rows) => {
+          const ids = real(rows);
+          if (ids.length === 0) return;
+          void bulk.toggleLabel(ids, l.id, true).then((ok) => {
+            if (ok) toast(`Labelled ${ids.length === 1 ? noun(ids) : plural(ids.length, noun(ids))} “${l.name}”`);
+          });
+        };
+      }
+    }
+  }
+
+  /** Starts dragging a row, or the checked rows if it's one of them. */
+  function startDrag(m: MessageSummary, e: React.DragEvent) {
+    const rows = checked.has(m.id) ? checkedIds : [m.id];
+    e.dataTransfer.setData(ROWS_MIME, JSON.stringify(rows));
+    e.dataTransfer.setData("text/plain", rows.length === 1 ? m.subject || "(no subject)" : plural(rows.length, noun(rows)));
+    e.dataTransfer.effectAllowed = "move";
+    // A small label instead of a picture of the row.
+    const ghost = document.createElement("div");
+    ghost.textContent = rows.length === 1 ? m.subject || "(no subject)" : plural(rows.length, noun(rows));
+    ghost.style.cssText =
+      "position:fixed;top:-100px;left:0;max-width:280px;padding:4px 10px;border-radius:6px;font:13px system-ui;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:#2563eb;color:#fff";
+    document.body.appendChild(ghost);
+    e.dataTransfer.setDragImage(ghost, 12, 12);
+    setTimeout(() => ghost.remove(), 0);
+  }
 
   /** Checkbox / modifier-click selection. */
   function toggleCheck(index: number, e: { shiftKey: boolean }) {
@@ -1225,6 +1360,16 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
       if (!u) return false;
       if (!("draft" in u)) toast.dismiss(u.toastId); // a send's toast goes once it's cancelled
       u.run();
+    },
+    m: onTargets((ids, msgs) => {
+      if (view === "TRASH" || view === "DRAFT" || view === "SPAM" || msgs.some(isDraft)) return false;
+      if (msgs.length && msgs.every((x) => x.muted)) bulk.unmute(ids);
+      else bulk.mute(ids);
+    }),
+    "ctrl+p": () => {
+      const h = viewHandle.current;
+      if (!h || h.id !== selectedId) return false;
+      h.print();
     },
     "?": () => setHelpOpen(true),
     "g i": () => switchView("INBOX"),
@@ -1532,6 +1677,8 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     if (msgs.length > 0 && msgs.every(isDraft)) {
       if (ids.length === 1) add("Message", "Edit draft", <PenSquare />, () => editDraft(ids[0]), "Enter");
       add("Message", ids.length > 1 ? "Discard drafts" : "Discard draft", <Trash2 />, () => bulk.discardDrafts(ids), "#");
+      const scheduled = msgs.filter((m) => m.scheduledAt > 0).map((m) => m.id);
+      if (scheduled.length) add("Message", "Cancel scheduled send", <CalendarX />, () => void bulk.cancelSchedule(scheduled));
     } else if (msgs.length > 0) {
       const spam = msgs.every((m) => m.labels?.includes("SPAM"));
       const trash = msgs.every((m) => m.labels?.includes("TRASH"));
@@ -1555,6 +1702,14 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
             add("Message", `Unsnooze ${what}`, <AlarmClockOff />, () => bulk.unsnooze(ids), "B");
           else add("Message", `Snooze ${what}…`, <Clock />, () => bulk.snooze(ids), "B", "remind later");
         }
+        if (!spam) {
+          if (msgs.every((m) => m.muted)) add("Message", `Unmute ${what}`, <Bell />, () => bulk.unmute(ids), "M");
+          else add("Message", `Mute ${what}`, <BellOff />, () => bulk.mute(ids), "M", "ignore silence");
+        }
+        if (ids.length === 1 && msgs[0].fromEmail && !msgs[0].labels?.includes("SENT"))
+          add("Message", `Always do this for mail from ${msgs[0].fromEmail}…`, <ListFilter />, () => setRuleFrom(msgs[0].fromEmail), undefined, "rule filter");
+        if (ids.length === 1 && viewHandle.current?.id === ids[0])
+          add("Message", "Print or save as PDF", <Printer />, () => viewHandle.current?.print(), "Ctrl+P");
         if (ids.length === 1 && msgs[0].code && msgs[0].security !== "danger")
           add("Message", "Copy code", <Copy />, () => void copyCode(msgs[0].code), undefined, "one-time passcode otp");
         add("Message", `Delete ${what}`, <Trash2 />, () => bulk.trash(ids), "#", "trash remove");
@@ -1607,6 +1762,13 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
           {ids.length === 1 && (
             <ContextMenuItem onSelect={() => editDraft(m.id)}>
               <PenSquare /> Edit draft
+            </ContextMenuItem>
+          )}
+          {msgs.some((x) => x.scheduledAt > 0) && (
+            <ContextMenuItem
+              onSelect={() => void bulk.cancelSchedule(msgs.filter((x) => x.scheduledAt > 0).map((x) => x.id))}
+            >
+              <CalendarX /> Cancel scheduled send
             </ContextMenuItem>
           )}
           <ContextMenuItem onSelect={() => bulk.discardDrafts(ids)}>
@@ -1668,6 +1830,16 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
             <ContextMenuItem onSelect={() => bulk.trash(ids)}>
               <Trash2 /> Delete
             </ContextMenuItem>
+            {!every("SPAM") &&
+              (msgs.every((x) => x.muted) ? (
+                <ContextMenuItem onSelect={() => bulk.unmute(ids)}>
+                  <Bell /> Unmute
+                </ContextMenuItem>
+              ) : (
+                <ContextMenuItem onSelect={() => bulk.mute(ids)}>
+                  <BellOff /> Mute
+                </ContextMenuItem>
+              ))}
             {canSpam(msgs) && (
               <ContextMenuItem onSelect={() => bulk.spam(ids)}>
                 <ShieldAlert /> Report spam
@@ -1678,6 +1850,11 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
         {ids.length === 1 && m.code && m.security !== "danger" && (
           <ContextMenuItem onSelect={() => void copyCode(m.code)}>
             <Copy /> Copy code {m.code}
+          </ContextMenuItem>
+        )}
+        {ids.length === 1 && m.fromEmail && !m.labels?.includes("SENT") && (
+          <ContextMenuItem onSelect={() => setRuleFrom(m.fromEmail)}>
+            <ListFilter /> <span className="truncate">Always do this for mail from {m.fromEmail}…</span>
           </ContextMenuItem>
         )}
         <ContextMenuSeparator />
@@ -1776,6 +1953,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
                       quiet={id === "SPAM"}
                       onClick={() => switchView(id)}
                       menu={mailboxMenu(id, name)}
+                      onDropRows={dropOn(id)}
                     />
                   ))}
                 </nav>
@@ -1801,6 +1979,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
                           count={unread[l.id]}
                           onClick={() => switchView(l.id)}
                           menu={labelMenu(l, l.name)}
+                          onDropRows={dropOn(l.id)}
                         />
                       ))
                     : tree.map((n) => {
@@ -1823,6 +2002,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
                               onClick={() => (l ? switchView(l.id) : toggle())}
                               trailing={n.hasChildren}
                               menu={labelMenu(l, n.path, n.hasChildren ? { folded, toggle } : undefined)}
+                              onDropRows={l ? dropOn(l.id) : undefined}
                             />
                             {n.hasChildren && (
                               <IconButton
@@ -2060,6 +2240,8 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
             </div>
           )}
 
+          {view === "INBOX" && !searching && prefs.nudges && <NudgeBar onOpen={openById} onFollowUp={(id) => void followUp(id)} />}
+
           <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
             {!loaded && !searching ? (
               <ListSkeleton />
@@ -2077,7 +2259,11 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
                     ? `Downloading your mail… ${sync?.total ? `${sync.done} of ${sync.total}` : ""}`
                     : view === "INBOX"
                       ? "Inbox zero. Nice."
-                      : "Nothing here."}
+                      : view === "scheduled"
+                        ? "Nothing scheduled. Choose Schedule send from the arrow next to Send."
+                        : view === "snoozed"
+                          ? "Nothing snoozed."
+                          : "Nothing here."}
               </p>
             ) : (
               <ul className="relative" style={{ height: virtualizer.getTotalSize() }}>
@@ -2105,6 +2291,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
                       onDoubleClick={isDraft(m) ? () => editDraft(m.id) : undefined}
                       onCheck={(e) => toggleCheck(row.index, e)}
                       onCopyCode={(c) => void copyCode(c)}
+                      onDragStart={(e) => startDrag(m, e)}
                     />
                   );
                 })}
@@ -2200,9 +2387,11 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
         onPick={(until) => snoozeFor && snoozeRows(snoozeFor, until)}
         onClose={() => setSnoozeFor(null)}
       />
+      <RuleDialog from={ruleFrom} email={email} userLabels={userLabels} onClose={() => setRuleFrom(null)} />
       <SettingsDialog
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
+        email={email}
         aiConfigured={!!ai?.configured}
         onAISettings={() => {
           setSettingsOpen(false);
@@ -2407,7 +2596,7 @@ function useSidebarSlide(collapsed: boolean) {
   return { rail, sliding: sliding || rail !== collapsed, fading };
 }
 
-function NavItem({ name, icon, active, collapsed, count = 0, quiet, trailing, onClick, menu }: {
+function NavItem({ name, icon, active, collapsed, count = 0, quiet, trailing, onClick, menu, onDropRows }: {
   name: string;
   icon: React.ReactNode;
   active: boolean;
@@ -2421,9 +2610,34 @@ function NavItem({ name, icon, active, collapsed, count = 0, quiet, trailing, on
   onClick: () => void;
   /** Right-click menu items. */
   menu?: React.ReactNode;
+  /** Messages dragged from the list can be dropped here. */
+  onDropRows?: (rows: string[]) => void;
 }) {
+  const [over, setOver] = useState(false);
+  const drop = onDropRows && {
+    onDragOver: (e: React.DragEvent) => {
+      if (!e.dataTransfer.types.includes(ROWS_MIME)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      setOver(true);
+    },
+    onDragLeave: () => setOver(false),
+    onDrop: (e: React.DragEvent) => {
+      setOver(false);
+      const raw = e.dataTransfer.getData(ROWS_MIME);
+      if (!raw) return;
+      e.preventDefault();
+      try {
+        const rows = JSON.parse(raw);
+        if (Array.isArray(rows) && rows.length) onDropRows(rows.filter((r): r is string => typeof r === "string"));
+      } catch {
+        /* not ours */
+      }
+    },
+  };
   const button = (
     <ItemButton
+      {...drop}
       onClick={onClick}
       aria-current={active ? "page" : undefined}
       aria-label={count > 0 ? `${name}, ${count} unread` : collapsed ? name : undefined}
@@ -2436,6 +2650,7 @@ function NavItem({ name, icon, active, collapsed, count = 0, quiet, trailing, on
         trailing && "pr-8",
         !active && "data-[state=open]:bg-sidebar-accent data-[state=open]:text-foreground",
         count > 0 && !quiet && !collapsed && "font-semibold text-foreground",
+        over && "bg-primary/20 text-foreground ring-2 ring-primary",
       )}
     >
       {icon}
@@ -2563,7 +2778,7 @@ function SortFilterMenu({ sort, onSort, filters, onFilters }: {
 }
 
 function MessageRow({
-  index, measureRef, top, msg, note, selected, checked, group, compact, sentView, chips, terms, menu, bulk, onStar, onClick, onDoubleClick, onCheck, onCopyCode,
+  index, measureRef, top, msg, note, selected, checked, group, compact, sentView, chips, terms, menu, bulk, onStar, onClick, onDoubleClick, onCheck, onCopyCode, onDragStart,
 }: {
   index: number;
   measureRef: (el: HTMLElement | null) => void;
@@ -2586,6 +2801,7 @@ function MessageRow({
   onDoubleClick?: () => void;
   onCheck: (e: { shiftKey: boolean }) => void;
   onCopyCode: (code: string) => void;
+  onDragStart: (e: React.DragEvent) => void;
 }) {
   const draft = isDraft(msg);
   const has = (l: string) => !!msg.labels?.includes(l);
@@ -2625,6 +2841,8 @@ function MessageRow({
         <ContextMenuTrigger asChild>
           <div
             ref={rowRef}
+            draggable
+            onDragStart={onDragStart}
             className={cn(
               "group relative flex items-start gap-2 border-b pl-3 transition-colors hover:bg-accent/50 data-[state=open]:bg-accent",
               selected && "bg-primary/10 shadow-[inset_3px_0_0_var(--primary)] hover:bg-primary/15 dark:bg-primary/20 dark:hover:bg-primary/25",
@@ -2673,7 +2891,15 @@ function MessageRow({
                   <Paperclip className="size-3.5 shrink-0 text-muted-foreground" role="img" aria-label="Has attachments" />
                 )}
                 {msg.starred && <Star className="size-3.5 shrink-0 fill-yellow-400 text-yellow-400" aria-label="Starred" />}
-                {msg.snoozedUntil > 0 ? (
+                {msg.muted && <BellOff className="size-3.5 shrink-0 text-muted-foreground" role="img" aria-label="Muted" />}
+                {msg.scheduledAt > 0 ? (
+                  <Tip label={`Sends ${formatFullDate(msg.scheduledAt)}`}>
+                    <span className="flex shrink-0 items-center gap-1 text-xs text-primary">
+                      <CalendarClock className="size-3" aria-hidden />
+                      {formatSnooze(msg.scheduledAt)}
+                    </span>
+                  </Tip>
+                ) : msg.snoozedUntil > 0 ? (
                   <Tip label={`Snoozed until ${formatFullDate(msg.snoozedUntil)}`}>
                     <span className="flex shrink-0 items-center gap-1 text-xs text-primary">
                       <Clock className="size-3" aria-hidden />
