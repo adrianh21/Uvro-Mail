@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"slices"
+	"time"
 	"unicode"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -16,6 +17,11 @@ const (
 	EventNotificationOpen = "notification:open"
 
 	maxNotificationText = 200 // runes
+
+	// A notification for mail with a one-time code gets a Copy code button.
+	codeCategory   = "one-time-code"
+	copyCodeAction = "copy-code"
+	notifyCodeWait = 5 * time.Second // to fetch the message and find the code
 )
 
 func init() {
@@ -26,6 +32,7 @@ func init() {
 // notifier shows desktop notifications. It's a seam for tests.
 type notifier interface {
 	SendNotification(notifications.NotificationOptions) error
+	SendNotificationWithActions(notifications.NotificationOptions) error
 }
 
 // startNotifications prepares desktop notifications. A failure only turns
@@ -36,8 +43,22 @@ func (m *MailService) startNotifications(ctx context.Context, opts application.S
 		log.Printf("notifications unavailable: %v", err)
 		return
 	}
+	if err := ns.RegisterNotificationCategory(notifications.NotificationCategory{
+		ID:      codeCategory,
+		Actions: []notifications.NotificationAction{{ID: copyCodeAction, Title: "Copy code"}},
+	}); err != nil {
+		log.Printf("notification buttons unavailable: %v", err)
+	}
 	ns.OnNotificationResponse(func(r notifications.NotificationResult) {
 		if r.Error != nil {
+			return
+		}
+		// Copy code copies without bringing the app to the front.
+		if r.Response.ActionIdentifier == copyCodeAction {
+			code, _ := r.Response.UserInfo["code"].(string)
+			if app := application.Get(); app != nil && code != "" {
+				app.Clipboard.SetText(code)
+			}
 			return
 		}
 		id, _ := r.Response.UserInfo["messageId"].(string)
@@ -54,7 +75,8 @@ func (m *MailService) startNotifications(ctx context.Context, opts application.S
 }
 
 // ShowNotification shows a desktop notification. Clicking it brings the app
-// to the front and opens messageID (if any).
+// to the front and opens messageID (if any). If that message has a one-time
+// code, the notification shows it with a Copy code button.
 func (m *MailService) ShowNotification(title, body, messageID string) error {
 	if m.notifier == nil {
 		return errors.New("notifications aren't available on this computer")
@@ -66,8 +88,33 @@ func (m *MailService) ShowNotification(title, body, messageID string) error {
 	}
 	if messageID != "" {
 		opts.Data = map[string]interface{}{"messageId": messageID}
+		if code := m.notificationCode(messageID); code != "" {
+			opts.CategoryID = codeCategory
+			opts.Data["code"] = code
+			opts.Body = notificationText("Code "+code+" · "+body, "")
+			return m.notifier.SendNotificationWithActions(opts)
+		}
 	}
 	return m.notifier.SendNotification(opts)
+}
+
+// notificationCode is the one-time code in a new message, or "" if there's
+// none, it can't be fetched in time, or the security checks find the
+// message dangerous.
+func (m *MailService) notificationCode(id string) string {
+	if m.store == nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), notifyCodeWait)
+	defer cancel()
+	d, err := m.GetMessage(ctx, id)
+	if err != nil || d.Code == "" {
+		return ""
+	}
+	if r, err := m.CheckSecurity(ctx, id); err != nil || r.Level == SeverityDanger {
+		return ""
+	}
+	return d.Code
 }
 
 // notificationText makes text from an email safe to show outside the app: one

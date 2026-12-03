@@ -1,6 +1,12 @@
 package mail
 
-import "testing"
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/jhillyerd/enmime/v2"
+)
 
 func TestFindCode(t *testing.T) {
 	cases := []struct {
@@ -54,5 +60,41 @@ func TestFindCodeHTMLAndLabels(t *testing.T) {
 	d.Labels = []string{"SENT"}
 	if got := findCode(d); got != "" {
 		t.Errorf("sent mail = %q", got)
+	}
+}
+
+func TestNotificationOffersCode(t *testing.T) {
+	f := newFakeGmail()
+	f.add("m1", 1000, "Your verification code", "INBOX")
+	setRaw(t, f, "m1", enmime.Builder().From("Example", "no-reply@example.com").To("", "me@example.com").
+		Subject("Your verification code").Text([]byte("Your verification code is: 482910")))
+	f.add("m2", 2000, "Hello", "INBOX")
+	setRaw(t, f, "m2", enmime.Builder().From("Ann", "ann@example.com").To("", "me@example.com").
+		Subject("Hello").Text([]byte("See you at 10.")))
+	// A phishing message with a code gets a plain notification.
+	f.add("m3", 3000, "Your account is locked", "INBOX")
+	setRaw(t, f, "m3", enmime.Builder().From("PayPal", "security@paypa1.com").To("", "me@example.com").
+		Subject("Your account is locked").Text([]byte("Your verification code is 556677")).
+		AddAttachment([]byte("MZ"), "application/octet-stream", "statement.pdf.exe"))
+	m, _ := newTestService(t, f)
+	if d, err := m.GetMessage(context.Background(), "m3"); err != nil || d.Code != "556677" {
+		t.Fatalf("phishing code = %q, %v", d.Code, err)
+	}
+	n := &fakeNotifier{}
+	m.notifier = n
+
+	for _, id := range []string{"m1", "m2", "m3"} {
+		if err := m.ShowNotification("Sender", "Subject", id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := n.got[0]; got.CategoryID != codeCategory || got.Data["code"] != "482910" ||
+		!strings.HasPrefix(got.Body, "Code 482910 · Subject") || got.Data["messageId"] != "m1" {
+		t.Errorf("code notification = %+v", got)
+	}
+	for i, got := range n.got[1:] {
+		if got.CategoryID != "" || got.Data["code"] != nil || got.Body != "Subject" {
+			t.Errorf("notification %d = %+v", i+2, got)
+		}
 	}
 }
