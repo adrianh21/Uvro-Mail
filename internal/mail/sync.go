@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"math/rand/v2"
 	"net/http"
 	"strconv"
@@ -84,7 +85,7 @@ func newSyncer(gm *gmail.Service, store *Store, onStatus func(SyncStatus), onCha
 		onStatus: onStatus,
 		onChange: onChange,
 	}
-	if last, ok, _ := store.getMetaUint(metaLastSync); ok {
+	if last, ok, _ := store.getMetaUint(metaLastSync); ok && last <= math.MaxInt64 {
 		s.status.LastSync = int64(last)
 	}
 	s.status.State = "idle"

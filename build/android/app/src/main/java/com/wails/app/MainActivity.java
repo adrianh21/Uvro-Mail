@@ -37,6 +37,7 @@ import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -266,7 +267,16 @@ public class MainActivity extends AppCompatActivity {
         if ((file == null || !file.exists() || file.length() == 0)
                 && data != null && data.getData() != null) {
             String copied = copyUriToCache(data.getData());
-            if (copied != null) file = new File(copied);
+            if (copied != null) {
+                // Only accept a copy inside our cache folder.
+                try {
+                    String path = new File(copied).getCanonicalPath();
+                    if (path.startsWith(getCacheDir().getCanonicalPath() + File.separator)) {
+                        file = new File(path);
+                    }
+                } catch (IOException ignored) {
+                }
+            }
         }
         final File f = file;
         if (f == null || !f.exists() || f.length() == 0) {
@@ -488,6 +498,12 @@ public class MainActivity extends AppCompatActivity {
      */
     @Nullable
     private String copyUriToCache(Uri uri) {
+        // Only copy from other apps' content providers: a file:// URI, or one
+        // from our own provider, could hand out the app's private files.
+        if (uri == null || !"content".equals(uri.getScheme())
+                || (getPackageName() + ".fileprovider").equals(uri.getAuthority())) {
+            return null;
+        }
         String name = "document";
         try (Cursor cursor = getContentResolver().query(uri, null, null, null, null)) {
             if (cursor != null && cursor.moveToFirst()) {
@@ -498,13 +514,21 @@ public class MainActivity extends AppCompatActivity {
             }
         } catch (Exception ignored) {
         }
+        // The name comes from the other app: never let it leave our folder.
+        if (name.isEmpty() || name.equals(".") || name.equals("..")) {
+            name = "document";
+        }
 
         try {
             File dir = new File(getCacheDir(), "wails-picker/" + System.nanoTime());
             if (!dir.mkdirs()) {
                 return null;
             }
-            File out = new File(dir, name);
+            String outPath = new File(dir, name).getCanonicalPath();
+            if (!outPath.startsWith(dir.getCanonicalPath() + File.separator)) {
+                return null;
+            }
+            File out = new File(outPath);
             try (InputStream in = getContentResolver().openInputStream(uri);
                  OutputStream os = new FileOutputStream(out)) {
                 if (in == null) {
