@@ -29,9 +29,9 @@ const (
 	pollInterval = 30 * time.Second
 
 	// Gmail meters each user in quota units: 6,000 units per minute by
-	// default (100/s). The sync loop spends at most 80% of that, so reading,
-	// sending and actions in the UI still have room.
-	quotaUnitsPerSecond = 80
+	// default (100/s). Background work (sync, backfills) spends at most half
+	// of that, so opening, replying and actions in the UI always have room.
+	quotaUnitsPerSecond = 50
 	quotaBurst          = 100
 	fetchConcurrency    = 8
 
@@ -48,6 +48,10 @@ var (
 	retryBase     = 2 * time.Second
 	retryMax      = 30 * time.Second
 	retryAttempts = 7
+
+	// The UI's own Gmail calls retry for about 15 seconds instead: someone
+	// is waiting on them.
+	quickRetryAttempts = 4
 )
 
 // SyncStatus is pushed to the frontend as the "sync:status" event.
@@ -449,10 +453,32 @@ func (s *syncer) download(ctx context.Context, ids []string, each func()) error 
 // (jittered, so parallel fetches don't retry in lockstep), honouring a
 // Retry-After header when Gmail sends one.
 func withRetry[T any](ctx context.Context, do func(...googleapi.CallOption) (T, error)) (T, error) {
+	return retryN(ctx, retryAttempts, do)
+}
+
+// withQuickRetry is withRetry for calls the UI waits on. If Gmail's quota
+// still says no, the error says so in plain words.
+func withQuickRetry[T any](ctx context.Context, do func(...googleapi.CallOption) (T, error)) (T, error) {
+	v, err := retryN(ctx, quickRetryAttempts, do)
+	if isRateLimited(err) {
+		err = &busyError{err}
+	}
+	return v, err
+}
+
+// busyError replaces Gmail's long quota message, keeping it for errors.As.
+type busyError struct{ err error }
+
+func (e *busyError) Error() string {
+	return "Gmail's per-minute request limit was reached. Try again in a minute."
+}
+func (e *busyError) Unwrap() error { return e.err }
+
+func retryN[T any](ctx context.Context, attempts int, do func(...googleapi.CallOption) (T, error)) (T, error) {
 	delay := retryBase
 	for attempt := 1; ; attempt++ {
 		v, err := do()
-		if err == nil || attempt >= retryAttempts || !isRetryable(err) {
+		if err == nil || attempt >= attempts || !isRetryable(err) {
 			return v, err
 		}
 		wait := retryAfter(err)
@@ -487,7 +513,17 @@ func isRetryable(err error) bool {
 	if !errors.As(err, &gerr) {
 		return false
 	}
-	if gerr.Code == http.StatusTooManyRequests || gerr.Code >= 500 {
+	return gerr.Code >= 500 || isRateLimited(err)
+}
+
+// isRateLimited reports whether err is Gmail turning a request away for
+// quota.
+func isRateLimited(err error) bool {
+	var gerr *googleapi.Error
+	if !errors.As(err, &gerr) {
+		return false
+	}
+	if gerr.Code == http.StatusTooManyRequests {
 		return true
 	}
 	if gerr.Code == http.StatusForbidden {

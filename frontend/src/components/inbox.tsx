@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Events, Window } from "@wailsio/runtime";
 import { useTheme } from "next-themes";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -2595,6 +2595,21 @@ function MessageRow({
   const ids = [msg.id];
   // Not offered for mail the checks think is a scam.
   const code = msg.security === "danger" ? "" : msg.code;
+  // The hover actions sit at the end of the subject line. A spacer as wide
+  // as them makes the subject give way, as in Gmail, instead of the buttons
+  // covering the labels.
+  const rowRef = useRef<HTMLDivElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const row = rowRef.current;
+    const bar = barRef.current;
+    if (!row || !bar) return;
+    const fit = () => row.style.setProperty("--actions-w", `${bar.offsetWidth}px`);
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(bar);
+    return () => ro.disconnect();
+  }, []);
   return (
     <li
       ref={measureRef}
@@ -2609,6 +2624,7 @@ function MessageRow({
       <ContextMenu>
         <ContextMenuTrigger asChild>
           <div
+            ref={rowRef}
             className={cn(
               "group relative flex items-start gap-2 border-b pl-3 transition-colors hover:bg-accent/50 data-[state=open]:bg-accent",
               selected && "bg-primary/10 shadow-[inset_3px_0_0_var(--primary)] hover:bg-primary/15 dark:bg-primary/20 dark:hover:bg-primary/25",
@@ -2675,7 +2691,7 @@ function MessageRow({
                   <Highlight text={msg.subject || "(no subject)"} terms={terms} />
                 </span>
                 {code && (
-                  <span className="flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 font-mono text-xs font-semibold tracking-wider text-foreground">
+                  <span className="flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 font-mono text-xs font-semibold tracking-wider text-foreground group-hover:hidden group-has-[:focus-visible]:hidden">
                     <KeyRound className="size-3 text-muted-foreground" aria-hidden />
                     <span className="sr-only">Code </span>
                     {code}
@@ -2689,6 +2705,10 @@ function MessageRow({
                     <span className="shrink-0 text-[11px] text-muted-foreground">+{chips.length - 2}</span>
                   </Tip>
                 )}
+                <span
+                  aria-hidden
+                  className="hidden w-[calc(var(--actions-w,0px)-8px)] shrink-0 group-hover:block group-has-[:focus-visible]:block"
+                />
               </div>
               {!compact && (
                 <div className="line-clamp-2 text-xs text-muted-foreground">
@@ -2703,8 +2723,9 @@ function MessageRow({
               )}
             </ItemButton>
             <div
+              ref={barRef}
               className={cn(
-                "absolute right-2 hidden rounded-md bg-popover p-0.5 shadow-sm ring-1 ring-foreground/10 group-hover:flex group-has-[:focus-visible]:flex",
+                "invisible absolute right-2 flex rounded-md bg-popover p-0.5 shadow-sm ring-1 ring-foreground/10 group-hover:visible group-has-[:focus-visible]:visible",
                 compact ? "top-6" : "top-7.5",
               )}
             >
@@ -2738,7 +2759,7 @@ function MessageRow({
                       <InboxIcon />
                     </RowButton>
                   )}
-                  {/* Shows the code, which the buttons cover. */}
+                  {/* Stands in for the code chip while the actions show. */}
                   {code && (
                     <Tip label="Copy code">
                       <Button
