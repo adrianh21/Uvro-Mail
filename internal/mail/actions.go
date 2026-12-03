@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"google.golang.org/api/gmail/v1"
+	"google.golang.org/api/googleapi"
 )
 
 // Gmail's batchModify accepts up to 1000 ids per call.
@@ -101,11 +102,14 @@ func (m *MailService) ModifyLabels(ctx context.Context, ids, add, remove []strin
 	}
 	for start := 0; start < len(ids); start += batchModifyLimit {
 		chunk := ids[start:min(start+batchModifyLimit, len(ids))]
-		err := gm.Users.Messages.BatchModify("me", &gmail.BatchModifyMessagesRequest{
+		call := gm.Users.Messages.BatchModify("me", &gmail.BatchModifyMessagesRequest{
 			Ids:            chunk,
 			AddLabelIds:    add,
 			RemoveLabelIds: remove,
-		}).Context(ctx).Do()
+		}).Context(ctx)
+		_, err := withQuickRetry(ctx, func(opts ...googleapi.CallOption) (struct{}, error) {
+			return struct{}{}, call.Do(opts...)
+		})
 		if err != nil {
 			return fmt.Errorf("update labels: %w", err)
 		}
@@ -127,7 +131,7 @@ func (m *MailService) Trash(ctx context.Context, ids []string) error {
 	}
 	var errs []error
 	for _, id := range ids {
-		if _, err := gm.Users.Messages.Trash("me", id).Context(ctx).Do(); err != nil {
+		if _, err := withQuickRetry(ctx, gm.Users.Messages.Trash("me", id).Context(ctx).Do); err != nil {
 			errs = append(errs, fmt.Errorf("trash %s: %w", id, err))
 			continue
 		}
@@ -148,7 +152,7 @@ func (m *MailService) Untrash(ctx context.Context, ids []string) error {
 	}
 	var errs []error
 	for _, id := range ids {
-		if _, err := gm.Users.Messages.Untrash("me", id).Context(ctx).Do(); err != nil {
+		if _, err := withQuickRetry(ctx, gm.Users.Messages.Untrash("me", id).Context(ctx).Do); err != nil {
 			errs = append(errs, fmt.Errorf("restore %s: %w", id, err))
 			continue
 		}

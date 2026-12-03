@@ -56,7 +56,7 @@ func (m *MailService) GetMessageInfo(ctx context.Context, id string) (MessageInf
 	}
 	// Metadata (all headers, no body) is enough and avoids downloading
 	// attachments.
-	msg, err := gm.Users.Messages.Get("me", id).Format("metadata").Context(ctx).Do()
+	msg, err := withQuickRetry(ctx, gm.Users.Messages.Get("me", id).Format("metadata").Context(ctx).Do)
 	if err != nil {
 		return MessageInfo{}, fmt.Errorf("get message: %w", err)
 	}
@@ -83,7 +83,7 @@ func (m *MailService) SaveOriginal(ctx context.Context, id string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	msg, err := gm.Users.Messages.Get("me", id).Format("raw").Context(ctx).Do()
+	msg, err := withQuickRetry(ctx, gm.Users.Messages.Get("me", id).Format("raw").Context(ctx).Do)
 	if err != nil {
 		return "", fmt.Errorf("get message: %w", err)
 	}

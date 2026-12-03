@@ -79,7 +79,7 @@ func (m *MailService) fetchEnvelope(ctx context.Context, id string) (*gmail.Mess
 	if err != nil {
 		return nil, nil, err
 	}
-	msg, err := gm.Users.Messages.Get("me", id).Format("raw").Context(ctx).Do()
+	msg, err := withQuickRetry(ctx, gm.Users.Messages.Get("me", id).Format("raw").Context(ctx).Do)
 	if err != nil {
 		return nil, nil, fmt.Errorf("get message: %w", err)
 	}

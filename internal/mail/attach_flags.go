@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"golang.org/x/sync/errgroup"
+	"golang.org/x/time/rate"
 )
 
 // Mail cached by older versions has no attachment flag yet. Once the first
@@ -18,6 +19,12 @@ import (
 const (
 	maxAttachLookups = 1000
 	attachFlagWait   = time.Minute // let the sync settle first
+
+	// Lookups trickle in at 10 units/s (2 messages/s, so 1,000 take about
+	// 8 minutes) on top of the sync's own budget, leaving most of Gmail's
+	// per-minute quota free.
+	attachUnitsPerSecond = 10
+	attachConcurrency    = 2
 )
 
 func (s *syncer) flagAttachments(ctx context.Context) {
@@ -37,10 +44,14 @@ func (s *syncer) flagAttachments(ctx context.Context) {
 	if err != nil || len(ids) == 0 {
 		return
 	}
+	slow := rate.NewLimiter(attachUnitsPerSecond, costMessagesGet)
 	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(fetchConcurrency)
+	g.SetLimit(attachConcurrency)
 	for _, id := range ids {
 		g.Go(func() error {
+			if err := slow.WaitN(gctx, costMessagesGet); err != nil {
+				return err
+			}
 			if err := s.limiter.WaitN(gctx, costMessagesGet); err != nil {
 				return err
 			}

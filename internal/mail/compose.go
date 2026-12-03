@@ -170,7 +170,7 @@ func (m *MailService) OpenDraft(ctx context.Context, messageID string) (Draft, e
 	if err != nil {
 		return Draft{}, err
 	}
-	dr, err := gm.Users.Drafts.Get("me", draftID).Format("raw").Context(ctx).Do()
+	dr, err := withQuickRetry(ctx, gm.Users.Drafts.Get("me", draftID).Format("raw").Context(ctx).Do)
 	if err != nil {
 		return Draft{}, fmt.Errorf("load draft: %w", err)
 	}
@@ -340,9 +340,9 @@ func (m *MailService) ReplyDraft(ctx context.Context, id string, replyAll bool) 
 	if err != nil {
 		return Draft{}, err
 	}
-	meta, err := gm.Users.Messages.Get("me", id).
+	meta, err := withQuickRetry(ctx, gm.Users.Messages.Get("me", id).
 		Format("metadata").MetadataHeaders("Message-ID", "References").
-		Context(ctx).Do()
+		Context(ctx).Do)
 	if err != nil {
 		return Draft{}, fmt.Errorf("load original message: %w", err)
 	}

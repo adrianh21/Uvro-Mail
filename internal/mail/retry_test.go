@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -107,5 +108,51 @@ func TestSyncStaysUnderGmailMinuteQuota(t *testing.T) {
 	}
 	if quotaBurst < costMessagesGet {
 		t.Fatal("burst smaller than one message fetch would block forever")
+	}
+}
+
+func TestQuickRetryGivesUpSoonWithPlainMessage(t *testing.T) {
+	fastRetries(t)
+	calls := 0
+	_, err := withQuickRetry(context.Background(), func(...googleapi.CallOption) (int, error) {
+		calls++
+		return 0, quotaErr(nil)
+	})
+	if calls != quickRetryAttempts {
+		t.Fatalf("calls = %d, want %d", calls, quickRetryAttempts)
+	}
+	var gerr *googleapi.Error
+	if !errors.As(err, &gerr) || strings.Contains(err.Error(), "Quota exceeded") {
+		t.Fatalf("err = %v", err)
+	}
+
+	calls = 0
+	v, err := withQuickRetry(context.Background(), func(...googleapi.CallOption) (string, error) {
+		calls++
+		if calls < 2 {
+			return "", quotaErr(nil)
+		}
+		return "ok", nil
+	})
+	if err != nil || v != "ok" {
+		t.Fatalf("v=%q err=%v", v, err)
+	}
+
+	permanent := &googleapi.Error{Code: 404}
+	if _, err := withQuickRetry(context.Background(), func(...googleapi.CallOption) (int, error) {
+		return 0, permanent
+	}); err != permanent {
+		t.Fatalf("permanent error changed: %v", err)
+	}
+}
+
+func TestBackgroundLeavesHalfTheQuota(t *testing.T) {
+	// Sync and attachment lookups together, worst case in any minute.
+	worst := (quotaUnitsPerSecond)*60 + quotaBurst
+	if worst > 6000*60/100 {
+		t.Fatalf("background can spend %d units/minute; the UI needs room", worst)
+	}
+	if attachUnitsPerSecond >= quotaUnitsPerSecond/2 {
+		t.Fatal("attachment lookups would crowd out sync")
 	}
 }
