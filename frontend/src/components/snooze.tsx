@@ -35,6 +35,17 @@ export function snoozeChoices(now = new Date()): { label: string; when: Date }[]
   return out;
 }
 
+/** Gmail-style choices for when a scheduled message goes out. */
+export function sendLaterChoices(now = new Date()): { label: string; when: Date }[] {
+  const out: { label: string; when: Date }[] = [];
+  out.push({ label: "Tomorrow morning", when: at(now, 1, MORNING) });
+  out.push({ label: "Tomorrow afternoon", when: at(now, 1, 13) });
+  const day = now.getDay();
+  // Not when "tomorrow morning" already is Monday morning.
+  if (day !== 0) out.push({ label: "Monday morning", when: at(now, ((8 - day) % 7) || 7, MORNING) });
+  return out;
+}
+
 /** "Tue 8:00 AM", or "Tue, Dec 1, 8:00 AM" beyond a week. */
 export function formatSnooze(ms: number, now = new Date()) {
   const d = new Date(ms);
@@ -59,13 +70,60 @@ export function SnoozeDialog({ open, what, onPick, onClose }: {
   onPick: (until: number) => void;
   onClose: () => void;
 }) {
-  const [choices, setChoices] = useState(snoozeChoices);
+  return (
+    <WhenDialog
+      open={open}
+      title="Snooze until…"
+      description={`Takes ${what} out of the inbox and brings it back unread at the time you pick.`}
+      footer="Snoozed mail comes back while Uvro Mail is running, or when it next starts."
+      confirmLabel="Snooze"
+      choices={snoozeChoices}
+      onPick={onPick}
+      onClose={onClose}
+    />
+  );
+}
+
+/** Asks when to send a message. */
+export function SendLaterDialog({ open, onPick, onClose }: {
+  open: boolean;
+  onPick: (at: number) => void;
+  onClose: () => void;
+}) {
+  return (
+    <WhenDialog
+      open={open}
+      title="Schedule send"
+      description="The message waits in Drafts and goes out at the time you pick."
+      footer="Scheduled mail is sent while Uvro Mail is running (it can keep running in the tray), or as soon as it next starts."
+      confirmLabel="Schedule"
+      choices={sendLaterChoices}
+      onPick={onPick}
+      onClose={onClose}
+    />
+  );
+}
+
+/** Picks a time: a few choices, or any date and time. */
+function WhenDialog({ open, title, description, footer, confirmLabel, choices: choicesFor, onPick, onClose }: {
+  open: boolean;
+  title: string;
+  description: string;
+  footer: string;
+  confirmLabel: string;
+  choices: (now?: Date) => { label: string; when: Date }[];
+  onPick: (ms: number) => void;
+  onClose: () => void;
+}) {
+  const [choices, setChoices] = useState(() => choicesFor());
   const [custom, setCustom] = useState("");
   useEffect(() => {
     if (!open) return;
     const now = new Date();
-    setChoices(snoozeChoices(now));
+    setChoices(choicesFor(now));
     setCustom(localInput(at(now, 1, MORNING)));
+    // The choices are fixed for each dialog.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   const customTime = custom ? new Date(custom).getTime() : NaN;
   const customOK = Number.isFinite(customTime) && customTime > Date.now();
@@ -77,10 +135,8 @@ export function SnoozeDialog({ open, what, onPick, onClose }: {
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-sm">
         <DialogHeader>
-          <DialogTitle>Snooze until…</DialogTitle>
-          <DialogDescription>
-            Takes {what} out of the inbox and brings it back unread at the time you pick.
-          </DialogDescription>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         <div className="grid gap-1">
           {choices.map((c) => (
@@ -104,10 +160,10 @@ export function SnoozeDialog({ open, what, onPick, onClose }: {
             if (customOK) pick(customTime);
           }}
         >
-          <Label htmlFor="snooze-custom">Pick a date and time</Label>
+          <Label htmlFor="when-custom">Pick a date and time</Label>
           <div className="flex gap-2">
             <Input
-              id="snooze-custom"
+              id="when-custom"
               type="datetime-local"
               value={custom}
               min={localInput(new Date())}
@@ -115,13 +171,13 @@ export function SnoozeDialog({ open, what, onPick, onClose }: {
               className="flex-1"
             />
             <Button type="submit" disabled={!customOK}>
-              Snooze
+              {confirmLabel}
             </Button>
           </div>
           {custom && !customOK && <p className="text-xs text-destructive">Pick a time in the future.</p>}
         </form>
         <DialogFooter className="text-xs text-muted-foreground sm:justify-start">
-          Snoozed mail comes back while Uvro Mail is running, or when it next starts.
+          {footer}
         </DialogFooter>
       </DialogContent>
     </Dialog>

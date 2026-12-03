@@ -165,6 +165,12 @@ export interface Draft {
     "threadId": string;
     "inReplyTo": string;
     "references": string;
+
+    /**
+     * ScheduledAt is set by OpenDraft when the draft was scheduled to be
+     * sent (unix ms); opening it to edit cancels that, as in Gmail.
+     */
+    "scheduledAt": number;
 }
 
 /**
@@ -268,6 +274,23 @@ export interface MessageDetail {
      * for a "Copy code" button, or "".
      */
     "code": string;
+
+    /**
+     * Unsubscribe is set when the message is from a mailing list that says
+     * how to leave it.
+     */
+    "unsubscribe": Unsubscribe | null;
+
+    /**
+     * Unsubscribed is set once you've unsubscribed using this message.
+     */
+    "unsubscribed": boolean;
+
+    /**
+     * ListChecked marks bodies whose list headers were read (bodies cached
+     * by older versions weren't).
+     */
+    "listChecked": boolean;
 }
 
 /**
@@ -362,6 +385,17 @@ export interface MessageSummary {
      * SnoozedUntil is when a snoozed message comes back (unix ms), else 0.
      */
     "snoozedUntil": number;
+
+    /**
+     * Muted is set when the conversation is muted: new replies skip the
+     * inbox.
+     */
+    "muted": boolean;
+
+    /**
+     * ScheduledAt is when a scheduled draft will be sent (unix ms), else 0.
+     */
+    "scheduledAt": number;
 }
 
 /**
@@ -374,6 +408,57 @@ export interface QueuedSend {
      * Gmail draft holding a copy until it's sent
      */
     "draftId": string;
+}
+
+/**
+ * Rule is a Gmail filter. The app creates rules for one sender; others made
+ * in Gmail are listed with their criteria in Query.
+ */
+export interface Rule {
+    "id": string;
+
+    /**
+     * From is the sender the rule is for ("" when it matches otherwise).
+     */
+    "from": string;
+
+    /**
+     * Query describes any other criteria, as Gmail search words.
+     */
+    "query": string;
+
+    /**
+     * user labels to add
+     */
+    "labelIds": string[] | null;
+
+    /**
+     * skip the inbox
+     */
+    "archive": boolean;
+    "markRead": boolean;
+    "star": boolean;
+    "neverSpam": boolean;
+    "trash": boolean;
+
+    /**
+     * Forward is the address matching mail is forwarded to, if any (made
+     * in Gmail; shown, not changed).
+     */
+    "forward": string;
+}
+
+/**
+ * ScheduledResult is pushed to the frontend when a scheduled message was
+ * sent, or couldn't be.
+ */
+export interface ScheduledResult {
+    "subject": string;
+
+    /**
+     * empty when sent; otherwise it's kept in Drafts
+     */
+    "error": string;
 }
 
 /**
@@ -527,4 +612,36 @@ export interface TriageItem {
      */
     "action": string;
     "reason": string;
+}
+
+/**
+ * Unsubscribe is how a message's mailing list can be left.
+ */
+export interface Unsubscribe {
+    /**
+     * OneClick is set when URL accepts RFC 8058's one-click POST.
+     */
+    "oneClick": boolean;
+
+    /**
+     * https: (or http:) link, or ""
+     */
+    "url": string;
+
+    /**
+     * mailto: link, or ""
+     */
+    "mailto": string;
+}
+
+/**
+ * UnsubscribeResult says how Unsubscribe went about it.
+ */
+export interface UnsubscribeResult {
+    /**
+     * Method is "oneClick" or "email" when done, or "website" when the
+     * list's page must be opened (URL) to finish.
+     */
+    "method": string;
+    "url": string;
 }

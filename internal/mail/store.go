@@ -368,13 +368,18 @@ const summaryColumns = `m.id, m.thread_id, m.from_name, m.from_email, m.subject,
 		FROM message_recipients r WHERE r.message_id = m.id), ''),
 	COALESCE((SELECT a.result FROM ai_results a WHERE a.message_id = m.id AND a.kind = 'alert'), ''),
 	EXISTS(SELECT 1 FROM ai_results a WHERE a.message_id = m.id AND a.kind = 'attach' AND a.result = '1'),
-	COALESCE((SELECT CAST(a.result AS INTEGER) FROM ai_results a WHERE a.message_id = m.id AND a.kind = 'snooze'), 0)`
+	COALESCE((SELECT CAST(a.result AS INTEGER) FROM ai_results a WHERE a.message_id = m.id AND a.kind = 'snooze'), 0),
+	EXISTS(SELECT 1 FROM messages t JOIN ai_results a ON a.message_id = t.id AND a.kind = 'mute' WHERE t.thread_id = m.thread_id),
+	COALESCE((SELECT CAST(s.value AS INTEGER) FROM meta s WHERE s.key = 'sendat:' || m.id), 0)`
 
 // Per-message flags kept with the AI results, so the cache needs no new
 // columns.
 const (
 	kindAttach = "attach" // "1" if the message has attachments, else "0"
 	kindSnooze = "snooze" // when a snoozed message comes back, unix ms
+	kindMute   = "mute"   // "1" on the messages of a muted conversation
+	kindNudge  = "nudge"  // "dismissed" when a follow-up nudge was put away
+	kindUnsub  = "unsub"  // "1" once you've unsubscribed from its list
 )
 
 func flag(b bool) string {
@@ -390,7 +395,7 @@ func scanSummaries(rows *sql.Rows) ([]MessageSummary, error) {
 	for rows.Next() {
 		var m MessageSummary
 		var labels string
-		if err := rows.Scan(&m.ID, &m.ThreadID, &m.FromName, &m.FromEmail, &m.Subject, &m.Snippet, &m.Date, &m.Unread, &m.Starred, &labels, &m.To, &m.Security, &m.Attachments, &m.SnoozedUntil); err != nil {
+		if err := rows.Scan(&m.ID, &m.ThreadID, &m.FromName, &m.FromEmail, &m.Subject, &m.Snippet, &m.Date, &m.Unread, &m.Starred, &labels, &m.To, &m.Security, &m.Attachments, &m.SnoozedUntil, &m.Muted, &m.ScheduledAt); err != nil {
 			return nil, err
 		}
 		m.Labels = strings.Fields(labels)
@@ -438,6 +443,8 @@ func (s *Store) listByLabel(label, cursor string, limit int, opts ListOptions, w
 		from, args, filter = `FROM messages m`, nil, notSpamOrTrash
 	case ViewSnoozed:
 		from, args, filter = `FROM messages m JOIN ai_results z ON z.message_id = m.id AND z.kind = 'snooze'`, nil, notSpamOrTrash
+	case ViewScheduled:
+		from, args = `FROM messages m JOIN meta z ON z.key = 'sendat:' || m.id`, nil
 	case "SPAM", "TRASH":
 	default:
 		filter = notSpamOrTrash

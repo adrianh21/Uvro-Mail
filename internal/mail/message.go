@@ -49,12 +49,24 @@ type MessageDetail struct {
 	// Code is a one-time code (verification, sign-in) found in the message,
 	// for a "Copy code" button, or "".
 	Code string `json:"code"`
+	// Unsubscribe is set when the message is from a mailing list that says
+	// how to leave it.
+	Unsubscribe *Unsubscribe `json:"unsubscribe"`
+	// Unsubscribed is set once you've unsubscribed using this message.
+	Unsubscribed bool `json:"unsubscribed"`
+	// ListChecked marks bodies whose list headers were read (bodies cached
+	// by older versions weren't).
+	ListChecked bool `json:"listChecked"`
 }
 
 // GetMessage returns a parsed message, from the cache when possible.
 func (m *MailService) GetMessage(ctx context.Context, id string) (MessageDetail, error) {
 	if d, ok, err := m.store.GetBody(id); err == nil && ok {
+		if !d.ListChecked {
+			m.listUnsubscribe(ctx, &d)
+		}
 		d.Code = findCode(d)
+		d.Unsubscribed = m.unsubscribed(id)
 		return d, nil
 	}
 	d, err := m.fetchMessage(ctx, id)
@@ -65,7 +77,13 @@ func (m *MailService) GetMessage(ctx context.Context, id string) (MessageDetail,
 		log.Printf("cache message body %s: %v", id, err)
 	}
 	d.Code = findCode(d)
+	d.Unsubscribed = m.unsubscribed(id)
 	return d, nil
+}
+
+func (m *MailService) unsubscribed(id string) bool {
+	got, err := m.store.GetAIResults(kindUnsub, []string{id})
+	return err == nil && got[id] == "1"
 }
 
 // fetchMessage downloads one message and parses its MIME structure.
@@ -90,6 +108,9 @@ func buildDetail(msg *gmail.Message, env *enmime.Envelope) MessageDetail {
 		Text:     env.Text,
 		Unread:   slices.Contains(msg.LabelIds, "UNREAD"),
 		Starred:  slices.Contains(msg.LabelIds, "STARRED"),
+
+		Unsubscribe: parseListUnsubscribe(env.GetHeader("List-Unsubscribe"), env.GetHeader("List-Unsubscribe-Post")),
+		ListChecked: true,
 	}
 
 	from := env.GetHeader("From")

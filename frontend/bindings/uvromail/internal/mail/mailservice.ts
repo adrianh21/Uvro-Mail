@@ -49,6 +49,13 @@ export function CachedSecurityAI(id: string): $CancellablePromise<$models.AISecu
 }
 
 /**
+ * CancelSchedule keeps drafts in Drafts but doesn't send them.
+ */
+export function CancelSchedule(messageIDs: string[] | null): $CancellablePromise<void> {
+    return $Call.ByID(2187853109, messageIDs);
+}
+
+/**
  * CancelSend stops a queued message. It fails if the message is already on
  * its way. The draft stays in Gmail.
  */
@@ -115,11 +122,26 @@ export function CreateLabel(name: string): $CancellablePromise<$models.Label> {
 }
 
 /**
+ * CreateRule makes a Gmail filter for mail from r.From. With existing set,
+ * it's also applied to the matching mail already here.
+ */
+export function CreateRule(r: $models.Rule, existing: boolean): $CancellablePromise<void> {
+    return $Call.ByID(2461956056, r, existing);
+}
+
+/**
  * DeleteLabel deletes a user label. Its messages stay in the mailbox; labels
  * inside it are kept.
  */
 export function DeleteLabel(id: string): $CancellablePromise<void> {
     return $Call.ByID(209344477, id);
+}
+
+/**
+ * DeleteRule deletes a Gmail filter. Mail it already sorted stays where it is.
+ */
+export function DeleteRule(id: string): $CancellablePromise<void> {
+    return $Call.ByID(3862785331, id);
 }
 
 /**
@@ -135,6 +157,13 @@ export function DiscardDraft(draftID: string): $CancellablePromise<void> {
  */
 export function DiscardDraftMessages(messageIDs: string[] | null): $CancellablePromise<void> {
     return $Call.ByID(545774407, messageIDs);
+}
+
+/**
+ * DismissNudge stops suggesting a follow-up for a sent message.
+ */
+export function DismissNudge(id: string): $CancellablePromise<void> {
+    return $Call.ByID(2558584405, id);
 }
 
 /**
@@ -246,6 +275,20 @@ export function ListMessages(view: string, cursor: string, limit: number, opts: 
 }
 
 /**
+ * ListNudges returns sent messages that may need a follow-up, newest first.
+ */
+export function ListNudges(): $CancellablePromise<$models.MessageSummary[] | null> {
+    return $Call.ByID(3845751962);
+}
+
+/**
+ * ListRules returns your Gmail filters.
+ */
+export function ListRules(): $CancellablePromise<$models.Rule[] | null> {
+    return $Call.ByID(2562770265);
+}
+
+/**
  * MailboxCount returns how many messages Gmail has in a label, such as TRASH
  * or SPAM, including any that aren't cached.
  */
@@ -274,6 +317,14 @@ export function ModifyLabels(ids: string[] | null, add: string[] | null, remove:
  */
 export function MoveToInbox(ids: string[] | null): $CancellablePromise<void> {
     return $Call.ByID(3723222570, ids);
+}
+
+/**
+ * Mute archives the conversations of messages and keeps their replies out
+ * of the inbox.
+ */
+export function Mute(ids: string[] | null): $CancellablePromise<void> {
+    return $Call.ByID(3908659323, ids);
 }
 
 /**
@@ -339,6 +390,14 @@ export function SaveDraft(d: $models.Draft): $CancellablePromise<string> {
  */
 export function SaveOriginal(id: string): $CancellablePromise<string> {
     return $Call.ByID(2600998540, id);
+}
+
+/**
+ * ScheduleSend saves a message as a draft and sends it at `at` (unix ms).
+ * It returns the draft's message id, for CancelSchedule.
+ */
+export function ScheduleSend(d: $models.Draft, at: number): $CancellablePromise<string> {
+    return $Call.ByID(2572987449, d, at);
 }
 
 /**
@@ -492,11 +551,26 @@ export function Triage(): $CancellablePromise<$models.TriageItem[] | null> {
 }
 
 /**
+ * Unmute lets replies to the conversations of messages into the inbox
+ * again. The app moves them back itself if wanted (as for Move to inbox).
+ */
+export function Unmute(ids: string[] | null): $CancellablePromise<void> {
+    return $Call.ByID(729531528, ids);
+}
+
+/**
  * UnreadCounts returns the number of unread cached messages (or conversations)
  * per label, leaving out spam and trash (except in their own counts).
  */
 export function UnreadCounts(conversations: boolean): $CancellablePromise<{ [_ in string]?: number } | null> {
     return $Call.ByID(578947545, conversations);
+}
+
+/**
+ * Unsubscribe leaves the mailing list a message came from.
+ */
+export function Unsubscribe(id: string): $CancellablePromise<$models.UnsubscribeResult> {
+    return $Call.ByID(83733551, id);
 }
 
 /**

@@ -2,6 +2,7 @@ import { useId } from "react";
 import { useTheme } from "next-themes";
 import { Loader2, Sparkles, X } from "lucide-react";
 import { CheckboxField } from "@/components/checkbox-field";
+import { RulesSection } from "@/components/rules";
 import { SectionHeading } from "@/components/section-heading";
 import { IconButton } from "@/components/tip";
 import { Button } from "@/components/ui/button";
@@ -14,8 +15,10 @@ import { type EmailColors, setPrefs, UNDO_CHOICES, usePrefs } from "@/lib/prefs"
 import { checkForUpdates, restartToUpdate, useUpdateStatus } from "@/lib/updates";
 import { MailService } from "../../bindings/uvromail/internal/mail";
 
-export function SettingsDialog({ open, onOpenChange, aiConfigured, onAISettings }: {
+export function SettingsDialog({ open, onOpenChange, email, aiConfigured, onAISettings }: {
   open: boolean;
+  /** The signed-in account. */
+  email: string;
   onOpenChange: (open: boolean) => void;
   aiConfigured: boolean;
   onAISettings: () => void;
@@ -109,6 +112,40 @@ export function SettingsDialog({ open, onOpenChange, aiConfigured, onAISettings 
                 onChange={(e) => setPrefs({ signature: e.target.value })}
               />
             </div>
+            <CheckboxField
+              label="Suggest following up on sent mail"
+              hint="Lists mail you sent 3 to 14 days ago that got no answer, at the top of the inbox."
+              checked={prefs.nudges}
+              onChange={(nudges) => setPrefs({ nudges })}
+            />
+          </Section>
+
+          <Section title="Saved replies">
+            {prefs.templates.length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                Save text you send often from the compose window (the template button next to Send), then insert it
+                with two clicks.
+              </p>
+            ) : (
+              <ul className="divide-y rounded-md border">
+                {prefs.templates.map((t) => (
+                  <li key={t.id} className="flex items-center gap-2 py-1 pr-1 pl-3">
+                    <span className="min-w-0 flex-1 truncate">{t.name}</span>
+                    <IconButton
+                      label={`Delete the saved reply ${t.name}`}
+                      tip="Delete"
+                      onClick={() => setPrefs({ templates: prefs.templates.filter((x) => x.id !== t.id) })}
+                    >
+                      <X />
+                    </IconButton>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Section>
+
+          <Section title="Rules">
+            <RulesSection email={email} open={open} />
           </Section>
 
           <Section title="Images">

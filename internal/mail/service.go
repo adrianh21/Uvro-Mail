@@ -72,6 +72,11 @@ type MessageSummary struct {
 	Code string `json:"code"`
 	// SnoozedUntil is when a snoozed message comes back (unix ms), else 0.
 	SnoozedUntil int64 `json:"snoozedUntil"`
+	// Muted is set when the conversation is muted: new replies skip the
+	// inbox.
+	Muted bool `json:"muted"`
+	// ScheduledAt is when a scheduled draft will be sent (unix ms), else 0.
+	ScheduledAt int64 `json:"scheduledAt"`
 }
 
 // InboxPage is a page of messages plus the cursor for the next page.
@@ -271,6 +276,10 @@ func (m *MailService) connect(ctx context.Context, cfg *oauth2.Config, tok *oaut
 	loopCtx, cancel := context.WithCancel(context.Background())
 	notify := emit[[]MessageSummary](EventNewMail)
 	s.onNew = func(msgs []MessageSummary) {
+		msgs = m.muteArrivals(loopCtx, msgs)
+		if len(msgs) == 0 {
+			return
+		}
 		notify(msgs)
 		go m.scanNewMail(loopCtx, msgs)
 	}
@@ -287,6 +296,7 @@ func (m *MailService) connect(ctx context.Context, cfg *oauth2.Config, tok *oaut
 		s.Run(loopCtx, trigger)
 	}()
 	go m.runSnoozes(loopCtx)
+	go m.runScheduled(loopCtx)
 	go s.flagAttachments(loopCtx)
 	return nil
 }

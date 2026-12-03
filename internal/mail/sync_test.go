@@ -39,6 +39,8 @@ type fakeGmail struct {
 	historyHits atomic.Int32
 	threadCalls atomic.Int32
 	modifyOnly  bool // token only has gmail.modify: permanent deletion is refused
+	filters     []*gmail.Filter
+	noSettings  bool // token lacks gmail.settings.basic: filters are refused
 }
 
 func newFakeGmail() *fakeGmail {
@@ -227,6 +229,38 @@ func (f *fakeGmail) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		delete(f.drafts, id)
+		w.WriteHeader(http.StatusNoContent)
+
+	case path == "drafts/send" && r.Method == http.MethodPost:
+		var d gmail.Draft
+		json.NewDecoder(r.Body).Decode(&d)
+		existing, ok := f.drafts[d.Id]
+		if !ok {
+			gerror(w, http.StatusNotFound, "notFound")
+			return
+		}
+		delete(f.drafts, d.Id)
+		f.nextID++
+		m := &gmail.Message{Id: "sent" + strconv.Itoa(f.nextID), ThreadId: existing.Message.ThreadId, Raw: existing.Message.Raw}
+		f.sent = append(f.sent, m)
+		writeJSON(w, m)
+
+	case strings.HasPrefix(path, "settings/filters") && f.noSettings:
+		gerror(w, http.StatusForbidden, "insufficientPermissions")
+
+	case path == "settings/filters" && r.Method == http.MethodPost:
+		var fl gmail.Filter
+		json.NewDecoder(r.Body).Decode(&fl)
+		fl.Id = "f" + strconv.Itoa(len(f.filters)+1)
+		f.filters = append(f.filters, &fl)
+		writeJSON(w, &fl)
+
+	case path == "settings/filters":
+		writeJSON(w, &gmail.ListFiltersResponse{Filter: f.filters})
+
+	case strings.HasPrefix(path, "settings/filters/") && r.Method == http.MethodDelete:
+		id := strings.TrimPrefix(path, "settings/filters/")
+		f.filters = slices.DeleteFunc(f.filters, func(x *gmail.Filter) bool { return x.Id == id })
 		w.WriteHeader(http.StatusNoContent)
 
 	case path == "labels" && r.Method == http.MethodPost:

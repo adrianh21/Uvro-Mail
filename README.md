@@ -10,12 +10,21 @@ with Wails v3.
 - **Sort and filter** any view: newest, oldest or by sender, and show only unread, starred or suspicious mail.
 - **Snooze:** take mail out of the inbox until later today, tomorrow, the weekend, next week or a time you pick;
   it comes back unread with a notification. Snoozes are kept on this computer.
+- **Inbox tidying:** one-click unsubscribe from mailing lists, mute a conversation so new replies skip the inbox,
+  drag messages onto a label in the sidebar, and "Always do this for mail from…" rules, saved as real Gmail filters
+  so they also work on the web and your phone (manage them in **Settings → Rules**).
+- **Follow-up nudges:** mail you sent 3 to 14 days ago that got no answer is suggested at the top of the inbox.
 - **One-time codes** from verification emails are shown in the list, over the message and in notifications,
   ready to copy. The list also marks mail with attachments.
-- **Writing:** rich-text compose with attachments, drafts saved to Gmail, signature, recipient suggestions and
-  undo send.
+- **Writing:** rich-text compose with attachments, drafts saved to Gmail, signature, saved replies, recipient
+  suggestions and undo send.
+- **Schedule send:** the message waits in Gmail's Drafts and Uvro Mail sends it at the time you pick. Gmail's API
+  has no scheduled send, so this happens while the app is running (it can keep running in the tray); anything due
+  while it was closed goes out as soon as it next starts. See and cancel them in the **Scheduled** view.
 - **Safe reading:** emails are shown sandboxed with remote images blocked until you allow them; hovering a link
-  shows where it really goes. Dark emails can follow the app theme or always be on.
+  shows where it really goes, and links in suspicious mail ask before opening. Tracking pixels are always blocked
+  and the message says who was tracking. Dark emails can follow the app theme or always be on.
+- **Print or save as PDF** a message or a whole conversation (Ctrl+P).
 - **Security checks:** incoming mail is checked for failed sender verification, look-alike and made-up addresses,
   senders using your name, account threats from new senders, misleading links and risky attachments. Suspicious
   messages get a warning in the list and over the message.
@@ -51,8 +60,9 @@ The OAuth token is stored in Windows Credential Manager (entry `UvroMail`), not 
 key if you add one. Mail is cached locally in `%LOCALAPPDATA%\UvroMail\mail.db`; signing out deletes the cache.
 The app requests full Gmail access (`https://mail.google.com/`): read, label, archive, trash, send, and permanent
 delete, which emptying Trash and Spam needs. If your consent screen lists scopes under **Data access**, add that one.
-Sign-ins from older versions only granted `gmail.modify`; the first time you empty Trash or Spam the app asks you to
-sign in again (your mail cache is kept).
+It also requests `https://www.googleapis.com/auth/gmail.settings.basic` to create and delete Gmail filters for
+rules; add it too. Sign-ins from older versions lack one or both; the first time you need them (emptying Trash or
+Spam, or making a rule) the app asks you to sign in again (your mail cache is kept).
 
 ## Security
 
@@ -106,6 +116,11 @@ and can be edited on GitHub afterwards.
 | `internal/mail/actions.go` | Archive, trash/restore, star, read/unread, labels; view listing + first-open backfill |
 | `internal/mail/listing.go` | Sort and filter options for views, with paging cursors |
 | `internal/mail/snooze.go` | Snooze: Snoozed view, bringing mail back when it's due |
+| `internal/mail/schedule.go` | Schedule send: Scheduled view, sending drafts when they're due |
+| `internal/mail/mute.go` | Mute: keeps new replies in muted conversations out of the inbox |
+| `internal/mail/unsubscribe.go` | One-click unsubscribe (`List-Unsubscribe`): RFC 8058 POST, email or website |
+| `internal/mail/nudges.go` | Follow-up suggestions for sent mail with no reply |
+| `internal/mail/rules.go` | Rules as Gmail filters: create (optionally applied to cached mail), list, delete |
 | `internal/mail/codes.go` | Finds one-time codes in messages |
 | `internal/mail/attach_flags.go` | Marks cached mail that has attachments |
 | `internal/mail/threads.go` | Conversations: one row per thread, and the messages of a thread |
@@ -128,14 +143,18 @@ and can be edited on GitHub afterwards.
 | `frontend/src/components/inbox.tsx` | Sidebar, virtualized message list (loads more as you scroll) with sort/filter, multi-select + bulk actions, reading pane, keyboard shortcuts |
 | `frontend/src/components/message-view.tsx` | Reading pane: messages of a conversation, security banner, actions |
 | `frontend/src/components/email-frame.tsx` | Safe email renderer: DOMPurify + sandboxed iframe + CSP, remote images opt-in, link address tooltips |
-| `frontend/src/components/snooze.tsx` | Snooze dialog: quick choices or a date and time |
+| `frontend/src/components/snooze.tsx` | Snooze and schedule-send dialogs: quick choices or a date and time |
+| `frontend/src/components/rules.tsx` | "Always do this" rule dialog and the Rules list in Settings |
+| `frontend/src/components/nudges.tsx` | Follow-up bar at the top of the inbox |
 | `frontend/src/components/security.tsx` | Security banner, list marks, findings and the AI check |
 | `frontend/src/components/message-details-dialog.tsx` | Message details dialog |
 | `frontend/src/components/compose-dialog.tsx` | Compose window: attachments (button or drag-and-drop), draft autosave, Ctrl+Enter to send |
 | `frontend/src/components/rich-editor.tsx` | Tiptap rich-text editor + plain-text conversion |
 | `frontend/src/components/ai.tsx` | AI settings, summary card, AI reply dialog, compose AI menu, triage dialog (suggestions only run when you apply them) |
-| `frontend/src/components/settings-dialog.tsx` | Settings: appearance, window, notifications, writing, images, updates, AI |
-| `frontend/src/lib/prefs.ts` | Preferences saved on this computer |
+| `frontend/src/components/settings-dialog.tsx` | Settings: appearance, window, notifications, writing, saved replies, rules, images, updates, AI |
+| `frontend/src/lib/prefs.ts` | Preferences saved on this computer (including saved replies) |
+| `frontend/src/lib/trackers.ts` | Recognizes tracking pixels |
+| `frontend/src/lib/print.ts` | Print / save as PDF from a sandboxed frame |
 | `frontend/src/lib/shortcuts.ts` | Gmail-style shortcut dispatcher (`j`/`k`, `e`, `#`, `s`, `g i`, …); press `?` in the app for the full list |
 
 ## Roadmap
@@ -149,3 +168,5 @@ and can be edited on GitHub afterwards.
 7. ~~Installer and automatic updates~~
 8. ~~Security: message details, local checks, AI second opinion, list warnings, link previews~~
 9. ~~Sorting and filtering~~
+10. ~~Unsubscribe, schedule send, mute, print, saved replies, follow-ups, rules, drag to label, tracker notice~~
+11. Multiple accounts

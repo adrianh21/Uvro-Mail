@@ -4,6 +4,9 @@ export type EmailColors = "original" | "theme" | "dark";
 export type ListSort = "newest" | "oldest" | "sender";
 export const LIST_SORTS: ListSort[] = ["newest", "oldest", "sender"];
 
+/** A saved reply: rich text to insert while writing. */
+export type Template = { id: string; name: string; html: string };
+
 export type Prefs = {
   density: "comfortable" | "compact";
   conversations: boolean; // one row per conversation
@@ -20,6 +23,9 @@ export type Prefs = {
   signature: string; // plain text
   imageSenders: string[]; // addresses whose remote images load automatically
   collapsedLabels: string[]; // folded parents in the sidebar
+  templates: Template[];
+  /** Suggest following up on sent mail that got no answer. */
+  nudges: boolean;
 };
 
 const STORAGE_KEY = "uvro-prefs";
@@ -38,6 +44,8 @@ const DEFAULTS: Prefs = {
   signature: "",
   imageSenders: [],
   collapsedLabels: [],
+  templates: [],
+  nudges: true,
 };
 
 function load(): Prefs {
@@ -62,7 +70,17 @@ function load(): Prefs {
     signature: typeof raw.signature === "string" ? raw.signature : "",
     imageSenders: strings(raw.imageSenders),
     collapsedLabels: strings(raw.collapsedLabels),
+    templates: templates(raw.templates),
+    nudges: bool(raw.nudges, DEFAULTS.nudges),
   };
+}
+
+function templates(v: unknown): Template[] {
+  if (!Array.isArray(v)) return [];
+  return v.filter(
+    (t): t is Template =>
+      !!t && typeof t.id === "string" && typeof t.name === "string" && typeof t.html === "string",
+  );
 }
 
 // Older versions had a darkEmails checkbox: on meant "match the app theme".

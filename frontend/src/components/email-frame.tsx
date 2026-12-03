@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import DOMPurify from "dompurify";
 import { Browser } from "@wailsio/runtime";
 import { cn } from "@/lib/utils";
+import { trackerOf } from "@/lib/trackers";
 
 /**
  * Renders untrusted email HTML safely:
@@ -11,6 +12,7 @@ import { cn } from "@/lib/utils";
  *     anything DOMPurify missed cannot execute.
  *  3. A Content-Security-Policy inside the frame blocks all network loads
  *     (tracking pixels, remote CSS/fonts) unless remote images are allowed.
+ *     Images that look like tracking pixels are removed even then.
  *  4. Link clicks are intercepted and opened in the system browser. Where a
  *     link really goes is shown in a tooltip while it's hovered or focused.
  *
@@ -20,11 +22,24 @@ import { cn } from "@/lib/utils";
 
 const REMOTE_URL = /^(https?:)?\/\//i;
 
-function sanitize(html: string, allowRemote: boolean) {
+export function sanitize(html: string, allowRemote: boolean) {
   let remoteCount = 0;
+  const trackers = new Set<string>();
 
   DOMPurify.addHook("afterSanitizeAttributes", (node) => {
     if (node instanceof Element) {
+      if (node.tagName === "IMG") {
+        const src = node.getAttribute("src") ?? "";
+        const tracker = REMOTE_URL.test(src.trim())
+          ? trackerOf(src, node.getAttribute("width"), node.getAttribute("height"), node.getAttribute("style"))
+          : null;
+        if (tracker) {
+          trackers.add(tracker);
+          node.removeAttribute("src");
+          node.removeAttribute("srcset");
+          return;
+        }
+      }
       // Count (and, when blocked, neutralize) remote images.
       for (const attr of ["src", "background", "srcset"]) {
         const v = node.getAttribute(attr);
@@ -54,7 +69,7 @@ function sanitize(html: string, allowRemote: boolean) {
     for (const block of styleBlocks) {
       remoteCount += (block.match(/url\(\s*['"]?(https?:)?\/\//gi) ?? []).length;
     }
-    return { clean, remoteCount };
+    return { clean, remoteCount, trackers: [...trackers].sort() };
   } finally {
     DOMPurify.removeHook("afterSanitizeAttributes");
   }
@@ -89,7 +104,7 @@ function trailingQuote(d: Document): HTMLElement[] {
   return attributed ? [intro, quote] : [quote];
 }
 
-function buildDocument(clean: string, allowRemote: boolean, dark: boolean) {
+export function buildDocument(clean: string, allowRemote: boolean, dark: boolean) {
   const imgSrc = allowRemote ? "data: https: http:" : "data:";
   const csp =
     `default-src 'none'; script-src 'none'; img-src ${imgSrc}; ` +
@@ -108,7 +123,7 @@ function buildDocument(clean: string, allowRemote: boolean, dark: boolean) {
   return `<!doctype html><html><head>${head}</head>${clean.replace(/^<html[^>]*>|<\/html>$/gi, "")}</html>`;
 }
 
-export function EmailFrame({ html, allowRemote, dark, hideQuote, onHasQuote, onRemoteCount, onMailto }: {
+export function EmailFrame({ html, allowRemote, dark, hideQuote, onHasQuote, onRemoteCount, onTrackers, onMailto, onOpenLink }: {
   html: string;
   allowRemote: boolean;
   /** Show the email inverted, for the dark theme. */
@@ -117,18 +132,24 @@ export function EmailFrame({ html, allowRemote, dark, hideQuote, onHasQuote, onR
   hideQuote?: boolean;
   onHasQuote?: (has: boolean) => void;
   onRemoteCount?: (n: number) => void;
+  /** The tracking services whose pixels were removed. */
+  onTrackers?: (names: string[]) => void;
   /** A mailto: link was clicked. */
   onMailto: (href: string) => void;
+  /** A web link was clicked; opens it in the browser when not given. */
+  onOpenLink?: (href: string) => void;
 }) {
   const mailto = useRef(onMailto);
   mailto.current = onMailto;
+  const openLink = useRef(onOpenLink);
+  openLink.current = onOpenLink;
   const ref = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(200);
   const [link, setLink] = useState<{ href: string; rect: LinkRect } | null>(null);
 
-  const { doc, remoteCount } = useMemo(() => {
-    const { clean, remoteCount } = sanitize(html, allowRemote);
-    return { doc: buildDocument(clean, allowRemote, dark), remoteCount };
+  const { doc, remoteCount, trackers } = useMemo(() => {
+    const { clean, remoteCount, trackers } = sanitize(html, allowRemote);
+    return { doc: buildDocument(clean, allowRemote, dark), remoteCount, trackers };
   }, [html, allowRemote, dark]);
 
   const quote = useRef<HTMLElement[]>([]);
@@ -142,6 +163,9 @@ export function EmailFrame({ html, allowRemote, dark, hideQuote, onHasQuote, onR
   useEffect(showQuote, [hideQuote]);
 
   useEffect(() => onRemoteCount?.(remoteCount), [remoteCount, onRemoteCount]);
+  const trackerKey = trackers.join("|");
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => onTrackers?.(trackers), [trackerKey, onTrackers]);
 
   useEffect(() => {
     const iframe = ref.current;
@@ -231,7 +255,7 @@ export function EmailFrame({ html, allowRemote, dark, hideQuote, onHasQuote, onR
         e.preventDefault();
         const href = a.getAttribute("href") ?? "";
         if (/^mailto:/i.test(href)) mailto.current(href);
-        else if (/^https?:/i.test(href)) Browser.OpenURL(href);
+        else if (/^https?:/i.test(href)) (openLink.current ?? Browser.OpenURL)(href);
       });
     };
 

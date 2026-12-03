@@ -4,6 +4,13 @@ import {
   AlarmClockOff,
   Archive,
   ArrowLeft,
+  Bell,
+  BellOff,
+  CalendarX,
+  ListFilter,
+  MailMinus,
+  Printer,
+  ShieldOff,
   Clock,
   Copy,
   Download,
@@ -49,6 +56,7 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ItemButton } from "@/components/ui/item-button";
@@ -58,7 +66,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorBox } from "@/components/error-box";
 import { LabelBadge, LabelDot } from "@/components/mail-label";
 import { IconButton, Tip } from "@/components/tip";
-import { EmailFrame } from "@/components/email-frame";
+import { EmailFrame, linkParts } from "@/components/email-frame";
+import { confirmDialog } from "@/components/app-dialogs";
+import { formatSnooze } from "@/components/snooze";
+import { printMessages } from "@/lib/print";
+import { Browser } from "@wailsio/runtime";
 import { MessageDetailsDialog } from "@/components/message-details-dialog";
 import { SecurityBanner } from "@/components/security";
 import { askClaudeOnce, isAIAlarming, isAlarming, useCachedSecurityAI, useSecurityReport } from "@/lib/security";
@@ -99,6 +111,12 @@ export type MessageActions = {
   toggleLabel: (id: string, labelId: string, on: boolean) => Promise<boolean>;
   /** Called after star changes so the list can update. */
   updated: (id: string, change: { starred?: boolean }) => void;
+  mute: (id: string) => void;
+  unmute: (id: string) => void;
+  /** Takes a message id; the draft stays in Drafts. */
+  cancelSchedule: (id: string) => void;
+  /** Opens the rule dialog for mail from an address. */
+  makeRule: (from: string) => void;
 };
 
 /** Lets keyboard shortcuts act on what's open through its own state. */
@@ -109,6 +127,9 @@ export type MessageViewHandle = {
   messageId: string;
   toggleStar: () => void;
   summarize: () => void;
+  print: () => void;
+  /** Mutes, or unmutes a muted conversation. */
+  toggleMute: () => void;
 };
 
 function formatSize(bytes: number) {
@@ -138,6 +159,8 @@ const stub = (id: string): MessageSummary => ({
   attachments: false,
   code: "",
   snoozedUntil: 0,
+  muted: false,
+  scheduledAt: 0,
 });
 
 /**
@@ -329,7 +352,45 @@ export function MessageView({ id, openIds, userLabels, actions, handle, onBack }
     }
   }
 
-  if (handle) handle.current = { id, messageId: target.id, toggleStar, summarize: () => summarize(target.id) };
+  const muted = real.some((m) => m.muted);
+  const toggleMute = () => (muted ? actions.unmute(id) : actions.mute(id));
+  const prefs = getPrefs();
+
+  /** Prints the conversation (or message), as in the reading pane. */
+  async function printOne(messageId: string) {
+    try {
+      const d = await MailService.GetMessage(messageId);
+      printMessages(d.subject || subject, [d], !inSpam && prefs.imageSenders.includes(d.fromEmail.toLowerCase()));
+    } catch (e) {
+      notifyError(e);
+    }
+  }
+
+  async function print() {
+    const toPrint = real.length > 0 ? real : items!;
+    const t = toast.loading("Preparing to print…");
+    try {
+      const details = await Promise.all(toPrint.map((m) => MailService.GetMessage(m.id)));
+      const senders = details.map((d) => d.fromEmail.toLowerCase());
+      const allowRemote = !inSpam && senders.every((s) => prefs.imageSenders.includes(s));
+      toast.dismiss(t);
+      printMessages(subject, details, allowRemote);
+    } catch (e) {
+      toast.dismiss(t);
+      notifyError(e, () => void print());
+    }
+  }
+
+  if (handle)
+    handle.current = {
+      id,
+      messageId: target.id,
+      toggleStar,
+      summarize: () => summarize(target.id),
+      print: () => void print(),
+      toggleMute,
+    };
+  const sender = received[received.length - 1]?.fromEmail;
 
   const applied = userLabels.filter((l) => anyHas(l.id));
   const all = single ? "" : "conversation ";
@@ -353,7 +414,20 @@ export function MessageView({ id, openIds, userLabels, actions, handle, onBack }
           <IconButton label="Discard draft (#)" onClick={() => actions.discardDraft(target.id)}>
             <Trash2 />
           </IconButton>
-          <span className="ml-auto rounded bg-destructive/15 px-1.5 py-0.5 text-xs font-medium text-destructive">Draft</span>
+          {target.scheduledAt > 0 ? (
+            <>
+              <Tip label={`Sends ${new Date(target.scheduledAt).toLocaleString()}`}>
+                <span className="ml-auto flex items-center gap-1 rounded bg-primary/15 px-1.5 py-0.5 text-xs font-medium text-primary">
+                  <Clock className="size-3" /> Scheduled for {formatSnooze(target.scheduledAt)}
+                </span>
+              </Tip>
+              <IconButton label="Cancel scheduled send" onClick={() => actions.cancelSchedule(target.id)}>
+                <CalendarX />
+              </IconButton>
+            </>
+          ) : (
+            <span className="ml-auto rounded bg-destructive/15 px-1.5 py-0.5 text-xs font-medium text-destructive">Draft</span>
+          )}
         </div>
       ) : (
         <div className="flex h-12 shrink-0 items-center gap-0.5 border-b px-3">
@@ -451,6 +525,30 @@ export function MessageView({ id, openIds, userLabels, actions, handle, onBack }
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <IconButton label="More">
+                <MoreVertical />
+              </IconButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-64">
+              {!inTrash && !inSpam && (
+                <DropdownMenuItem onSelect={toggleMute}>
+                  {muted ? <Bell /> : <BellOff />} {muted ? `Unmute ${all || "message"}`.trim() : `Mute ${all || "message"}`.trim()}
+                  <DropdownMenuShortcut>M</DropdownMenuShortcut>
+                </DropdownMenuItem>
+              )}
+              {sender && (
+                <DropdownMenuItem onSelect={() => actions.makeRule(sender)}>
+                  <ListFilter /> <span className="truncate">Always do this for mail from {sender}…</span>
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem onSelect={() => void print()}>
+                <Printer /> Print or save as PDF
+                <DropdownMenuShortcut>Ctrl+P</DropdownMenuShortcut>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       )}
 
@@ -465,8 +563,19 @@ export function MessageView({ id, openIds, userLabels, actions, handle, onBack }
                 </span>
               )}
             </h1>
-            {applied.length > 0 && (
-              <div className="flex flex-wrap gap-1">
+            {(applied.length > 0 || muted) && (
+              <div className="flex flex-wrap items-center gap-1">
+                {muted && (
+                  <Tip label="Replies skip the inbox. Click to unmute.">
+                    <button
+                      type="button"
+                      onClick={() => actions.unmute(id)}
+                      className="flex items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-accent"
+                    >
+                      <BellOff className="size-3" /> Muted
+                    </button>
+                  </Tip>
+                )}
                 {applied.map((l) => (
                   <LabelBadge key={l.id} label={l} />
                 ))}
@@ -501,6 +610,7 @@ export function MessageView({ id, openIds, userLabels, actions, handle, onBack }
                   onSummarize={() => summarize(m.id)}
                   summary={summaryFor === m.id}
                   onCloseSummary={() => setSummaryFor(null)}
+                  onPrint={() => void printOne(m.id)}
                 />
               );
             })}
@@ -512,7 +622,7 @@ export function MessageView({ id, openIds, userLabels, actions, handle, onBack }
 }
 
 /** One message. In a conversation it can be closed to a single line. */
-function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSummarize, summary, onCloseSummary }: {
+function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSummarize, summary, onCloseSummary, onPrint }: {
   item: MessageSummary;
   single: boolean;
   expanded: boolean;
@@ -522,6 +632,7 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
   onSummarize: () => void;
   summary: boolean;
   onCloseSummary: () => void;
+  onPrint: () => void;
 }) {
   const { id } = item;
   const prefs = usePrefs();
@@ -532,6 +643,8 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
   const [darkChoice, setDarkChoice] = useState<boolean | null>(null); // for this message only
   const [showImages, setShowImages] = useState(false);
   const [remoteCount, setRemoteCount] = useState(0);
+  const [trackers, setTrackers] = useState<string[]>([]);
+  const [unsubscribing, setUnsubscribing] = useState(false);
   const [hasQuote, setHasQuote] = useState(false);
   const [showQuote, setShowQuote] = useState(false);
   const [saving, setSaving] = useState<Set<number>>(new Set());
@@ -601,9 +714,62 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
   }, [id, security, securityAI, prefs.autoAICheck]);
   const showBanner =
     !!security && ((isAlarming(security) && securityAI?.verdict !== "safe") || isAIAlarming(securityAI));
+  const scam = security?.level === "danger" || securityAI?.verdict === "dangerous";
   const name = msg?.fromName || item.fromName;
   const date = msg?.date || item.date;
   const fromEmail = msg?.fromEmail || item.fromEmail;
+
+  /** Leaves the mailing list the message came from. */
+  async function unsubscribe() {
+    const u = msg?.unsubscribe;
+    if (!msg || !u) return;
+    const how = u.oneClick
+      ? `Uvro Mail will ask ${name} to stop sending you this mail.`
+      : u.mailto
+        ? "Uvro Mail will send the list an unsubscribe email for you."
+        : "The list's unsubscribe page will open in your browser to finish.";
+    const ok = await confirmDialog({ title: `Unsubscribe from ${name}?`, description: how, confirmLabel: "Unsubscribe" });
+    if (!ok) return;
+    setUnsubscribing(true);
+    try {
+      const res = await MailService.Unsubscribe(id);
+      if (res.method === "website") {
+        Browser.OpenURL(res.url);
+      } else {
+        setMsg((m) => m && { ...m, unsubscribed: true });
+        toast(`Unsubscribed from ${name}`, {
+          description: "It can take a few days for their mail to stop.",
+          action: fromEmail ? { label: "Archive their mail", onClick: () => actions.makeRule(fromEmail) } : undefined,
+        });
+      }
+    } catch (e) {
+      notifyError(e, () => void unsubscribe());
+    } finally {
+      setUnsubscribing(false);
+    }
+  }
+
+  /** In suspicious mail, links open only after showing where they go. */
+  async function openLink(href: string) {
+    const { before, host, after } = linkParts(href);
+    const ok = await confirmDialog({
+      title: "Open this link?",
+      description: (
+        <>
+          This message looks suspicious. The link goes to:
+          <span className="mt-2 block rounded-md border bg-muted/40 px-2 py-1.5 font-mono text-xs break-all text-foreground">
+            {before}
+            <b>{host}</b>
+            <span className="text-muted-foreground">{after}</span>
+          </span>
+          <span className="mt-2 block">Only open it if you trust that site. Never sign in or pay through a link in an email you're unsure of.</span>
+        </>
+      ),
+      confirmLabel: "Open link",
+      destructive: true,
+    });
+    if (ok) Browser.OpenURL(href);
+  }
 
   function copy(text: string, what: string) {
     navigator.clipboard.writeText(text).then(
@@ -664,6 +830,16 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
       {fromEmail && (
         <ContextMenuItem onSelect={() => copy(fromEmail, "address")}>
           <Copy /> Copy sender's address
+        </ContextMenuItem>
+      )}
+      {fromEmail && !draft && !sent && (
+        <ContextMenuItem onSelect={() => actions.makeRule(fromEmail)}>
+          <ListFilter /> Always do this for mail from…
+        </ContextMenuItem>
+      )}
+      {!draft && (
+        <ContextMenuItem onSelect={onPrint}>
+          <Printer /> Print this message
         </ContextMenuItem>
       )}
       <ContextMenuItem onSelect={() => setDetailsOpen(true)}>
@@ -739,6 +915,26 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
               </ItemButton>
             )}
             <div className="flex shrink-0 items-center gap-0.5">
+              {msg?.unsubscribe &&
+                !draft &&
+                !sent &&
+                !inSpam &&
+                !scam &&
+                (msg.unsubscribed ? (
+                  <span className="mr-1 text-xs text-muted-foreground">Unsubscribed</span>
+                ) : (
+                  <Tip label="Stop getting this mailing list's emails">
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      className="mr-1 text-muted-foreground"
+                      disabled={unsubscribing}
+                      onClick={() => void unsubscribe()}
+                    >
+                      {unsubscribing ? <Loader2 className="animate-spin" /> : <MailMinus />} Unsubscribe
+                    </Button>
+                  </Tip>
+                ))}
               <span className="mr-1 text-xs text-muted-foreground">{date > 0 && new Date(date).toLocaleString()}</span>
               {canDarken && (
                 <IconButton label={dark ? "Show in original colors" : "Show in dark colors"} onClick={() => setDarkChoice(!dark)}>
@@ -801,6 +997,9 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
                           </DropdownMenuItem>
                         )}
                         <DropdownMenuSeparator />
+                        <DropdownMenuItem onSelect={onPrint}>
+                          <Printer /> Print this message
+                        </DropdownMenuItem>
                         <DropdownMenuItem onSelect={() => setDetailsOpen(true)}>
                           <Info /> Show details
                         </DropdownMenuItem>
@@ -837,10 +1036,13 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
               </Button>
             </div>
           )}
-          {remoteCount > 0 && !allowRemote && (
+          {remoteCount > 0 && !allowRemote ? (
             <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/40 px-3 py-2 text-sm">
               <ImageOff className="size-4 shrink-0 text-muted-foreground" />
-              <span className="min-w-40 flex-1 text-muted-foreground">Remote images are blocked to prevent tracking.</span>
+              <span className="min-w-40 flex-1 text-muted-foreground">
+                Remote images are blocked to prevent tracking.
+                {trackers.length > 0 && <TrackerNote trackers={trackers} />}
+              </span>
               <Button size="sm" variant="outline" onClick={() => setShowImages(true)}>
                 Show images
               </Button>
@@ -856,6 +1058,15 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
                 </Tip>
               )}
             </div>
+          ) : (
+            trackers.length > 0 && (
+              <p className="flex items-center gap-2 text-xs text-muted-foreground">
+                <ShieldOff className="size-3.5 shrink-0" />
+                <span>
+                  <TrackerNote trackers={trackers} />
+                </span>
+              </p>
+            )
           )}
 
           {msg.attachments && msg.attachments.length > 0 && (
@@ -905,7 +1116,9 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
             hideQuote={!single && !showQuote}
             onHasQuote={setHasQuote}
             onRemoteCount={setRemoteCount}
+            onTrackers={setTrackers}
             onMailto={actions.mailto}
+            onOpenLink={showBanner || scam ? (href) => void openLink(href) : undefined}
           />
           {!single && hasQuote && (
             <Button size="sm" variant="ghost" aria-expanded={showQuote} onClick={() => setShowQuote(!showQuote)}>
@@ -918,3 +1131,15 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
   );
 }
 
+/** "Blocked 2 trackers (Mailchimp, HubSpot)." */
+function TrackerNote({ trackers }: { trackers: string[] }) {
+  const n = trackers.length;
+  return (
+    <Tip label="Tracking pixels tell the sender when and where you opened an email. They're removed even when you show images.">
+      <span className="cursor-default">
+        {" "}
+        Blocked {n === 1 ? "a tracker" : `${n} trackers`} ({trackers.join(", ")}).
+      </span>
+    </Tip>
+  );
+}
