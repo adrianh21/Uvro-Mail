@@ -262,6 +262,12 @@ export interface MessageDetail {
      */
     "html": string;
     "attachments": Attachment[] | null;
+
+    /**
+     * Code is a one-time code (verification, sign-in) found in the message,
+     * for a "Copy code" button, or "".
+     */
+    "code": string;
 }
 
 /**

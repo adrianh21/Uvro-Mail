@@ -46,11 +46,15 @@ type MessageDetail struct {
 	// converted to escaped HTML. The frontend must sanitize and sandbox it.
 	HTML        string       `json:"html"`
 	Attachments []Attachment `json:"attachments"`
+	// Code is a one-time code (verification, sign-in) found in the message,
+	// for a "Copy code" button, or "".
+	Code string `json:"code"`
 }
 
 // GetMessage returns a parsed message, from the cache when possible.
 func (m *MailService) GetMessage(ctx context.Context, id string) (MessageDetail, error) {
 	if d, ok, err := m.store.GetBody(id); err == nil && ok {
+		d.Code = findCode(d)
 		return d, nil
 	}
 	d, err := m.fetchMessage(ctx, id)
@@ -60,6 +64,7 @@ func (m *MailService) GetMessage(ctx context.Context, id string) (MessageDetail,
 	if err := m.store.PutBody(d); err != nil {
 		log.Printf("cache message body %s: %v", id, err)
 	}
+	d.Code = findCode(d)
 	return d, nil
 }
 

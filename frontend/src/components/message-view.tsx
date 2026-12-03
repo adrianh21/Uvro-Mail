@@ -9,6 +9,7 @@ import {
   Forward,
   ImageOff,
   Info,
+  KeyRound,
   Inbox as InboxIcon,
   Loader2,
   Mail,
@@ -787,6 +788,17 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
         <>
           {security && isAlarming(security) && securityAI?.verdict !== "safe" && (
             <SecurityBanner report={security} ai={securityAI} onDetails={() => setDetailsOpen(true)} />
+          )}
+          {/* Not offered for mail the checks think is a scam. */}
+          {msg.code && security?.level !== "danger" && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border bg-muted/40 px-3 py-2 text-sm">
+              <KeyRound className="size-4 shrink-0 text-muted-foreground" />
+              <span className="text-muted-foreground">Code</span>
+              <span className="min-w-0 flex-1 font-mono text-base font-semibold tracking-wider select-all">{msg.code}</span>
+              <Button size="sm" variant="outline" onClick={() => copy(msg.code, "code")}>
+                <Copy /> Copy code
+              </Button>
+            </div>
           )}
           {remoteCount > 0 && !allowRemote && (
             <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/40 px-3 py-2 text-sm">
