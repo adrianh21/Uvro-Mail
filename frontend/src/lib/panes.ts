@@ -62,6 +62,8 @@ export function usePanes(ref: RefObject<HTMLElement | null>) {
     collapsed: saved.collapsed,
     single,
     sidebarWidth,
+    /** The sidebar's width when expanded. */
+    expandedWidth: saved.sidebar,
     listWidth: Math.min(saved.list, listMax),
     listMax,
     toggleSidebar: () => setSaved((s) => ({ ...s, collapsed: !s.collapsed })),
