@@ -3,17 +3,21 @@ import { Events, Window } from "@wailsio/runtime";
 import { useTheme } from "next-themes";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
+  AlarmClockOff,
   AlertCircle,
   Archive,
   CheckCheck,
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  Clock,
   Command as CommandIcon,
+  Copy,
   FileText,
   FolderPlus,
   Forward,
   Inbox as InboxIcon,
+  KeyRound,
   ListFilter,
   Keyboard,
   Loader2,
@@ -25,6 +29,7 @@ import {
   PanelLeft,
   PanelLeftClose,
   PanelLeftOpen,
+  Paperclip,
   Pencil,
   PenSquare,
   Plus,
@@ -84,7 +89,8 @@ import { LABEL_COLORS, LabelBadge, LabelDot, LabelInitial } from "@/components/m
 import { IconButton, Tip } from "@/components/tip";
 import { SecurityMark } from "@/components/security";
 import { cn } from "@/lib/utils";
-import { errorMessage, formatMailDate, initials } from "@/lib/format";
+import { errorMessage, formatFullDate, formatMailDate, initials } from "@/lib/format";
+import { formatSnooze, SnoozeDialog } from "@/components/snooze";
 import {
   dateGroup,
   hasOperators,
@@ -142,6 +148,7 @@ const READ_DELAY_MS = 1000;
 const SYSTEM_VIEWS = [
   { id: "INBOX", name: "Inbox", icon: InboxIcon },
   { id: "STARRED", name: "Starred", icon: Star },
+  { id: "snoozed", name: "Snoozed", icon: Clock },
   { id: "SENT", name: "Sent", icon: Send },
   { id: "DRAFT", name: "Drafts", icon: FileText },
   { id: "ALL", name: "All Mail", icon: Mails },
@@ -188,6 +195,10 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   const [results, setResults] = useState<MessageSummary[] | null>(null);
   const [compose, setCompose] = useState<{ mode: ComposeMode; draft: Draft | null }>({ mode: "new", draft: null });
   const [helpOpen, setHelpOpen] = useState(false);
+  /** Rows the snooze dialog is open for. */
+  const [snoozeFor, setSnoozeFor] = useState<string[] | null>(null);
+  // Kept while the dialog closes, so its text doesn't change as it fades.
+  const snoozeWhat = useRef("");
   const [ai, setAI] = useState<AIStatus | null>(null);
   const [aiSettingsOpen, setAISettingsOpen] = useState(false);
   const [aiReplyFor, setAIReplyFor] = useState<string | null>(null);
@@ -635,7 +646,48 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   const count = (rows: string[], word: string) =>
     rows.length === 1 ? word : `${plural(rows.length, noun(rows))} ${word.toLowerCase()}`;
 
+  /** Snoozes rows until a time (unix ms); undo puts back what was there. */
+  function snoozeRows(rows: string[], until: number) {
+    const before = Math.max(0, ...rows.map((id) => listRef.current.find((m) => m.id === id)?.snoozedUntil ?? 0));
+    withUndo({
+      rows,
+      removeFromView: view === "INBOX",
+      run: (ids) => MailService.Snooze(ids, until),
+      undo: (ids, had) => async () => {
+        if (before > Date.now()) return MailService.Snooze(ids, before);
+        await MailService.CancelSnooze(ids);
+        const back = had("INBOX");
+        if (back.length) await MailService.MoveToInbox(back);
+      },
+      message: `${count(rows, "Snoozed")} until ${formatSnooze(until)}`,
+    });
+  }
+
+  async function copyCode(code: string) {
+    try {
+      await navigator.clipboard.writeText(code);
+      toast("Copied code");
+    } catch (e) {
+      notifyError(e);
+    }
+  }
+
   const bulk = {
+    snooze: (rows: string[]) => setSnoozeFor(rows),
+    unsnooze: (rows: string[]) => {
+      const until = Math.max(0, ...rows.map((id) => listRef.current.find((m) => m.id === id)?.snoozedUntil ?? 0));
+      withUndo({
+        rows,
+        removeFromView: view === "snoozed",
+        // Like Move to inbox: your own messages don't belong there.
+        run: async (ids, had) => {
+          await MailService.MoveToInbox(unlessAll(ids, had("SENT")));
+          await MailService.CancelSnooze(ids);
+        },
+        undo: (ids) => (until > Date.now() ? () => MailService.Snooze(ids, until) : null),
+        message: count(rows, "Unsnoozed"),
+      });
+    },
     archive: (rows: string[]) =>
       withUndo({
         rows,
@@ -974,6 +1026,8 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
       if (requireAI()) setAIReplyFor(replyTarget(id));
     },
     archive: (id) => bulk.archive([id]),
+    snooze: (id) => bulk.snooze([id]),
+    unsnooze: (id) => bulk.unsnooze([id]),
     moveToInbox: (id) => bulk.moveToInbox([id]),
     trash: (id) => bulk.trash([id]),
     restore: (id) => bulk.restore([id]),
@@ -1144,6 +1198,11 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     }),
     "#": remove,
     Delete: remove,
+    b: onTargets((ids, msgs) => {
+      if (view === "TRASH" || view === "DRAFT" || view === "SPAM") return false;
+      if (msgs.length && msgs.every((m) => m.snoozedUntil > 0)) bulk.unsnooze(ids);
+      else bulk.snooze(ids);
+    }),
     s: onTargets((ids, msgs) => {
       if (view === "DRAFT") return false;
       starTargets(ids, msgs);
@@ -1491,6 +1550,13 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
         if (msgs.some((m) => m.labels?.includes("INBOX")))
           add("Message", `Archive ${what}`, <Archive />, () => bulk.archive(ids), "E");
         else if (!spam) add("Message", `Move ${what} to inbox`, <InboxIcon />, () => bulk.moveToInbox(ids));
+        if (!spam) {
+          if (msgs.every((m) => m.snoozedUntil > 0))
+            add("Message", `Unsnooze ${what}`, <AlarmClockOff />, () => bulk.unsnooze(ids), "B");
+          else add("Message", `Snooze ${what}…`, <Clock />, () => bulk.snooze(ids), "B", "remind later");
+        }
+        if (ids.length === 1 && msgs[0].code && msgs[0].security !== "danger")
+          add("Message", "Copy code", <Copy />, () => void copyCode(msgs[0].code), undefined, "one-time passcode otp");
         add("Message", `Delete ${what}`, <Trash2 />, () => bulk.trash(ids), "#", "trash remove");
         if (spam) add("Message", "Not spam", <ShieldCheck />, () => bulk.notSpam(ids));
         else if (canSpam(msgs)) add("Message", "Report spam", <ShieldAlert />, () => bulk.spam(ids), "!", "junk");
@@ -1589,6 +1655,16 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
                 <InboxIcon /> Move to inbox
               </ContextMenuItem>
             )}
+            {!every("SPAM") &&
+              (msgs.every((x) => x.snoozedUntil > 0) ? (
+                <ContextMenuItem onSelect={() => bulk.unsnooze(ids)}>
+                  <AlarmClockOff /> Unsnooze
+                </ContextMenuItem>
+              ) : (
+                <ContextMenuItem onSelect={() => bulk.snooze(ids)}>
+                  <Clock /> Snooze…
+                </ContextMenuItem>
+              ))}
             <ContextMenuItem onSelect={() => bulk.trash(ids)}>
               <Trash2 /> Delete
             </ContextMenuItem>
@@ -1598,6 +1674,11 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
               </ContextMenuItem>
             )}
           </>
+        )}
+        {ids.length === 1 && m.code && m.security !== "danger" && (
+          <ContextMenuItem onSelect={() => void copyCode(m.code)}>
+            <Copy /> Copy code {m.code}
+          </ContextMenuItem>
         )}
         <ContextMenuSeparator />
         <ContextMenuItem onSelect={() => bulk.setUnread(ids, !anyUnread)}>
@@ -2023,6 +2104,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
                       onClick={(e) => onRowClick(row.index, e)}
                       onDoubleClick={isDraft(m) ? () => editDraft(m.id) : undefined}
                       onCheck={(e) => toggleCheck(row.index, e)}
+                      onCopyCode={(c) => void copyCode(c)}
                     />
                   );
                 })}
@@ -2108,6 +2190,16 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
         onNeedAI={() => setAISettingsOpen(true)}
       />
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} commands={paletteOpen ? commands() : NO_COMMANDS} />
+      <SnoozeDialog
+        open={snoozeFor !== null}
+        what={
+          snoozeFor
+            ? (snoozeWhat.current = snoozeFor.length > 1 ? plural(snoozeFor.length, noun(snoozeFor)) : `this ${noun(snoozeFor)}`)
+            : snoozeWhat.current
+        }
+        onPick={(until) => snoozeFor && snoozeRows(snoozeFor, until)}
+        onClose={() => setSnoozeFor(null)}
+      />
       <SettingsDialog
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
@@ -2142,6 +2234,9 @@ type ListError = { text: string; retry: "reload" | "search" | "more" };
 
 type Bulk = {
   archive: (ids: string[]) => void;
+  /** Asks when to bring them back. */
+  snooze: (ids: string[]) => void;
+  unsnooze: (ids: string[]) => void;
   moveToInbox: (ids: string[]) => void;
   trash: (ids: string[]) => void;
   restore: (ids: string[]) => void;
@@ -2201,6 +2296,16 @@ function BulkBar({ ids, list, view, userLabels, onSelectAll, bulk }: {
               <InboxIcon />
             </IconButton>
           )}
+          {view !== "SPAM" &&
+            (selected.length > 0 && selected.every((m) => m.snoozedUntil > 0) ? (
+              <IconButton label="Unsnooze (B)" onClick={() => bulk.unsnooze(ids)}>
+                <AlarmClockOff />
+              </IconButton>
+            ) : (
+              <IconButton label="Snooze (B)" onClick={() => bulk.snooze(ids)}>
+                <Clock />
+              </IconButton>
+            ))}
           <IconButton label="Delete (#)" onClick={() => bulk.trash(ids)}>
             <Trash2 />
           </IconButton>
@@ -2458,7 +2563,7 @@ function SortFilterMenu({ sort, onSort, filters, onFilters }: {
 }
 
 function MessageRow({
-  index, measureRef, top, msg, note, selected, checked, group, compact, sentView, chips, terms, menu, bulk, onStar, onClick, onDoubleClick, onCheck,
+  index, measureRef, top, msg, note, selected, checked, group, compact, sentView, chips, terms, menu, bulk, onStar, onClick, onDoubleClick, onCheck, onCopyCode,
 }: {
   index: number;
   measureRef: (el: HTMLElement | null) => void;
@@ -2480,6 +2585,7 @@ function MessageRow({
   onClick: (e: React.MouseEvent) => void;
   onDoubleClick?: () => void;
   onCheck: (e: { shiftKey: boolean }) => void;
+  onCopyCode: (code: string) => void;
 }) {
   const draft = isDraft(msg);
   const has = (l: string) => !!msg.labels?.includes(l);
@@ -2487,6 +2593,8 @@ function MessageRow({
   const name = sent && msg.to ? `To: ${msg.to}` : senderNames(msg);
   const size = msg.thread?.ids?.length ?? 1;
   const ids = [msg.id];
+  // Not offered for mail the checks think is a scam.
+  const code = msg.security === "danger" ? "" : msg.code;
   return (
     <li
       ref={measureRef}
@@ -2545,13 +2653,34 @@ function MessageRow({
                   </Tip>
                 )}
                 {msg.security && <SecurityMark level={msg.security} />}
+                {msg.attachments && (
+                  <Paperclip className="size-3.5 shrink-0 text-muted-foreground" role="img" aria-label="Has attachments" />
+                )}
                 {msg.starred && <Star className="size-3.5 shrink-0 fill-yellow-400 text-yellow-400" aria-label="Starred" />}
-                <span className="shrink-0 text-xs text-muted-foreground">{formatMailDate(msg.date)}</span>
+                {msg.snoozedUntil > 0 ? (
+                  <Tip label={`Snoozed until ${formatFullDate(msg.snoozedUntil)}`}>
+                    <span className="flex shrink-0 items-center gap-1 text-xs text-primary">
+                      <Clock className="size-3" aria-hidden />
+                      {formatSnooze(msg.snoozedUntil)}
+                    </span>
+                  </Tip>
+                ) : (
+                  <Tip label={formatFullDate(msg.date)}>
+                    <span className="shrink-0 text-xs text-muted-foreground">{formatMailDate(msg.date)}</span>
+                  </Tip>
+                )}
               </div>
               <div className="flex w-full items-center gap-1.5">
                 <span className={cn("min-w-0 flex-1 truncate text-sm", msg.unread ? "font-medium" : "text-foreground/80")}>
                   <Highlight text={msg.subject || "(no subject)"} terms={terms} />
                 </span>
+                {code && (
+                  <span className="flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 font-mono text-xs font-semibold tracking-wider text-foreground">
+                    <KeyRound className="size-3 text-muted-foreground" aria-hidden />
+                    <span className="sr-only">Code </span>
+                    {code}
+                  </span>
+                )}
                 {chips.slice(0, 2).map((l) => (
                   <LabelBadge key={l.id} label={l} short className="max-w-24 py-0 text-[11px] leading-4" />
                 ))}
@@ -2576,7 +2705,7 @@ function MessageRow({
             <div
               className={cn(
                 "absolute right-2 hidden rounded-md bg-popover p-0.5 shadow-sm ring-1 ring-foreground/10 group-hover:flex group-has-[:focus-visible]:flex",
-                compact ? "top-1" : "top-1.5",
+                compact ? "top-6" : "top-7.5",
               )}
             >
               {draft ? (
@@ -2609,6 +2738,22 @@ function MessageRow({
                       <InboxIcon />
                     </RowButton>
                   )}
+                  {code && (
+                    <RowButton label={`Copy code ${code}`} onClick={() => onCopyCode(code)}>
+                      <Copy />
+                    </RowButton>
+                  )}
+                  {!has("TRASH") &&
+                    !has("SPAM") &&
+                    (msg.snoozedUntil > 0 ? (
+                      <RowButton label="Unsnooze" onClick={() => bulk.unsnooze(ids)}>
+                        <AlarmClockOff />
+                      </RowButton>
+                    ) : (
+                      <RowButton label="Snooze" onClick={() => bulk.snooze(ids)}>
+                        <Clock />
+                      </RowButton>
+                    ))}
                   {!has("TRASH") && (
                     <RowButton label="Delete" onClick={() => bulk.trash(ids)}>
                       <Trash2 />

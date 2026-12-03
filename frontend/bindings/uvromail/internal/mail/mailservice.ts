@@ -57,6 +57,14 @@ export function CancelSend(id: string): $CancellablePromise<void> {
 }
 
 /**
+ * CancelSnooze forgets snoozes; the app moves the mail back to the inbox
+ * itself (as for Move to inbox), so it's also the undo for Snooze.
+ */
+export function CancelSnooze(ids: string[] | null): $CancellablePromise<void> {
+    return $Call.ByID(2487077282, ids);
+}
+
+/**
  * CheckSecurity runs the local security checks on a message: sender
  * verification, look-alike addresses, misleading links and risky
  * attachments.
@@ -418,7 +426,8 @@ export function SetUnread(ids: string[] | null, unread: boolean): $CancellablePr
 
 /**
  * ShowNotification shows a desktop notification. Clicking it brings the app
- * to the front and opens messageID (if any).
+ * to the front and opens messageID (if any). If that message has a one-time
+ * code, the notification shows it with a Copy code button.
  */
 export function ShowNotification(title: string, body: string, messageID: string): $CancellablePromise<void> {
     return $Call.ByID(1158731536, title, body, messageID);
@@ -443,6 +452,13 @@ export function SignIn(): $CancellablePromise<$models.Status> {
  */
 export function SignOut(): $CancellablePromise<void> {
     return $Call.ByID(320767001);
+}
+
+/**
+ * Snooze takes messages out of the inbox until `until` (unix ms).
+ */
+export function Snooze(ids: string[] | null, until: number): $CancellablePromise<void> {
+    return $Call.ByID(2321390576, ids, until);
 }
 
 /**

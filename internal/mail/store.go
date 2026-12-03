@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -304,6 +305,13 @@ func (s *Store) UpsertMessage(m storedMessage) error {
 			return err
 		}
 	}
+	// A downloaded body knows better (see PutBody).
+	if _, err := tx.Exec(`INSERT INTO ai_results(message_id, kind, result, created_at)
+		SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM message_bodies WHERE id = ?)
+		ON CONFLICT(message_id, kind) DO UPDATE SET result = excluded.result, created_at = excluded.created_at`,
+		m.ID, kindAttach, flag(m.Attachments), time.Now().UnixMilli(), m.ID); err != nil {
+		return err
+	}
 	if m.Recipients != nil {
 		if _, err := tx.Exec(`DELETE FROM message_recipients WHERE message_id = ?`, m.ID); err != nil {
 			return err
@@ -358,7 +366,23 @@ const summaryColumns = `m.id, m.thread_id, m.from_name, m.from_email, m.subject,
 	COALESCE((SELECT group_concat(x.label_id, ' ') FROM message_labels x WHERE x.message_id = m.id), ''),
 	COALESCE((SELECT group_concat(CASE WHEN r.name <> '' THEN r.name ELSE r.email END, ', ')
 		FROM message_recipients r WHERE r.message_id = m.id), ''),
-	COALESCE((SELECT a.result FROM ai_results a WHERE a.message_id = m.id AND a.kind = 'alert'), '')`
+	COALESCE((SELECT a.result FROM ai_results a WHERE a.message_id = m.id AND a.kind = 'alert'), ''),
+	EXISTS(SELECT 1 FROM ai_results a WHERE a.message_id = m.id AND a.kind = 'attach' AND a.result = '1'),
+	COALESCE((SELECT CAST(a.result AS INTEGER) FROM ai_results a WHERE a.message_id = m.id AND a.kind = 'snooze'), 0)`
+
+// Per-message flags kept with the AI results, so the cache needs no new
+// columns.
+const (
+	kindAttach = "attach" // "1" if the message has attachments, else "0"
+	kindSnooze = "snooze" // when a snoozed message comes back, unix ms
+)
+
+func flag(b bool) string {
+	if b {
+		return "1"
+	}
+	return "0"
+}
 
 func scanSummaries(rows *sql.Rows) ([]MessageSummary, error) {
 	defer rows.Close()
@@ -366,10 +390,15 @@ func scanSummaries(rows *sql.Rows) ([]MessageSummary, error) {
 	for rows.Next() {
 		var m MessageSummary
 		var labels string
-		if err := rows.Scan(&m.ID, &m.ThreadID, &m.FromName, &m.FromEmail, &m.Subject, &m.Snippet, &m.Date, &m.Unread, &m.Starred, &labels, &m.To, &m.Security); err != nil {
+		if err := rows.Scan(&m.ID, &m.ThreadID, &m.FromName, &m.FromEmail, &m.Subject, &m.Snippet, &m.Date, &m.Unread, &m.Starred, &labels, &m.To, &m.Security, &m.Attachments, &m.SnoozedUntil); err != nil {
 			return nil, err
 		}
 		m.Labels = strings.Fields(labels)
+		// Gmail sends previews HTML-escaped ("don&#39;t").
+		m.Snippet = html.UnescapeString(m.Snippet)
+		if m.Security != SeverityDanger {
+			m.Code = findCode(MessageDetail{Subject: m.Subject, Text: m.Snippet, Labels: m.Labels})
+		}
 		out = append(out, m)
 	}
 	return out, rows.Err()
@@ -407,6 +436,8 @@ func (s *Store) listByLabel(label, cursor string, limit int, opts ListOptions, w
 	switch label {
 	case ViewAllMail:
 		from, args, filter = `FROM messages m`, nil, notSpamOrTrash
+	case ViewSnoozed:
+		from, args, filter = `FROM messages m JOIN ai_results z ON z.message_id = m.id AND z.kind = 'snooze'`, nil, notSpamOrTrash
 	case "SPAM", "TRASH":
 	default:
 		filter = notSpamOrTrash
@@ -515,7 +546,10 @@ func (s *Store) PutBody(d MessageDetail) error {
 		SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM messages WHERE id = ?)
 		ON CONFLICT(id) DO UPDATE SET detail_json = excluded.detail_json, fetched_at = excluded.fetched_at`,
 		d.ID, string(b), time.Now().UnixMilli(), d.ID)
-	return err
+	if err != nil {
+		return err
+	}
+	return s.PutAIResult(kindAttach, d.ID, flag(len(d.Attachments) > 0))
 }
 
 // --- labels ---

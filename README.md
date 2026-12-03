@@ -8,6 +8,10 @@ with Wails v3.
 - **Mail:** a fast local copy of your mailbox with background sync, conversations or single messages, labels
   (with colors and nesting), search of the local copy or all of Gmail, and Gmail-style keyboard shortcuts.
 - **Sort and filter** any view: newest, oldest or by sender, and show only unread, starred or suspicious mail.
+- **Snooze:** take mail out of the inbox until later today, tomorrow, the weekend, next week or a time you pick;
+  it comes back unread with a notification. Snoozes are kept on this computer.
+- **One-time codes** from verification emails are shown in the list, over the message and in notifications,
+  ready to copy. The list also marks mail with attachments.
 - **Writing:** rich-text compose with attachments, drafts saved to Gmail, signature, recipient suggestions and
   undo send.
 - **Safe reading:** emails are shown sandboxed with remote images blocked until you allow them; hovering a link
@@ -99,6 +103,9 @@ and can be edited on GitHub afterwards.
 | `internal/mail/sync.go` | Background sync: resumable first sync, then `history.list` every 30s; rate-limited with retries |
 | `internal/mail/actions.go` | Archive, trash/restore, star, read/unread, labels; view listing + first-open backfill |
 | `internal/mail/listing.go` | Sort and filter options for views, with paging cursors |
+| `internal/mail/snooze.go` | Snooze: Snoozed view, bringing mail back when it's due |
+| `internal/mail/codes.go` | Finds one-time codes in messages |
+| `internal/mail/attach_flags.go` | Marks cached mail that has attachments |
 | `internal/mail/threads.go` | Conversations: one row per thread, and the messages of a thread |
 | `internal/mail/labels.go` | Mark all read, empty Trash/Spam, label counts |
 | `internal/mail/search.go` | Gmail search, label creation, unread counts |
@@ -119,6 +126,7 @@ and can be edited on GitHub afterwards.
 | `frontend/src/components/inbox.tsx` | Sidebar, virtualized message list (loads more as you scroll) with sort/filter, multi-select + bulk actions, reading pane, keyboard shortcuts |
 | `frontend/src/components/message-view.tsx` | Reading pane: messages of a conversation, security banner, actions |
 | `frontend/src/components/email-frame.tsx` | Safe email renderer: DOMPurify + sandboxed iframe + CSP, remote images opt-in, link address tooltips |
+| `frontend/src/components/snooze.tsx` | Snooze dialog: quick choices or a date and time |
 | `frontend/src/components/security.tsx` | Security banner, list marks, findings and the AI check |
 | `frontend/src/components/message-details-dialog.tsx` | Message details dialog |
 | `frontend/src/components/compose-dialog.tsx` | Compose window: attachments (button or drag-and-drop), draft autosave, Ctrl+Enter to send |
