@@ -30,9 +30,11 @@ export function SecurityMark({ level }: { level: string }) {
 
 /** The warning shown over a message the checks found suspicious, with
  * Claude's verdict when it has given one. */
-export function SecurityBanner({ report, ai, onDetails }: {
+export function SecurityBanner({ report, ai, checking, onDetails }: {
   report: SecurityReport;
   ai?: AISecurity | null;
+  /** Claude is reviewing the message right now. */
+  checking?: boolean;
   onDetails: () => void;
 }) {
   const danger = ai ? ai.verdict === "dangerous" : report.level === "danger";
@@ -54,6 +56,11 @@ export function SecurityBanner({ report, ai, onDetails }: {
       )}
       <div className="min-w-0 flex-1 space-y-0.5">
         <p className="font-medium">{danger ? "This message may be a scam" : "Be careful with this message"}</p>
+        {checking && !ai && (
+          <p className="flex items-center gap-1.5 text-muted-foreground" aria-live="polite">
+            <Loader2 className="size-3.5 shrink-0 animate-spin" /> Claude is reviewing this message…
+          </p>
+        )}
         {ai?.summary && (
           <p className="flex items-start gap-1.5 text-muted-foreground">
             <Sparkles className="mt-0.5 size-3.5 shrink-0" aria-label="Claude says" />

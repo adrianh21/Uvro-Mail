@@ -16,11 +16,13 @@ with Wails v3.
   undo send.
 - **Safe reading:** emails are shown sandboxed with remote images blocked until you allow them; hovering a link
   shows where it really goes. Dark emails can follow the app theme or always be on.
-- **Security checks:** incoming mail is checked for failed sender verification, look-alike addresses, misleading
-  links and risky attachments. Suspicious messages get a warning in the list and over the message.
+- **Security checks:** incoming mail is checked for failed sender verification, look-alike and made-up addresses,
+  senders using your name, account threats from new senders, misleading links and risky attachments. Suspicious
+  messages get a warning in the list and over the message.
 - **Message details:** headers, sender verification results and the original message (`.eml`) download.
 - **AI (optional, with your own Anthropic API key):** summaries, reply drafts, writing help, inbox triage,
-  natural-language search, and a second opinion on suspicious mail, by hand or automatically. Choose the Claude model
+  natural-language search, and a second opinion on suspicious mail, by hand or automatically (optionally for all
+  mail from new senders). Choose the Claude model
   in **AI settings**. Suggested actions only run when you apply them.
 - **Desktop:** notifications for new mail, optionally keep running in the tray, and automatic updates.
 

@@ -396,10 +396,11 @@ export function SetAIModel(id: string): $CancellablePromise<void> {
 
 /**
  * SetAutoSecurityAI turns on or off asking Claude about new mail the local
- * checks find suspicious. It's off until the app says otherwise.
+ * checks find suspicious, and with newSenders, all new mail from people you
+ * haven't had mail from. It's off until the app says otherwise.
  */
-export function SetAutoSecurityAI(on: boolean): $CancellablePromise<void> {
-    return $Call.ByID(3720329781, on);
+export function SetAutoSecurityAI(on: boolean, newSenders: boolean): $CancellablePromise<void> {
+    return $Call.ByID(3720329781, on, newSenders);
 }
 
 /**

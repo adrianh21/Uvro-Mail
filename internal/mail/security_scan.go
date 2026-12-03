@@ -55,9 +55,11 @@ func (m *MailService) noteLocalAlert(id, level string) {
 }
 
 // SetAutoSecurityAI turns on or off asking Claude about new mail the local
-// checks find suspicious. It's off until the app says otherwise.
-func (m *MailService) SetAutoSecurityAI(on bool) {
+// checks find suspicious, and with newSenders, all new mail from people you
+// haven't had mail from. It's off until the app says otherwise.
+func (m *MailService) SetAutoSecurityAI(on, newSenders bool) {
 	m.autoSecurityAI.Store(on)
+	m.aiNewSenders.Store(on && newSenders)
 }
 
 // scanNewMail runs the security checks on newly arrived inbox mail, so the
@@ -79,8 +81,14 @@ func (m *MailService) scanNewMail(ctx context.Context, msgs []MessageSummary) {
 			log.Printf("security scan of %s: %v", msg.ID, err)
 			continue
 		}
-		if r.Skipped != "" || alertFromLevel(r.Level) == "" || !m.autoSecurityAI.Load() {
+		if r.Skipped != "" || !m.autoSecurityAI.Load() {
 			continue
+		}
+		if alertFromLevel(r.Level) == "" && !(m.aiNewSenders.Load() && firstMessage(r)) {
+			continue
+		}
+		if ai, err := m.CachedSecurityAI(msg.ID); err == nil && ai != nil {
+			continue // already reviewed
 		}
 		if _, err := m.CheckSecurityAI(ctx, msg.ID, false); err != nil {
 			if errors.Is(err, errNoAIKey) {
@@ -89,4 +97,14 @@ func (m *MailService) scanNewMail(ctx context.Context, msgs []MessageSummary) {
 			log.Printf("AI security check of %s: %v", msg.ID, err)
 		}
 	}
+}
+
+// firstMessage reports whether the checks found the sender is new to you.
+func firstMessage(r SecurityReport) bool {
+	for _, f := range r.Findings {
+		if f.Title == firstMessageTitle {
+			return true
+		}
+	}
+	return false
 }
