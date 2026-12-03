@@ -435,7 +435,8 @@ export function MessageView({ id, openIds, userLabels, actions, handle, onBack }
       )}
 
       <ScrollArea className="min-h-0 flex-1">
-        <div className="space-y-4 p-4">
+        {/* Capped so the controls stay near the text on wide windows. */}
+        <div className="mx-auto max-w-5xl space-y-4 p-4">
           <div className="space-y-2">
             <h1 className="text-xl font-semibold wrap-anywhere">
               {subject || "(no subject)"}
@@ -791,10 +792,10 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
           )}
           {/* Not offered for mail the checks think is a scam. */}
           {msg.code && security?.level !== "danger" && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border bg-muted/40 px-3 py-2 text-sm">
+            <div className="flex w-fit max-w-full flex-wrap items-center gap-x-3 gap-y-2 rounded-md border bg-muted/40 px-3 py-2 text-sm">
               <KeyRound className="size-4 shrink-0 text-muted-foreground" />
               <span className="text-muted-foreground">Code</span>
-              <span className="min-w-0 flex-1 font-mono text-base font-semibold tracking-wider select-all">{msg.code}</span>
+              <span className="min-w-0 font-mono text-base font-semibold tracking-wider select-all">{msg.code}</span>
               <Button size="sm" variant="outline" onClick={() => copy(msg.code, "code")}>
                 <Copy /> Copy code
               </Button>

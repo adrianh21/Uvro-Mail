@@ -96,6 +96,10 @@ func (n *fakeNotifier) SendNotification(o notifications.NotificationOptions) err
 	return nil
 }
 
+func (n *fakeNotifier) SendNotificationWithActions(o notifications.NotificationOptions) error {
+	return n.SendNotification(o)
+}
+
 func TestShowNotificationCleansText(t *testing.T) {
 	m := &MailService{}
 	if err := m.ShowNotification("a", "b", "1"); err == nil {
