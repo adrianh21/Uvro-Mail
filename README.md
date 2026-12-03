@@ -1,18 +1,79 @@
 # Uvro Mail
 
-A personal Gmail desktop client. Go backend + React/TypeScript frontend (shadcn/ui, Tailwind v4), built with Wails v3.
+A personal Gmail desktop client for Windows. Go backend + React/TypeScript frontend (shadcn/ui, Tailwind v4), built
+with Wails v3.
+
+## Features
+
+- **Mail:** a fast local copy of your mailbox with background sync, conversations or single messages, labels
+  (with colors and nesting), search of the local copy or all of Gmail, and Gmail-style keyboard shortcuts.
+- **Sort and filter** any view: newest, oldest or by sender, and show only unread, starred or suspicious mail.
+- **Writing:** rich-text compose with attachments, drafts saved to Gmail, signature, recipient suggestions and
+  undo send.
+- **Safe reading:** emails are shown sandboxed with remote images blocked until you allow them; hovering a link
+  shows where it really goes. Dark emails can follow the app theme or always be on.
+- **Security checks:** incoming mail is checked for failed sender verification, look-alike addresses, misleading
+  links and risky attachments. Suspicious messages get a warning in the list and over the message.
+- **Message details:** headers, sender verification results and the original message (`.eml`) download.
+- **AI (optional, with your own Anthropic API key):** summaries, reply drafts, writing help, inbox triage,
+  natural-language search, and a second opinion on suspicious mail, by hand or automatically. Choose the Claude model
+  in **AI settings**. Suggested actions only run when you apply them.
+- **Desktop:** notifications for new mail, optionally keep running in the tray, and automatic updates.
 
 ## Install
 
 Download **Uvro-Mail-Setup.exe** from the [latest release](https://github.com/adrianh21/Uvro-Mail/releases/latest)
-and run it. It installs for your Windows account only (into `%LOCALAPPDATA%ProgramsUvro Mail`), so it doesn't
+and run it. It installs for your Windows account only (into `%LOCALAPPDATA%\Programs\Uvro Mail`), so it doesn't
 need an administrator. The installer isn't code-signed, so Windows SmartScreen may warn the first time: choose
-**More info → Run anyway**.
+**More info → Run anyway**. You'll also need to [set up Google access](#one-time-google-setup) once.
 
 Installed copies check GitHub for a newer release shortly after starting and every 6 hours, download it in the
 background (verified against the release's `SHA256SUMS`), and offer **Restart** when it's ready. You can also
 check from **Settings → Updates**. Builds made with `wails3 build`/`wails3 dev` report version `dev` and don't
 update themselves.
+
+## One-time Google setup
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), create a project and enable the **Gmail API**.
+2. Configure the **OAuth consent screen** (External). Add your Gmail address as a test user, then set the
+   publishing status to **In production**. Leaving it in "Testing" makes refresh tokens expire every 7 days.
+   You'll see an "unverified app" warning on sign-in. That's expected for a personal app.
+3. Create an **OAuth client ID** of type **Desktop app** and download the JSON.
+4. Save it as `%APPDATA%\UvroMail\credentials.json` (the app shows the exact path and has an "Open folder" button).
+
+The OAuth token is stored in Windows Credential Manager (entry `UvroMail`), not on disk, and so is the Anthropic API
+key if you add one. Mail is cached locally in `%LOCALAPPDATA%\UvroMail\mail.db`; signing out deletes the cache.
+The app requests full Gmail access (`https://mail.google.com/`): read, label, archive, trash, send, and permanent
+delete, which emptying Trash and Spam needs. If your consent screen lists scopes under **Data access**, add that one.
+Sign-ins from older versions only granted `gmail.modify`; the first time you empty Trash or Spam the app asks you to
+sign in again (your mail cache is kept).
+
+## Security
+
+See [SECURITY.md](SECURITY.md) for how to report a vulnerability privately and how the app protects your mail and
+accounts.
+
+## Development
+
+```powershell
+wails3 dev      # hot-reload dev mode
+wails3 build    # production build -> bin\uvromail.exe
+```
+
+Checks:
+
+```powershell
+go vet ./internal/... .
+go test ./internal/...
+```
+
+```powershell
+cd frontend; npx tsc --noEmit -p .; npm run build
+```
+
+Add shadcn components from `frontend/`: `npx shadcn@latest add <component>`.
+TS bindings in `frontend/bindings` are regenerated from the Go services on every dev/build
+(or by hand with `wails3 generate bindings -clean=true -ts -i`).
 
 ## Releasing
 
@@ -27,53 +88,45 @@ git push origin v0.2.0
 The version comes from the tag (`v1.2.3` → `1.2.3`). Release notes are generated from the merged pull requests
 and can be edited on GitHub afterwards.
 
-## One-time Google setup
-
-1. In [Google Cloud Console](https://console.cloud.google.com/), create a project and enable the **Gmail API**.
-2. Configure the **OAuth consent screen** (External). Add your Gmail address as a test user, then set the
-   publishing status to **In production**. Leaving it in "Testing" makes refresh tokens expire every 7 days.
-   You'll see an "unverified app" warning on sign-in. That's expected for a personal app.
-3. Create an **OAuth client ID** of type **Desktop app** and download the JSON.
-4. Save it as `%APPDATA%\UvroMail\credentials.json` (the app shows the exact path and has an "Open folder" button).
-
-The OAuth token is stored in Windows Credential Manager (entry `UvroMail`), not on disk.
-Mail is cached locally in `%LOCALAPPDATA%\UvroMail\mail.db`; signing out deletes the cache.
-The app requests full Gmail access (`https://mail.google.com/`): read, label, archive, trash, send, and permanent
-delete, which emptying Trash and Spam needs. If your consent screen lists scopes under **Data access**, add that one.
-Sign-ins from older versions only granted `gmail.modify`; the first time you empty Trash or Spam the app asks you to
-sign in again (your mail cache is kept).
-
-## Development
-
-```powershell
-wails3 dev      # hot-reload dev mode
-wails3 build    # production build -> bin\uvromail.exe
-```
-
-Add shadcn components from `frontend/`: `npx shadcn@latest add <component>`.
-TS bindings in `frontend/bindings` are regenerated from the Go services on every dev/build.
-
 ## Layout
 
 | Path | What |
 |---|---|
-| `main.go` | Wails app + window setup |
+| `main.go` | Wails app + window setup, version, update and tray services |
 | `internal/mail/auth.go` | OAuth loopback + PKCE flow, keychain token storage |
 | `internal/mail/service.go` | `MailService` bound to the frontend (status, sign in/out, sync loop, search) |
-| `frontend/src/App.tsx` | Picks screen: credentials setup → sign in → inbox |
-| `internal/mail/message.go` | Fetch + parse a full message (`enmime`), inline `cid:` images, body cache |
-| `internal/mail/store.go` | SQLite cache (`%LOCALAPPDATA%\UvroMail\mail.db`): messages, labels, bodies, FTS5 search |
+| `internal/mail/store.go` | SQLite cache (`%LOCALAPPDATA%\UvroMail\mail.db`): messages, labels, bodies, AI results, FTS5 search |
 | `internal/mail/sync.go` | Background sync: resumable first sync, then `history.list` every 30s; rate-limited with retries |
 | `internal/mail/actions.go` | Archive, trash/restore, star, read/unread, labels; view listing + first-open backfill |
+| `internal/mail/listing.go` | Sort and filter options for views, with paging cursors |
+| `internal/mail/threads.go` | Conversations: one row per thread, and the messages of a thread |
+| `internal/mail/labels.go` | Mark all read, empty Trash/Spam, label counts |
+| `internal/mail/search.go` | Gmail search, label creation, unread counts |
+| `internal/mail/contacts.go` | Recipient suggestions from the local cache |
+| `internal/mail/message.go` | Fetch + parse a full message (`enmime`), inline `cid:` images, body cache |
+| `internal/mail/details.go` | Message details: headers, authentication results, original `.eml` download |
 | `internal/mail/attachments.go` | Save attachments via the native Save dialog (sanitized file names; files are never opened or run) |
 | `internal/mail/compose.go` | Send (HTML + text, attachments up to 25 MB, media upload), Gmail drafts (save/open/send/discard), reply/reply-all/forward with threading headers |
-| `frontend/src/components/compose-dialog.tsx` | Compose dialog: attachments (button or drag-and-drop), draft autosave, Ctrl+Enter to send |
+| `internal/mail/outbox.go` | Undo send: messages wait out the undo window before they go |
+| `internal/mail/notify.go` | New-mail notifications |
+| `internal/mail/security.go` | Local security checks: sender verification, look-alike addresses, misleading links, risky attachments |
+| `internal/mail/security_ai.go` | Claude's second opinion on a message, given the local checks' findings |
+| `internal/mail/security_scan.go` | Background checks of new inbox mail, list flags, optional automatic AI check |
+| `internal/mail/ai.go` | AI with your Anthropic API key and chosen Claude model: summaries, reply drafts, writing help in compose (write / rewrite / proofread), inbox triage, natural-language search; results cached in SQLite |
+| `internal/desktop/update.go` | Automatic updates from GitHub releases, verified with `SHA256SUMS` |
+| `internal/desktop/tray.go` | Keep running in the notification area when the window is closed |
+| `frontend/src/App.tsx` | Picks screen: credentials setup → sign in → inbox |
+| `frontend/src/components/inbox.tsx` | Sidebar, virtualized message list (loads more as you scroll) with sort/filter, multi-select + bulk actions, reading pane, keyboard shortcuts |
+| `frontend/src/components/message-view.tsx` | Reading pane: messages of a conversation, security banner, actions |
+| `frontend/src/components/email-frame.tsx` | Safe email renderer: DOMPurify + sandboxed iframe + CSP, remote images opt-in, link address tooltips |
+| `frontend/src/components/security.tsx` | Security banner, list marks, findings and the AI check |
+| `frontend/src/components/message-details-dialog.tsx` | Message details dialog |
+| `frontend/src/components/compose-dialog.tsx` | Compose window: attachments (button or drag-and-drop), draft autosave, Ctrl+Enter to send |
 | `frontend/src/components/rich-editor.tsx` | Tiptap rich-text editor + plain-text conversion |
-| `frontend/src/components/inbox.tsx` | Sidebar, virtualized message list (loads more as you scroll) with multi-select + bulk actions, reading pane, keyboard shortcuts |
-| `internal/mail/ai.go` | AI with your Anthropic API key (Claude Opus 5.5): summaries, reply drafts, writing help in compose (write / rewrite / proofread), inbox triage, natural-language search; results cached in SQLite |
 | `frontend/src/components/ai.tsx` | AI settings, summary card, AI reply dialog, compose AI menu, triage dialog (suggestions only run when you apply them) |
+| `frontend/src/components/settings-dialog.tsx` | Settings: appearance, window, notifications, writing, images, updates, AI |
+| `frontend/src/lib/prefs.ts` | Preferences saved on this computer |
 | `frontend/src/lib/shortcuts.ts` | Gmail-style shortcut dispatcher (`j`/`k`, `e`, `#`, `s`, `g i`, …); press `?` in the app for the full list |
-| `frontend/src/components/email-frame.tsx` | Safe email renderer: DOMPurify + sandboxed iframe + CSP, remote images opt-in |
 
 ## Roadmap
 
@@ -83,3 +136,6 @@ TS bindings in `frontend/bindings` are regenerated from the Go services on every
 4. ~~Actions: archive, star, read/unread, labels, compose/reply/send with proper threading headers~~
 5. ~~Keyboard shortcuts, virtualized list~~
 6. ~~AI features: summaries, triage, reply drafts, semantic search (confirm any AI-initiated action)~~
+7. ~~Installer and automatic updates~~
+8. ~~Security: message details, local checks, AI second opinion, list warnings, link previews~~
+9. ~~Sorting and filtering~~
