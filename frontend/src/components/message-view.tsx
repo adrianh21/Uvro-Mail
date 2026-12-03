@@ -435,8 +435,7 @@ export function MessageView({ id, openIds, userLabels, actions, handle, onBack }
       )}
 
       <ScrollArea className="min-h-0 flex-1">
-        {/* Capped so the controls stay near the text on wide windows. */}
-        <div className="mx-auto max-w-5xl space-y-4 p-4">
+        <div className="space-y-4 p-4">
           <div className="space-y-2">
             <h1 className="text-xl font-semibold wrap-anywhere">
               {subject || "(no subject)"}
