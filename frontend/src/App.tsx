@@ -16,7 +16,7 @@ import type { Status } from "../bindings/uvromail/internal/mail/models";
 export default function App() {
   const [status, setStatus] = useState<Status | null>(null);
   const composing = useComposing();
-  const { closeToTray, autoAICheck } = usePrefs();
+  const { closeToTray, autoAICheck, aiCheckNewSenders } = usePrefs();
 
   // The setting lives with the other preferences; the window's close
   // button is handled in Go, so it's told whenever it changes.
@@ -26,8 +26,8 @@ export default function App() {
 
   // New mail is scanned in Go, which needs to know whether to ask Claude.
   useEffect(() => {
-    MailService.SetAutoSecurityAI(autoAICheck).catch(() => {});
-  }, [autoAICheck]);
+    MailService.SetAutoSecurityAI(autoAICheck, aiCheckNewSenders).catch(() => {});
+  }, [autoAICheck, aiCheckNewSenders]);
 
   // Downloaded updates are announced with a toast wherever the user is.
   useEffect(watchUpdates, []);

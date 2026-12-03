@@ -36,12 +36,13 @@ export function useSecurityReport(id: string, enabled: boolean) {
   return { report, error };
 }
 
-/** Claude's saved verdict on a message, if it has one. It never asks
- * Claude, but picks up a verdict from an automatic check that finishes later. */
+/** Claude's saved verdict on a message: undefined until loaded, null if
+ * there's none. It never asks Claude, but picks up a verdict from a check
+ * that finishes later (automatic, or from Message details). */
 export function useCachedSecurityAI(id: string, enabled: boolean) {
-  const [ai, setAI] = useState<AISecurity | null>(null);
+  const [ai, setAI] = useState<AISecurity | null | undefined>(undefined);
   useEffect(() => {
-    setAI(null);
+    setAI(undefined);
     if (!enabled) return;
     let cancelled = false;
     const load = () => MailService.CachedSecurityAI(id).then((r) => !cancelled && setAI(r), () => {});
@@ -54,6 +55,21 @@ export function useCachedSecurityAI(id: string, enabled: boolean) {
   }, [id, enabled]);
   return ai;
 }
+
+// Messages Claude has been asked about automatically this session, so a
+// failure (say, no API key) isn't retried every time the message opens.
+const asked = new Set<string>();
+
+/** Asks Claude about a message once per session; failures are ignored. */
+export function askClaudeOnce(id: string): Promise<unknown> {
+  if (asked.has(id)) return Promise.resolve();
+  asked.add(id);
+  return MailService.CheckSecurityAI(id, false).catch(() => {});
+}
+
+/** Whether Claude's verdict calls for a banner. */
+export const isAIAlarming = (ai: AISecurity | null | undefined) =>
+  ai?.verdict === "suspicious" || ai?.verdict === "dangerous";
 
 /** Whether a report should put a banner over the message. */
 export const isAlarming = (r: SecurityReport | null) => r?.level === "warning" || r?.level === "danger";

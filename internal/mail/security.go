@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/idna"
@@ -91,7 +92,11 @@ func (m *MailService) CheckSecurity(ctx context.Context, id string) (SecurityRep
 	if err != nil {
 		return SecurityReport{}, err
 	}
-	checkSender(&r, d, wroteTo, received, known)
+	m.mu.Lock()
+	me := m.email
+	m.mu.Unlock()
+	checkSender(&r, d, me, wroteTo, received, known)
+	checkPressure(&r, d, !wroteTo && received == 0)
 	checkLinks(&r, d.HTML)
 	checkAttachments(&r, d.Attachments)
 	report := r.report()
@@ -257,11 +262,37 @@ func checkAuth(r *reportBuilder, a authSummary, fromDomain string) {
 
 var emailInText = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
 
-func checkSender(r *reportBuilder, d MessageDetail, wroteTo bool, received int, known map[string]bool) {
+// firstMessageTitle marks mail from someone new, which the automatic AI
+// check can be set to review.
+const firstMessageTitle = "First message from this sender"
+
+// Reserved names (RFC 2606) that aren't on the public suffix list but are
+// used for testing and local mail.
+var reservedTLDs = map[string]bool{"example": true, "test": true, "localhost": true, "local": true}
+
+func checkSender(r *reportBuilder, d MessageDetail, me string, wroteTo bool, received int, known map[string]bool) {
 	from := strings.ToLower(d.FromEmail)
 	fromDomain := domainOf(from)
 	fromReg := registrable(fromDomain)
 	before := len(r.findings)
+
+	// alert@emkgm.qfp: no such domain ending exists, so nobody can be
+	// written to there.
+	if fromDomain != "" && net.ParseIP(fromDomain) == nil {
+		if suffix, icann := publicsuffix.PublicSuffix(fromDomain); !icann && !strings.Contains(suffix, ".") && !reservedTLDs[suffix] {
+			r.add("sender", SeverityDanger, "Sender's address can't be real",
+				fmt.Sprintf("It came from %s, but .%s isn't a real domain ending, so nobody can be reached there. Forged mail uses made-up addresses.", from, suffix))
+		}
+	}
+	// "adrianh21" <alert@elsewhere.example> to adrianh21@gmail.com.
+	if me = strings.ToLower(me); me != "" && from != me {
+		local, _, _ := strings.Cut(me, "@")
+		name, mine := lettersAndDigits(d.FromName), lettersAndDigits(local)
+		if len(mine) >= 4 && (name == mine || (len(mine) >= 6 && strings.Contains(name, mine))) {
+			r.add("sender", SeverityWarning, "Sender uses your name",
+				fmt.Sprintf("The sender calls itself “%s”, like your own address, but the message came from %s. Scams do this to look like a notice about your account.", d.FromName, from))
+		}
+	}
 
 	// "PayPal <service@paypal.com>" <evil@example.biz>
 	if shown := emailInText.FindString(d.FromName); shown != "" && !strings.EqualFold(shown, from) {
@@ -281,7 +312,7 @@ func checkSender(r *reportBuilder, d MessageDetail, wroteTo bool, received int, 
 
 	firstTime := !wroteTo && received == 0
 	if firstTime {
-		r.add("sender", SeverityInfo, "First message from this sender",
+		r.add("sender", SeverityInfo, firstMessageTitle,
 			"You haven't written to "+from+" and have no other mail from them.")
 	}
 	if rt := replyToAddress(d.ReplyTo); rt != "" && !strings.EqualFold(rt, from) {
@@ -303,6 +334,40 @@ func checkSender(r *reportBuilder, d MessageDetail, wroteTo bool, received int, 
 			r.pass(fmt.Sprintf("You have %s from this sender", plural(received, "other message")))
 		}
 	}
+}
+
+func lettersAndDigits(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(s) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// pressureRE finds threats to an account and demands to act, which scams
+// use to rush people.
+var pressureRE = regexp.MustCompile(`(?i)\b(?:account (?:is |has been |was |will be )?(?:suspended|disabled|locked|closed|terminated|deactivated|on hold|restricted)|(?:will be|are being|is being) (?:permanently )?(?:deleted|removed|erased)|permanently deleted|verify your (?:account|identity|payment|billing)|confirm your (?:account|identity|payment|billing)|update your (?:payment|billing) (?:details|information|method)|unusual (?:sign-?in|login|activity)|action required|immediate action|final (?:notice|warning)|storage (?:is )?(?:full|running out|almost full))\b`)
+
+// checkPressure flags threats and deadlines in mail from someone new.
+func checkPressure(r *reportBuilder, d MessageDetail, firstTime bool) {
+	if !firstTime {
+		return // your bank telling you about your account is normal
+	}
+	text := d.Text
+	if strings.TrimSpace(text) == "" {
+		text = htmlToText(d.HTML)
+	}
+	if len(text) > 4000 {
+		text = text[:4000]
+	}
+	phrase := pressureRE.FindString(d.Subject + "\n" + text)
+	if phrase == "" {
+		return
+	}
+	r.add("content", SeverityWarning, "Pressures you to act",
+		fmt.Sprintf("It says “%s”. Scams threaten your account or set deadlines to rush you into clicking.", strings.Join(strings.Fields(phrase), " ")))
 }
 
 func replyToAddress(v string) string {

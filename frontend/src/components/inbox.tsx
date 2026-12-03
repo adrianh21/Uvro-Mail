@@ -2738,10 +2738,21 @@ function MessageRow({
                       <InboxIcon />
                     </RowButton>
                   )}
+                  {/* Shows the code, which the buttons cover. */}
                   {code && (
-                    <RowButton label={`Copy code ${code}`} onClick={() => onCopyCode(code)}>
-                      <Copy />
-                    </RowButton>
+                    <Tip label="Copy code">
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        className="font-mono font-semibold tracking-wider"
+                        aria-label={`Copy code ${code}`}
+                        onClick={() => onCopyCode(code)}
+                      >
+                        <KeyRound className="text-muted-foreground" />
+                        {code}
+                        <Copy />
+                      </Button>
+                    </Tip>
                   )}
                   {!has("TRASH") &&
                     !has("SPAM") &&

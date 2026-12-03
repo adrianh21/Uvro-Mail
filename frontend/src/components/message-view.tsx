@@ -61,7 +61,7 @@ import { IconButton, Tip } from "@/components/tip";
 import { EmailFrame } from "@/components/email-frame";
 import { MessageDetailsDialog } from "@/components/message-details-dialog";
 import { SecurityBanner } from "@/components/security";
-import { isAlarming, useCachedSecurityAI, useSecurityReport } from "@/lib/security";
+import { askClaudeOnce, isAIAlarming, isAlarming, useCachedSecurityAI, useSecurityReport } from "@/lib/security";
 import { SummaryCard } from "@/components/ai";
 import type { ComposeMode } from "@/components/compose-dialog";
 import { cn } from "@/lib/utils";
@@ -583,7 +583,24 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
   const sent = has(item, "SENT");
   // Checked once the message is open; your own mail isn't.
   const { report: security } = useSecurityReport(id, expanded && !!msg && !draft && !sent);
-  const securityAI = useCachedSecurityAI(id, isAlarming(security));
+  // Loaded for every checked message: a verdict asked for from Message
+  // details counts even when the built-in checks found nothing.
+  const securityAI = useCachedSecurityAI(id, !!security && !security.skipped);
+  const [aiChecking, setAIChecking] = useState(false);
+  // With automatic checks on, a flagged message Claude hasn't seen (say, it
+  // arrived while the app was closed, or in spam) is reviewed when opened.
+  useEffect(() => {
+    if (!prefs.autoAICheck || !isAlarming(security) || securityAI !== null) return;
+    let cancelled = false;
+    setAIChecking(true);
+    askClaudeOnce(id).finally(() => !cancelled && setAIChecking(false));
+    return () => {
+      cancelled = true;
+      setAIChecking(false);
+    };
+  }, [id, security, securityAI, prefs.autoAICheck]);
+  const showBanner =
+    !!security && ((isAlarming(security) && securityAI?.verdict !== "safe") || isAIAlarming(securityAI));
   const name = msg?.fromName || item.fromName;
   const date = msg?.date || item.date;
   const fromEmail = msg?.fromEmail || item.fromEmail;
@@ -806,11 +823,11 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
         <Skeleton className="h-40 w-full" />
       ) : (
         <>
-          {security && isAlarming(security) && securityAI?.verdict !== "safe" && (
-            <SecurityBanner report={security} ai={securityAI} onDetails={() => setDetailsOpen(true)} />
+          {security && showBanner && (
+            <SecurityBanner report={security} ai={securityAI} checking={aiChecking} onDetails={() => setDetailsOpen(true)} />
           )}
           {/* Not offered for mail the checks think is a scam. */}
-          {msg.code && security?.level !== "danger" && (
+          {msg.code && security?.level !== "danger" && securityAI?.verdict !== "dangerous" && (
             <div className="flex w-fit max-w-full flex-wrap items-center gap-x-3 gap-y-2 rounded-md border bg-muted/40 px-3 py-2 text-sm">
               <KeyRound className="size-4 shrink-0 text-muted-foreground" />
               <span className="text-muted-foreground">Code</span>

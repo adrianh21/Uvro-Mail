@@ -116,10 +116,18 @@ func TestCheckSender(t *testing.T) {
 		{"reply-to same domain", MessageDetail{FromName: "Shop", FromEmail: "news@shop.example", ReplyTo: "help@support.shop.example"}, false, 4, nil},
 		{"punycode sender", MessageDetail{FromName: "Apple", FromEmail: "id@xn--pple-43d.com"}, false, 2,
 			[]string{"warning: Sender's address uses look-alike characters"}},
+		{"made-up domain ending", MessageDetail{FromName: "Cloud", FromEmail: "alert-142@emkgm.qfp"}, false, 2,
+			[]string{"danger: Sender's address can't be real"}},
+		{"new domain ending", MessageDetail{FromName: "Shop", FromEmail: "hi@shop.store"}, false, 2, nil},
+		{"uses your name", MessageDetail{FromName: "me.myself", FromEmail: "alert@cloud-notice.example"}, false, 2,
+			[]string{"warning: Sender uses your name"}},
+		{"your name in a longer name", MessageDetail{FromName: "Storage for MeMyself", FromEmail: "alert@cloud-notice.example"}, false, 2,
+			[]string{"warning: Sender uses your name"}},
+		{"from you", MessageDetail{FromName: "me.myself", FromEmail: "Me.Myself@gmail.com"}, true, 2, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			r := run(func(r *reportBuilder) { checkSender(r, c.d, c.wroteTo, c.received, known) })
+			r := run(func(r *reportBuilder) { checkSender(r, c.d, "me.myself@gmail.com", c.wroteTo, c.received, known) })
 			if got := findingTitles(r); !slices.Equal(got, c.want) {
 				t.Errorf("findings = %q, want %q", got, c.want)
 			}

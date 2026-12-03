@@ -148,14 +148,24 @@ export function SettingsDialog({ open, onOpenChange, aiConfigured, onAISettings 
               <Sparkles /> {aiConfigured ? "AI settings" : "Set up AI features"}
             </Button>
             <CheckboxField
-              label="Check suspicious new mail with AI"
+              label="Check suspicious mail with AI automatically"
               hint={
                 (aiConfigured ? "" : "Needs AI features set up. ") +
-                "When the built-in checks flag a new inbox message, Claude reviews it too, and its verdict shows in the list and over the message. Each check uses your API key."
+                "When the built-in checks flag a message, Claude reviews it too: new inbox mail as it arrives, anything else when you open it. Its verdict shows in the list and over the message. Each check uses your API key."
               }
               checked={prefs.autoAICheck}
               onChange={(autoAICheck) => setPrefs({ autoAICheck })}
             />
+            {prefs.autoAICheck && (
+              <div className="pl-6">
+                <CheckboxField
+                  label="Also check all new mail from new senders"
+                  hint="Claude reviews every new inbox message from someone you haven't had mail from, even if nothing looks wrong. Catches more scams, and uses your API key more."
+                  checked={prefs.aiCheckNewSenders}
+                  onChange={(aiCheckNewSenders) => setPrefs({ aiCheckNewSenders })}
+                />
+              </div>
+            )}
           </Section>
         </div>
       </DialogContent>

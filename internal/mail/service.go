@@ -94,7 +94,8 @@ type MailService struct {
 	trigger  chan struct{}
 	outbox   outbox
 
-	autoSecurityAI atomic.Bool // ask Claude about suspicious new mail
+	autoSecurityAI atomic.Bool
+	aiNewSenders   atomic.Bool // ask Claude about suspicious new mail
 	scanMu         sync.Mutex  // one security scan of new mail at a time
 
 	notifier     notifier // nil when notifications are unavailable
