@@ -95,7 +95,7 @@ import {
   withSignature,
 } from "@/lib/mail-text";
 import { notifyError } from "@/lib/notify";
-import { LIST, SIDEBAR, usePanes } from "@/lib/panes";
+import { LIST, RAIL_WIDTH, SIDEBAR, usePanes } from "@/lib/panes";
 import { getPrefs, setPrefs, usePrefs, type ListSort } from "@/lib/prefs";
 import { overlayOpen, useShortcuts, type ShortcutMap } from "@/lib/shortcuts";
 import { membersOf, newestOf, replyTarget, setMembers, threadOf, toRows } from "@/lib/threads";
@@ -233,6 +233,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   const openRef = useRef<(id: string) => void>(() => {});
   const layoutRef = useRef<HTMLDivElement>(null);
   const panes = usePanes(layoutRef);
+  const { rail, sliding, fading } = useSidebarSlide(panes.collapsed);
 
   useEffect(() => {
     countRef.current = Math.max(PAGE_SIZE, messages.length);
@@ -1644,179 +1645,188 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
 
   return (
     <div ref={layoutRef} className="flex h-full overflow-hidden bg-background text-foreground">
-      {/* Sidebar */}
+      {/* Sidebar: the edge slides while the contents keep their own width and are clipped. */}
       <aside
-        className={cn("flex shrink-0 flex-col border-r bg-sidebar", panes.collapsed ? "items-center px-2 py-3" : "p-3")}
+        className={cn("shrink-0 overflow-hidden border-r bg-sidebar", sliding && "transition-[width] duration-200 ease-in-out")}
         style={{ width: panes.sidebarWidth }}
       >
-        <div className={cn("flex w-full items-center gap-2", panes.collapsed && "flex-col")}>
-          {panes.collapsed ? (
-            <IconButton variant="default" size="icon" label="Compose" tip="Compose (C)" side="right" onClick={newCompose}>
-              <PenSquare />
-            </IconButton>
-          ) : (
-            <Button className="min-w-0 flex-1" onClick={newCompose}>
-              <PenSquare /> Compose
-            </Button>
+        <div
+          className={cn(
+            "flex h-full flex-col transition-opacity duration-100",
+            rail ? "items-center px-2 py-3" : "p-3",
+            fading && "opacity-0",
           )}
-          <IconButton
-            size="icon"
-            label={panes.collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            tip={`${panes.collapsed ? "Expand sidebar" : "Collapse sidebar"} (Ctrl+B)`}
-            side="right"
-            onClick={panes.toggleSidebar}
-            aria-expanded={!panes.collapsed}
-            className="aria-expanded:bg-transparent hover:bg-sidebar-accent"
-          >
-            <PanelLeft />
-          </IconButton>
-        </div>
-        <ContextMenu>
-          <ContextMenuTrigger asChild>
-            <ScrollArea className="mt-3 min-h-0 w-full flex-1">
-              <nav className="space-y-0.5" aria-label="Mailboxes">
-                {SYSTEM_VIEWS.map(({ id, name, icon: Icon }) => (
-                  <NavItem
-                    key={id}
-                    name={name}
-                    icon={<Icon className="size-4 shrink-0" />}
-                    collapsed={panes.collapsed}
-                    active={view === id && !searching}
-                    count={id === "INBOX" || id === "SPAM" ? unread[id] : undefined}
-                    quiet={id === "SPAM"}
-                    onClick={() => switchView(id)}
-                    menu={mailboxMenu(id, name)}
-                  />
-                ))}
-              </nav>
-              {panes.collapsed ? (
-                userLabels.length > 0 && <Separator className="mx-2 my-3 w-auto!" />
-              ) : (
-                <div className="mt-4 flex items-center justify-between pr-1 pb-1 pl-2">
-                  <p className="text-xs font-medium text-muted-foreground">Labels</p>
-                  <IconButton size="icon-xs" className="hover:bg-sidebar-accent" label="New label" onClick={() => createLabel()}>
-                    <Plus />
-                  </IconButton>
-                </div>
-              )}
-              <nav className="space-y-0.5" aria-label="Labels">
-                {panes.collapsed
-                  ? userLabels.map((l) => (
-                      <NavItem
-                        key={l.id}
-                        name={l.name}
-                        icon={<LabelInitial label={l} />}
-                        collapsed
-                        active={view === l.id && !searching}
-                        count={unread[l.id]}
-                        onClick={() => switchView(l.id)}
-                        menu={labelMenu(l, l.name)}
-                      />
-                    ))
-                  : tree.map((n) => {
-                      const folded = prefs.collapsedLabels.includes(n.path);
-                      const toggle = () =>
-                        setPrefs({
-                          collapsedLabels: folded
-                            ? prefs.collapsedLabels.filter((p) => p !== n.path)
-                            : [...prefs.collapsedLabels, n.path],
-                        });
-                      const l = n.label;
-                      return (
-                        <div key={n.path} className="relative" style={{ paddingLeft: n.depth * 12 }}>
-                          <NavItem
-                            name={n.name}
-                            icon={l ? <LabelDot label={l} /> : <span className="size-2.5" />}
-                            collapsed={false}
-                            active={!!l && view === l.id && !searching}
-                            count={l && unread[l.id]}
-                            onClick={() => (l ? switchView(l.id) : toggle())}
-                            trailing={n.hasChildren}
-                            menu={labelMenu(l, n.path, n.hasChildren ? { folded, toggle } : undefined)}
-                          />
-                          {n.hasChildren && (
-                            <IconButton
-                              size="icon-xs"
-                              label={`${folded ? "Show" : "Hide"} labels in ${n.name}`}
-                              onClick={toggle}
-                              aria-expanded={!folded}
-                              className="absolute top-1 right-1 text-muted-foreground aria-expanded:bg-transparent hover:bg-foreground/10"
-                            >
-                              <ChevronRight className={cn("size-3.5 transition-transform", !folded && "rotate-90")} />
-                            </IconButton>
-                          )}
-                        </div>
-                      );
-                    })}
-              </nav>
-            </ScrollArea>
-          </ContextMenuTrigger>
-          <ContextMenuContent className="w-52">
-            <ContextMenuItem onSelect={() => createLabel()}>
-              <Plus /> New label…
-            </ContextMenuItem>
-            {prefs.collapsedLabels.length > 0 && (
-              <ContextMenuItem onSelect={() => setPrefs({ collapsedLabels: [] })}>
-                <ChevronsUpDown /> Show all labels
-              </ContextMenuItem>
+          style={{ width: (rail ? RAIL_WIDTH : panes.expandedWidth) - 1 }}
+        >
+          <div className={cn("flex w-full items-center gap-2", rail && "flex-col")}>
+            {rail ? (
+              <IconButton variant="default" size="icon" label="Compose" tip="Compose (C)" side="right" onClick={newCompose}>
+                <PenSquare />
+              </IconButton>
+            ) : (
+              <Button className="min-w-0 flex-1" onClick={newCompose}>
+                <PenSquare /> Compose
+              </Button>
             )}
-            <ContextMenuItem onSelect={() => MailService.SyncNow()}>
-              <RefreshCw /> Sync now
-            </ContextMenuItem>
-            <ContextMenuSeparator />
-            <ContextMenuItem onSelect={panes.toggleSidebar}>
-              {panes.collapsed ? <PanelLeftOpen /> : <PanelLeftClose />} {panes.collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            </ContextMenuItem>
-          </ContextMenuContent>
-        </ContextMenu>
-        <div className="w-full border-t pt-2">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <ItemButton
-                aria-label={`Account: ${email}`}
-                className={cn(
-                  "flex w-full items-center gap-2 rounded-md p-1 hover:bg-sidebar-accent aria-expanded:bg-sidebar-accent",
-                  panes.collapsed && "justify-center",
+            <IconButton
+              size="icon"
+              label={panes.collapsed ? "Expand sidebar" : "Collapse sidebar"}
+              tip={`${panes.collapsed ? "Expand sidebar" : "Collapse sidebar"} (Ctrl+B)`}
+              side="right"
+              onClick={panes.toggleSidebar}
+              aria-expanded={!panes.collapsed}
+              className="aria-expanded:bg-transparent hover:bg-sidebar-accent"
+            >
+              <PanelLeft />
+            </IconButton>
+          </div>
+          <ContextMenu>
+            <ContextMenuTrigger asChild>
+              <ScrollArea className="mt-3 min-h-0 w-full flex-1">
+                <nav className="space-y-0.5" aria-label="Mailboxes">
+                  {SYSTEM_VIEWS.map(({ id, name, icon: Icon }) => (
+                    <NavItem
+                      key={id}
+                      name={name}
+                      icon={<Icon className="size-4 shrink-0" />}
+                      collapsed={rail}
+                      active={view === id && !searching}
+                      count={id === "INBOX" || id === "SPAM" ? unread[id] : undefined}
+                      quiet={id === "SPAM"}
+                      onClick={() => switchView(id)}
+                      menu={mailboxMenu(id, name)}
+                    />
+                  ))}
+                </nav>
+                {rail ? (
+                  userLabels.length > 0 && <Separator className="mx-2 my-3 w-auto!" />
+                ) : (
+                  <div className="mt-4 flex items-center justify-between pr-1 pb-1 pl-2">
+                    <p className="text-xs font-medium text-muted-foreground">Labels</p>
+                    <IconButton size="icon-xs" className="hover:bg-sidebar-accent" label="New label" onClick={() => createLabel()}>
+                      <Plus />
+                    </IconButton>
+                  </div>
                 )}
-              >
-                <Avatar size="sm">
-                  <AvatarFallback>{initials(email)[0]}</AvatarFallback>
-                </Avatar>
-                {!panes.collapsed && (
-                  <>
-                    <Tip label={email} side="top">
-                      <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{email}</span>
-                    </Tip>
-                    <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
-                  </>
-                )}
-              </ItemButton>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent side="top" align="start" className="w-56">
-              <DropdownMenuLabel className="truncate text-xs font-normal text-muted-foreground">{email}</DropdownMenuLabel>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
-                <Settings /> Settings
-                <DropdownMenuShortcut>Ctrl+,</DropdownMenuShortcut>
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setPaletteOpen(true)}>
-                <CommandIcon /> Command palette
-                <DropdownMenuShortcut>Ctrl+K</DropdownMenuShortcut>
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setAISettingsOpen(true)}>
-                <Sparkles className={cn(ai?.configured && "text-primary")} />
-                {ai?.configured ? "AI settings" : "Set up AI features"}
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setHelpOpen(true)}>
-                <Keyboard /> Keyboard shortcuts
-                <DropdownMenuShortcut>?</DropdownMenuShortcut>
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => void signOut()}>
-                <LogOut /> Sign out…
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+                <nav className="space-y-0.5" aria-label="Labels">
+                  {rail
+                    ? userLabels.map((l) => (
+                        <NavItem
+                          key={l.id}
+                          name={l.name}
+                          icon={<LabelInitial label={l} />}
+                          collapsed
+                          active={view === l.id && !searching}
+                          count={unread[l.id]}
+                          onClick={() => switchView(l.id)}
+                          menu={labelMenu(l, l.name)}
+                        />
+                      ))
+                    : tree.map((n) => {
+                        const folded = prefs.collapsedLabels.includes(n.path);
+                        const toggle = () =>
+                          setPrefs({
+                            collapsedLabels: folded
+                              ? prefs.collapsedLabels.filter((p) => p !== n.path)
+                              : [...prefs.collapsedLabels, n.path],
+                          });
+                        const l = n.label;
+                        return (
+                          <div key={n.path} className="relative" style={{ paddingLeft: n.depth * 12 }}>
+                            <NavItem
+                              name={n.name}
+                              icon={l ? <LabelDot label={l} /> : <span className="size-2.5" />}
+                              collapsed={false}
+                              active={!!l && view === l.id && !searching}
+                              count={l && unread[l.id]}
+                              onClick={() => (l ? switchView(l.id) : toggle())}
+                              trailing={n.hasChildren}
+                              menu={labelMenu(l, n.path, n.hasChildren ? { folded, toggle } : undefined)}
+                            />
+                            {n.hasChildren && (
+                              <IconButton
+                                size="icon-xs"
+                                label={`${folded ? "Show" : "Hide"} labels in ${n.name}`}
+                                onClick={toggle}
+                                aria-expanded={!folded}
+                                className="absolute top-1 right-1 text-muted-foreground aria-expanded:bg-transparent hover:bg-foreground/10"
+                              >
+                                <ChevronRight className={cn("size-3.5 transition-transform", !folded && "rotate-90")} />
+                              </IconButton>
+                            )}
+                          </div>
+                        );
+                      })}
+                </nav>
+              </ScrollArea>
+            </ContextMenuTrigger>
+            <ContextMenuContent className="w-52">
+              <ContextMenuItem onSelect={() => createLabel()}>
+                <Plus /> New label…
+              </ContextMenuItem>
+              {prefs.collapsedLabels.length > 0 && (
+                <ContextMenuItem onSelect={() => setPrefs({ collapsedLabels: [] })}>
+                  <ChevronsUpDown /> Show all labels
+                </ContextMenuItem>
+              )}
+              <ContextMenuItem onSelect={() => MailService.SyncNow()}>
+                <RefreshCw /> Sync now
+              </ContextMenuItem>
+              <ContextMenuSeparator />
+              <ContextMenuItem onSelect={panes.toggleSidebar}>
+                {panes.collapsed ? <PanelLeftOpen /> : <PanelLeftClose />} {panes.collapsed ? "Expand sidebar" : "Collapse sidebar"}
+              </ContextMenuItem>
+            </ContextMenuContent>
+          </ContextMenu>
+          <div className="w-full border-t pt-2">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <ItemButton
+                  aria-label={`Account: ${email}`}
+                  className={cn(
+                    "flex w-full items-center gap-2 rounded-md p-1 hover:bg-sidebar-accent aria-expanded:bg-sidebar-accent",
+                    rail && "justify-center",
+                  )}
+                >
+                  <Avatar size="sm">
+                    <AvatarFallback>{initials(email)[0]}</AvatarFallback>
+                  </Avatar>
+                  {!rail && (
+                    <>
+                      <Tip label={email} side="top">
+                        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{email}</span>
+                      </Tip>
+                      <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
+                    </>
+                  )}
+                </ItemButton>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent side="top" align="start" className="w-56">
+                <DropdownMenuLabel className="truncate text-xs font-normal text-muted-foreground">{email}</DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
+                  <Settings /> Settings
+                  <DropdownMenuShortcut>Ctrl+,</DropdownMenuShortcut>
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setPaletteOpen(true)}>
+                  <CommandIcon /> Command palette
+                  <DropdownMenuShortcut>Ctrl+K</DropdownMenuShortcut>
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setAISettingsOpen(true)}>
+                  <Sparkles className={cn(ai?.configured && "text-primary")} />
+                  {ai?.configured ? "AI settings" : "Set up AI features"}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setHelpOpen(true)}>
+                  <Keyboard /> Keyboard shortcuts
+                  <DropdownMenuShortcut>?</DropdownMenuShortcut>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => void signOut()}>
+                  <LogOut /> Sign out…
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         </div>
       </aside>
 
@@ -2254,6 +2264,42 @@ function BulkBar({ ids, list, view, userLabels, onSelectAll, bulk }: {
       </IconButton>
     </header>
   );
+}
+
+const SLIDE_MS = 200;
+const FADE_MS = 100;
+
+/**
+ * Animates collapsing and expanding the sidebar: the width slides (only while
+ * toggling, so dragging the edge stays immediate) and the contents fade out,
+ * switch between the full sidebar and the icon rail halfway, and fade back in.
+ */
+function useSidebarSlide(collapsed: boolean) {
+  const [rail, setRail] = useState(collapsed);
+  const [sliding, setSliding] = useState(false);
+  const [fading, setFading] = useState(false);
+  const shown = useRef(collapsed);
+  useEffect(() => {
+    if (shown.current === collapsed) return;
+    shown.current = collapsed;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setRail(collapsed);
+      return;
+    }
+    setSliding(true);
+    setFading(true);
+    const swap = setTimeout(() => {
+      setRail(collapsed);
+      setFading(false);
+    }, FADE_MS);
+    const done = setTimeout(() => setSliding(false), SLIDE_MS);
+    return () => {
+      clearTimeout(swap);
+      clearTimeout(done);
+    };
+  }, [collapsed]);
+  // Sliding from the first render after a toggle, before the effect runs.
+  return { rail, sliding: sliding || rail !== collapsed, fading };
 }
 
 function NavItem({ name, icon, active, collapsed, count = 0, quiet, trailing, onClick, menu }: {
