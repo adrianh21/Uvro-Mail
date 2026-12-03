@@ -9,6 +9,7 @@ import (
 	netmail "net/mail"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -63,6 +64,14 @@ type MessageSummary struct {
 	// Security is "danger" or "warning" when the security checks (or
 	// Claude) flagged the message, else "". For a conversation, the worst.
 	Security string `json:"security"`
+	// Attachments is set when the message has attached files. For a
+	// conversation, when any of its messages does.
+	Attachments bool `json:"attachments"`
+	// Code is a one-time code in the subject or preview, for copying
+	// straight from the list.
+	Code string `json:"code"`
+	// SnoozedUntil is when a snoozed message comes back (unix ms), else 0.
+	SnoozedUntil int64 `json:"snoozedUntil"`
 }
 
 // InboxPage is a page of messages plus the cursor for the next page.
@@ -276,6 +285,8 @@ func (m *MailService) connect(ctx context.Context, cfg *oauth2.Config, tok *oaut
 		defer close(done)
 		s.Run(loopCtx, trigger)
 	}()
+	go m.runSnoozes(loopCtx)
+	go s.flagAttachments(loopCtx)
 	return nil
 }
 
@@ -318,6 +329,9 @@ func summarize(msg *gmail.Message) MessageSummary {
 		Starred:  slices.Contains(msg.LabelIds, "STARRED"),
 	}
 	if msg.Payload != nil {
+		// Until the body is downloaded, a "mixed" message is taken to have
+		// attachments (what Gmail's has:attachment goes by too).
+		s.Attachments = strings.EqualFold(msg.Payload.MimeType, "multipart/mixed")
 		for _, h := range msg.Payload.Headers {
 			switch h.Name {
 			case "Subject":

@@ -12,6 +12,11 @@ export function formatMailDate(ms: number): string {
   return d.toLocaleDateString(undefined, { year: "2-digit", month: "numeric", day: "numeric" });
 }
 
+/** The full date and time, for tooltips. */
+export function formatFullDate(ms: number): string {
+  return ms ? new Date(ms).toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" }) : "";
+}
+
 export function initials(name: string): string {
   const parts = name.replace(/["']/g, "").trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "?";

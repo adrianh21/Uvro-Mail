@@ -345,6 +345,23 @@ export interface MessageSummary {
      * Claude) flagged the message, else "". For a conversation, the worst.
      */
     "security": string;
+
+    /**
+     * Attachments is set when the message has attached files. For a
+     * conversation, when any of its messages does.
+     */
+    "attachments": boolean;
+
+    /**
+     * Code is a one-time code in the subject or preview, for copying
+     * straight from the list.
+     */
+    "code": string;
+
+    /**
+     * SnoozedUntil is when a snoozed message comes back (unix ms), else 0.
+     */
+    "snoozedUntil": number;
 }
 
 /**

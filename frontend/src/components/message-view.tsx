@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { Events } from "@wailsio/runtime";
 import {
+  AlarmClockOff,
   Archive,
   ArrowLeft,
+  Clock,
   Copy,
   Download,
   FolderOpen,
@@ -73,6 +75,9 @@ import type { Label, MessageDetail, MessageSummary } from "../../bindings/uvroma
 /** Ids are row ids (a conversation or a message), except where noted. */
 export type MessageActions = {
   archive: (id: string) => void;
+  /** Asks when to bring it back. */
+  snooze: (id: string) => void;
+  unsnooze: (id: string) => void;
   moveToInbox: (id: string) => void;
   trash: (id: string) => void;
   restore: (id: string) => void;
@@ -130,6 +135,9 @@ const stub = (id: string): MessageSummary => ({
   labels: [],
   thread: null,
   security: "",
+  attachments: false,
+  code: "",
+  snoozedUntil: 0,
 });
 
 /**
@@ -245,6 +253,7 @@ export function MessageView({ id, openIds, userLabels, actions, handle, onBack }
   const inTrash = thread ? thread.scope === "TRASH" : anyHas("TRASH");
   const inSpam = thread ? thread.scope === "SPAM" : anyHas("SPAM") && !inTrash;
   const starred = real.some((m) => m.starred);
+  const snoozed = real.some((m) => m.snoozedUntil > 0);
   const received = real.filter((m) => !has(m, "SENT"));
   const target =
     real.find((m) => m.id === current) ?? received[received.length - 1] ?? real[real.length - 1] ?? items[items.length - 1];
@@ -383,6 +392,17 @@ export function MessageView({ id, openIds, userLabels, actions, handle, onBack }
                 <IconButton label={`Move ${all}to inbox`} onClick={() => actions.moveToInbox(id)}>
                   <InboxIcon />
                 </IconButton>
+              )}
+              {snoozed ? (
+                <IconButton label={`Unsnooze ${all}`.trim()} onClick={() => actions.unsnooze(id)}>
+                  <AlarmClockOff />
+                </IconButton>
+              ) : (
+                !inSpam && (
+                  <IconButton label={`Snooze ${all}(B)`} onClick={() => actions.snooze(id)}>
+                    <Clock />
+                  </IconButton>
+                )
               )}
               <IconButton label={`Delete ${all}(#)`} onClick={() => actions.trash(id)}>
                 <Trash2 />

@@ -37,7 +37,7 @@ func (m *MailService) ListConversations(view, cursor string, limit int, opts Lis
 		limit = defaultPageSize
 	}
 	limit = min(limit, maxPageSize)
-	if cursor == "" && view != "INBOX" {
+	if cursor == "" && view != "INBOX" && view != ViewSnoozed {
 		m.backfill(view)
 	}
 	msgs, next, err := m.store.listConversations(view, cursor, limit, opts)
@@ -211,6 +211,7 @@ func viewScope(view string) string {
 type conversation struct {
 	thread          Thread
 	unread, starred bool
+	attachments     bool
 	security        string
 	labels          []string
 }
@@ -243,6 +244,7 @@ func buildThread(msgs []MessageSummary, scope string) *conversation {
 			c.thread.UnreadIDs = append(c.thread.UnreadIDs, msg.ID)
 		}
 		c.starred = c.starred || msg.Starred
+		c.attachments = c.attachments || msg.Attachments
 		if msg.Security == SeverityDanger || c.security == "" {
 			c.security = msg.Security
 		}
@@ -289,6 +291,7 @@ func (s *Store) attachThreads(msgs []MessageSummary, scope string) error {
 			continue
 		}
 		msg.Thread, msg.Unread, msg.Starred, msg.Labels, msg.Security = &c.thread, c.unread, c.starred, c.labels, c.security
+		msg.Attachments = c.attachments
 	}
 	return nil
 }
@@ -328,7 +331,11 @@ func (s *Store) listConversations(label, cursor string, limit int, opts ListOpti
 	mDraft, nDraft := fmt.Sprintf(drafts, "m"), fmt.Sprintf(drafts, "n")
 	newer := `SELECT 1 FROM messages n WHERE n.thread_id = m.thread_id AND n.id <> m.id`
 	var newerArgs []any
-	if label != ViewAllMail {
+	switch label {
+	case ViewAllMail:
+	case ViewSnoozed:
+		newer += ` AND EXISTS(SELECT 1 FROM ai_results nz WHERE nz.message_id = n.id AND nz.kind = 'snooze')`
+	default:
 		newer += ` AND EXISTS(SELECT 1 FROM message_labels nl WHERE nl.message_id = n.id AND nl.label_id = ?)`
 		newerArgs = append(newerArgs, label)
 	}
