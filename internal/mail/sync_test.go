@@ -40,6 +40,7 @@ type fakeGmail struct {
 	threadCalls atomic.Int32
 	modifyOnly  bool // token only has gmail.modify: permanent deletion is refused
 	filters     []*gmail.Filter
+	sendAs      []*gmail.SendAs
 	noSettings  bool // token lacks gmail.settings.basic: filters are refused
 }
 
@@ -244,6 +245,9 @@ func (f *fakeGmail) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m := &gmail.Message{Id: "sent" + strconv.Itoa(f.nextID), ThreadId: existing.Message.ThreadId, Raw: existing.Message.Raw}
 		f.sent = append(f.sent, m)
 		writeJSON(w, m)
+
+	case path == "settings/sendAs":
+		writeJSON(w, &gmail.ListSendAsResponse{SendAs: f.sendAs})
 
 	case strings.HasPrefix(path, "settings/filters") && f.noSettings:
 		gerror(w, http.StatusForbidden, "insufficientPermissions")

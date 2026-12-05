@@ -203,6 +203,8 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [sync, setSync] = useState<SyncStatus | null>(null);
+  /** Your name as Gmail shows it; "" until known (or if Gmail has none). */
+  const [accountName, setAccountName] = useState("");
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<MessageSummary[] | null>(null);
   const [compose, setCompose] = useState<{ mode: ComposeMode; draft: Draft | null }>({ mode: "new", draft: null });
@@ -358,6 +360,13 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     // onSendDone and onNewMail only touch refs, setters and toasts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reload, loadLabels, loadUnread, runSearch]);
+
+  useEffect(() => {
+    MailService.AccountName()
+      .then((n) => setAccountName(n ?? ""))
+      .catch(() => {}); // the address is shown instead
+    return Events.On("account:name", (ev) => setAccountName(ev.data ?? ""));
+  }, []);
 
   // Switching between conversations and messages.
   const grouped = useRef(prefs.conversations);
@@ -2043,19 +2052,23 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <ItemButton
-                  aria-label={`Account: ${email}`}
+                  aria-label={`Account: ${accountName ? `${accountName} (${email})` : email}`}
                   className={cn(
                     "flex w-full items-center gap-2 rounded-md p-1 hover:bg-sidebar-accent aria-expanded:bg-sidebar-accent",
                     rail && "justify-center",
                   )}
                 >
                   <Avatar size="sm">
-                    <AvatarFallback>{initials(email)[0]}</AvatarFallback>
+                    <AvatarFallback>{accountName ? initials(accountName) : initials(email)[0]}</AvatarFallback>
                   </Avatar>
                   {!rail && (
                     <>
                       <Tip label={email} side="top">
-                        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{email}</span>
+                        {accountName ? (
+                          <span className="min-w-0 flex-1 truncate text-left text-sm font-medium">{accountName}</span>
+                        ) : (
+                          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{email}</span>
+                        )}
                       </Tip>
                       <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
                     </>
@@ -2063,7 +2076,10 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
                 </ItemButton>
               </DropdownMenuTrigger>
               <DropdownMenuContent side="top" align="start" className="w-56">
-                <DropdownMenuLabel className="truncate text-xs font-normal text-muted-foreground">{email}</DropdownMenuLabel>
+                <DropdownMenuLabel className="font-normal">
+                  {accountName && <span className="block truncate text-sm font-medium">{accountName}</span>}
+                  <span className="block truncate text-xs text-muted-foreground">{email}</span>
+                </DropdownMenuLabel>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
                   <Settings /> Settings
