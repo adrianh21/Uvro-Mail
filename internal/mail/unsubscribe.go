@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -39,12 +40,8 @@ var errUnsubscribeScam = errors.New("this message looks like a scam; unsubscribi
 // parseListUnsubscribe reads List-Unsubscribe and List-Unsubscribe-Post.
 func parseListUnsubscribe(header, post string) *Unsubscribe {
 	var u Unsubscribe
-	for _, part := range strings.Split(header, ",") {
-		part = strings.TrimSpace(part)
-		if !strings.HasPrefix(part, "<") || !strings.HasSuffix(part, ">") {
-			continue
-		}
-		link := strings.TrimSpace(part[1 : len(part)-1])
+	for _, link := range angleBracketed(header) {
+		link = strings.TrimSpace(link)
 		p, err := url.Parse(link)
 		if err != nil {
 			continue
@@ -66,6 +63,26 @@ func parseListUnsubscribe(header, post string) *Unsubscribe {
 	u.OneClick = strings.HasPrefix(strings.ToLower(u.URL), "https:") &&
 		strings.Contains(strings.ToLower(post), "list-unsubscribe=one-click")
 	return &u
+}
+
+// angleBracketed returns the contents of every <…> in a header. RFC 2369
+// delimits entries that way precisely so a URL may itself contain a comma,
+// which splitting on commas would cut in half.
+func angleBracketed(header string) []string {
+	var out []string
+	for {
+		start := strings.IndexByte(header, '<')
+		if start < 0 {
+			return out
+		}
+		header = header[start+1:]
+		end := strings.IndexByte(header, '>')
+		if end < 0 {
+			return out
+		}
+		out = append(out, header[:end])
+		header = header[end+1:]
+	}
 }
 
 // listUnsubscribe fills in Unsubscribe for a body cached before the app
@@ -149,7 +166,10 @@ func postOneClick(ctx context.Context, link string) error {
 		return fmt.Errorf("unsubscribe: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{
+		Transport:     publicTransport(),
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("unsubscribe: %w", err)
@@ -159,6 +179,55 @@ func postOneClick(ctx context.Context, link string) error {
 		return fmt.Errorf("unsubscribe: the list's server answered %s", resp.Status)
 	}
 	return nil
+}
+
+// publicTransport resolves the host itself and refuses to connect to any
+// address on this computer or the local network, so a message can't make the
+// app post to a service there. Checking the name isn't enough: it can resolve
+// to a private address, and it can change between the check and the
+// connection.
+func publicTransport() *http.Transport {
+	dialer := &net.Dialer{Timeout: 10 * time.Second}
+	return &http.Transport{
+		Proxy: nil, // a proxy could reach the local network on our behalf
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+			if err != nil {
+				return nil, err
+			}
+			if len(ips) == 0 {
+				return nil, fmt.Errorf("no addresses for %s", host)
+			}
+			var dialErr error
+			for _, ip := range ips {
+				if !publicAddr(ip.IP) {
+					return nil, fmt.Errorf("%s resolves to %s, which isn't a public website", host, ip.IP)
+				}
+				conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.IP.String(), port))
+				if err == nil {
+					return conn, nil
+				}
+				dialErr = err
+			}
+			return nil, dialErr
+		},
+	}
+}
+
+// publicAddr reports whether an address is out on the internet, rather than
+// on this computer or the local network.
+func publicAddr(ip net.IP) bool {
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return false
+	}
+	addr = addr.Unmap()
+	return !(addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() ||
+		addr.IsUnspecified() || addr.IsMulticast())
 }
 
 // publicHost rejects addresses on this computer or the local network, so

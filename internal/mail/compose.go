@@ -278,7 +278,7 @@ func buildRawMessage(from string, d Draft, requireRecipients bool) ([]byte, erro
 	b := enmime.Builder().
 		From("", from).
 		Date(time.Now()).
-		Subject(d.Subject).
+		Subject(cleanHeaderValue(d.Subject)).
 		Text([]byte(text))
 	if strings.TrimSpace(d.HTML) != "" {
 		b = b.HTML([]byte(wrapHTML(d.HTML)))
@@ -301,10 +301,10 @@ func buildRawMessage(from string, d Draft, requireRecipients bool) ([]byte, erro
 		b = b.BCCAddrs(bcc).Header("Bcc", addressHeader(bcc))
 	}
 	if d.InReplyTo != "" {
-		b = b.Header("In-Reply-To", d.InReplyTo)
+		b = b.Header("In-Reply-To", cleanHeaderValue(d.InReplyTo))
 	}
 	if d.References != "" {
-		b = b.Header("References", d.References)
+		b = b.Header("References", cleanHeaderValue(d.References))
 	}
 
 	total := 0
@@ -336,6 +336,18 @@ func buildRawMessage(from string, d Draft, requireRecipients bool) ([]byte, erro
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+// cleanHeaderValue drops the characters that would end a header and start
+// another one in the encoded message. The threading headers come from Gmail's
+// metadata, which can hold folded values.
+func cleanHeaderValue(v string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' || r == 0 {
+			return ' '
+		}
+		return r
+	}, v)
 }
 
 // wrapHTML gives the editor's HTML fragment a minimal document so mail
@@ -500,7 +512,7 @@ func replyRecipients(orig MessageDetail, self string, replyAll bool) (to, cc str
 		toList, _ = netmail.ParseAddressList(orig.To)
 	} else {
 		toList, _ = netmail.ParseAddressList(sender)
-		if len(toList) == 0 {
+		if len(toList) == 0 && orig.FromEmail != "" {
 			toList = []*netmail.Address{{Name: orig.FromName, Address: orig.FromEmail}}
 		}
 	}
@@ -543,6 +555,9 @@ func joinAddresses(list []*netmail.Address) string {
 // formatAddress renders "Name <addr>" readably (no RFC 2047 encoding; the
 // builder encodes when sending).
 func formatAddress(name, addr string) string {
+	if addr == "" {
+		return name // nothing to address it to; never emit "<>"
+	}
 	if name == "" || name == addr {
 		return addr
 	}

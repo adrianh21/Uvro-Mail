@@ -151,7 +151,14 @@ func analyzeHeaders(info *MessageInfo) {
 		}
 		break
 	}
+	// Gmail writes its own Received headers at the top and its
+	// Authentication-Results just below them; everything after that came with
+	// the message. A sender can add a Received line of their own saying
+	// anything, so stop at the first Authentication-Results header.
 	for _, h := range info.Headers {
+		if strings.EqualFold(h.Name, "Authentication-Results") {
+			break
+		}
 		if !strings.EqualFold(h.Name, "Received") {
 			continue
 		}
