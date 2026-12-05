@@ -130,7 +130,7 @@ func TestListConversationsFiltered(t *testing.T) {
 func TestCursorRoundTrip(t *testing.T) {
 	o := ListOptions{Sort: SortSender}
 	c, ok := decodeCursor(o.cursorAfter(MessageSummary{ID: "x:y", Date: 5, FromName: "Ünïcode ABC"}))
-	if !ok || c.ID != "x:y" || c.Date != 5 || c.Key != "Ünïcode abc" {
+	if !ok || c.ID != "x:y" || c.Date != 5 || c.Key != "Ünïcode abc" || c.Sort != SortSender {
 		t.Errorf("cursor = %+v, %v", c, ok)
 	}
 	if _, ok := decodeCursor(""); ok {

@@ -76,8 +76,11 @@ func (o ListOptions) filterSQL() string {
 	return strings.Join(conds, " AND ")
 }
 
-// listCursor is where the next page starts: just after this row.
+// listCursor is where the next page starts: just after this row. It carries
+// the order it was made in, so a cursor from another sort can't be read as a
+// position in this one.
 type listCursor struct {
+	Sort string `json:"s,omitempty"`
 	Key  string `json:"k,omitempty"` // the sender key, when sorting by sender
 	Date int64  `json:"d"`
 	ID   string `json:"i"`
@@ -115,7 +118,7 @@ func (o ListOptions) orderSQL(c listCursor) (order, after string, args []any) {
 
 // cursorAfter is the cursor for the page after msg.
 func (o ListOptions) cursorAfter(msg MessageSummary) string {
-	c := listCursor{Date: msg.Date, ID: msg.ID}
+	c := listCursor{Sort: o.Sort, Date: msg.Date, ID: msg.ID}
 	if o.Sort == SortSender {
 		name := msg.FromName
 		if name == "" {

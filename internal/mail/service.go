@@ -97,6 +97,7 @@ type MailService struct {
 	stopSync context.CancelFunc
 	syncDone chan struct{}
 	trigger  chan struct{}
+	bg       sync.WaitGroup // the background loops of the current session
 	outbox   outbox
 
 	autoSecurityAI atomic.Bool
@@ -214,6 +215,7 @@ func (m *MailService) SignOut() error {
 		return err
 	}
 	m.stopSyncLoop()
+	clearScheduleFailures()
 	m.mu.Lock()
 	m.gm, m.email, m.syncer = nil, "", nil
 	m.mu.Unlock()
@@ -291,14 +293,16 @@ func (m *MailService) connect(ctx context.Context, cfg *oauth2.Config, tok *oaut
 	m.syncCtx, m.stopSync, m.syncDone, m.trigger = loopCtx, cancel, done, trigger
 	m.mu.Unlock()
 
+	m.bg.Add(5)
 	go func() {
+		defer m.bg.Done()
 		defer close(done)
 		s.Run(loopCtx, trigger)
 	}()
-	go m.runSnoozes(loopCtx)
-	go m.runScheduled(loopCtx)
-	go m.refreshAccountName(loopCtx)
-	go s.flagAttachments(loopCtx)
+	go func() { defer m.bg.Done(); m.runSnoozes(loopCtx) }()
+	go func() { defer m.bg.Done(); m.runScheduled(loopCtx) }()
+	go func() { defer m.bg.Done(); m.refreshAccountName(loopCtx) }()
+	go func() { defer m.bg.Done(); s.flagAttachments(loopCtx) }()
 	return nil
 }
 
@@ -311,6 +315,9 @@ func (m *MailService) stopSyncLoop() {
 		cancel()
 		<-done
 	}
+	// Wait for the other loops too, so none of them can still call Gmail or
+	// write to the cache after signing out or shutting down.
+	m.bg.Wait()
 }
 
 func (m *MailService) client() (*gmail.Service, error) {
