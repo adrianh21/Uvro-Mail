@@ -114,10 +114,8 @@ func (m *MailService) ModifyLabels(ctx context.Context, ids, add, remove []strin
 			return fmt.Errorf("update labels: %w", err)
 		}
 	}
-	for _, id := range ids {
-		if _, err := m.store.ChangeLabels(id, add, remove); err != nil {
-			return err
-		}
+	if err := m.store.ChangeLabelsBatch(ids, add, remove); err != nil {
+		return err
 	}
 	m.notifyChanged()
 	return nil

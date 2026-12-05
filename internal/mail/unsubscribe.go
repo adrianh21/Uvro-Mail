@@ -146,7 +146,7 @@ func (m *MailService) Unsubscribe(ctx context.Context, id string) (UnsubscribeRe
 
 // looksLikeScam is whether the checks (or Claude) think a message is a scam.
 func (m *MailService) looksLikeScam(id string) bool {
-	if msgs, err := m.store.GetSummaries([]string{id}); err == nil && len(msgs) > 0 && msgs[0].Security == SeverityDanger {
+	if msgs, err := m.store.Summaries([]string{id}); err == nil && len(msgs) > 0 && msgs[0].Security == SeverityDanger {
 		return true
 	}
 	ai, err := m.CachedSecurityAI(id)
