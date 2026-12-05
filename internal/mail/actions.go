@@ -123,7 +123,9 @@ func (m *MailService) ModifyLabels(ctx context.Context, ids, add, remove []strin
 	return nil
 }
 
-// Trash moves messages to the trash.
+// Trash moves messages to the trash. Gmail takes trashed mail out of Spam,
+// so the cache does too; otherwise the Spam view would list it until the
+// next sync.
 func (m *MailService) Trash(ctx context.Context, ids []string) error {
 	gm, err := m.client()
 	if err != nil {
@@ -135,7 +137,7 @@ func (m *MailService) Trash(ctx context.Context, ids []string) error {
 			errs = append(errs, fmt.Errorf("trash %s: %w", id, err))
 			continue
 		}
-		if _, err := m.store.ChangeLabels(id, []string{"TRASH"}, nil); err != nil {
+		if _, err := m.store.ChangeLabels(id, []string{"TRASH"}, []string{"SPAM"}); err != nil {
 			errs = append(errs, err)
 		}
 	}
