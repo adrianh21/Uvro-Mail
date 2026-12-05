@@ -15,6 +15,7 @@ import type * as mail$0 from "../../../../../uvromail/internal/mail/models.js";
 declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
+            "account:name": string;
             "mail:changed": number;
             "mail:new": mail$0.MessageSummary[] | null;
             "notification:open": string;

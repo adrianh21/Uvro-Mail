@@ -34,6 +34,15 @@ export function AISearch(question: string): $CancellablePromise<$models.SearchRe
 }
 
 /**
+ * AccountName returns your name ("" if Gmail doesn't know it). It answers from
+ * the cache when it can; the background refresh after signing in keeps it
+ * current.
+ */
+export function AccountName(): $CancellablePromise<string> {
+    return $Call.ByID(2792697910);
+}
+
+/**
  * Archive removes messages from the inbox.
  */
 export function Archive(ids: string[] | null): $CancellablePromise<void> {
@@ -536,7 +545,9 @@ export function SyncNow(): $CancellablePromise<void> {
 }
 
 /**
- * Trash moves messages to the trash.
+ * Trash moves messages to the trash. Gmail takes trashed mail out of Spam,
+ * so the cache does too; otherwise the Spam view would list it until the
+ * next sync.
  */
 export function Trash(ids: string[] | null): $CancellablePromise<void> {
     return $Call.ByID(307875552, ids);

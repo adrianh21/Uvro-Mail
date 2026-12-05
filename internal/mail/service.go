@@ -297,6 +297,7 @@ func (m *MailService) connect(ctx context.Context, cfg *oauth2.Config, tok *oaut
 	}()
 	go m.runSnoozes(loopCtx)
 	go m.runScheduled(loopCtx)
+	go m.refreshAccountName(loopCtx)
 	go s.flagAttachments(loopCtx)
 	return nil
 }
