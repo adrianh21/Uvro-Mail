@@ -174,3 +174,51 @@ func TestBackfillDownloadsViewOnce(t *testing.T) {
 func itoa(i int) string {
 	return string(rune('a'+i/26/26%26)) + string(rune('a'+i/26%26)) + string(rune('a'+i%26))
 }
+
+// Trashing spam takes it out of the Spam view straight away, not only after
+// the next sync.
+func TestTrashSpam(t *testing.T) {
+	f := newFakeGmail()
+	f.add("m1", 1000, "one", "SPAM", "UNREAD")
+	f.add("m2", 2000, "two", "SPAM", "UNREAD")
+	m, _ := newTestService(t, f)
+	ctx := context.Background()
+	// Spam isn't part of the first sync; say it was opened since.
+	for _, id := range []string{"m1", "m2"} {
+		sp := msg(id, f.messages[id].InternalDate, id, "s", "SPAM", "UNREAD")
+		sp.ThreadID = "t" + id
+		mustUpsert(t, m.store, sp)
+	}
+	if got := view(t, m, "SPAM"); !slices.Equal(got, []string{"m2", "m1"}) {
+		t.Fatalf("spam before = %v", got)
+	}
+
+	if err := m.Trash(ctx, []string{"m2"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := view(t, m, "SPAM"); !slices.Equal(got, []string{"m1"}) {
+		t.Errorf("spam = %v", got)
+	}
+	if got := view(t, m, "TRASH"); !slices.Equal(got, []string{"m2"}) {
+		t.Errorf("trash = %v", got)
+	}
+	page, err := m.ListConversations("SPAM", "", 50, ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(page.Messages); !slices.Equal(got, []string{"m1"}) {
+		t.Errorf("spam conversations = %v", got)
+	}
+	for _, conv := range []bool{false, true} {
+		counts, err := m.UnreadCounts(conv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if counts["SPAM"] != 1 {
+			t.Errorf("spam unread count (conversations %v) = %d", conv, counts["SPAM"])
+		}
+	}
+	if l := f.messages["m2"].LabelIds; slices.Contains(l, "SPAM") || !slices.Contains(l, "TRASH") {
+		t.Errorf("m2 in Gmail = %v", l)
+	}
+}

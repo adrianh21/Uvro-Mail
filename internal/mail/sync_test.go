@@ -347,7 +347,7 @@ func (f *fakeGmail) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	case strings.HasSuffix(path, "/trash") && r.Method == http.MethodPost:
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "messages/"), "/trash")
-		f.relabelLocked(id, []string{"TRASH"}, []string{"INBOX"})
+		f.relabelLocked(id, []string{"TRASH"}, []string{"INBOX", "SPAM"})
 		writeJSON(w, f.messages[id])
 
 	case strings.HasSuffix(path, "/untrash") && r.Method == http.MethodPost:
