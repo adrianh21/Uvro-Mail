@@ -117,8 +117,10 @@ func runLoopbackFlow(ctx context.Context, cfg *oauth2.Config, openBrowser func(s
 		q := r.URL.Query()
 		switch {
 		case q.Get("state") != state:
-			http.Error(w, "State mismatch. Close this tab and try again.", http.StatusBadRequest)
-			deliver(result{err: errors.New("oauth state mismatch")})
+			// Not the callback we are waiting for: any page in the browser can
+			// reach this port. Say so, and keep waiting for the real one rather
+			// than failing the sign-in.
+			http.Error(w, "This isn't the sign-in Uvro Mail is waiting for.", http.StatusBadRequest)
 		case q.Get("error") != "":
 			http.Error(w, "Sign-in was cancelled. You can close this tab.", http.StatusBadRequest)
 			deliver(result{err: fmt.Errorf("oauth error: %s", q.Get("error"))})
@@ -210,8 +212,12 @@ type persistingSource struct {
 }
 
 func newPersistingSource(cfg *oauth2.Config, tok *oauth2.Token) oauth2.TokenSource {
+	// Give the refresh request a deadline of its own. It isn't tied to the
+	// caller's context, so without one a network path that blackholes packets
+	// would leave every Gmail call waiting for ever.
+	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, &http.Client{Timeout: 30 * time.Second})
 	return &persistingSource{
-		base: cfg.TokenSource(context.Background(), tok),
+		base: cfg.TokenSource(ctx, tok),
 		last: tok.AccessToken,
 	}
 }

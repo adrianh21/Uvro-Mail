@@ -165,10 +165,18 @@ func (m *MailService) ClearAIKey() error {
 	return err
 }
 
+// aiRequestTimeout bounds one Claude call. Without it the SDK's defaults let
+// a call hang for many minutes with the spinner up and nobody waiting on it.
+const aiRequestTimeout = 2 * time.Minute
+
 func (m *MailService) aiClient(key string) anthropic.Client {
 	// Ignore ANTHROPIC_* env vars and CLI login profiles on this machine:
 	// only the key saved in Uvro Mail is used, against the official endpoint.
-	opts := append([]aopt.RequestOption{aopt.WithoutEnvironmentDefaults(), aopt.WithAPIKey(key)}, m.aiOpts...)
+	opts := append([]aopt.RequestOption{
+		aopt.WithoutEnvironmentDefaults(),
+		aopt.WithAPIKey(key),
+		aopt.WithRequestTimeout(aiRequestTimeout),
+	}, m.aiOpts...)
 	return anthropic.NewClient(opts...)
 }
 

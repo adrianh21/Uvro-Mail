@@ -294,10 +294,14 @@ func checkSender(r *reportBuilder, d MessageDetail, me string, wroteTo bool, rec
 		}
 	}
 
-	// "PayPal <service@paypal.com>" <evil@example.biz>
-	if shown := emailInText.FindString(d.FromName); shown != "" && !strings.EqualFold(shown, from) {
-		r.add("sender", SeverityDanger, "Sender's name shows a different address",
-			fmt.Sprintf("The sender's name says %s, but the message came from %s.", shown, from))
+	// "PayPal <service@paypal.com>" <evil@example.biz>. With no address to
+	// compare against (a From header nothing could parse) there is nothing to
+	// say, and the raw header would read as a name showing another address.
+	if from != "" {
+		if shown := emailInText.FindString(d.FromName); shown != "" && !strings.EqualFold(shown, from) {
+			r.add("sender", SeverityDanger, "Sender's name shows a different address",
+				fmt.Sprintf("The sender's name says %s, but the message came from %s.", shown, from))
+		}
 	}
 	if strings.Contains(fromDomain, "xn--") {
 		r.add("sender", SeverityWarning, "Sender's address uses look-alike characters",
@@ -381,18 +385,17 @@ func replyToAddress(v string) string {
 }
 
 // Services that rewrite links to count clicks; a link shown as one site
-// going through them first is normal.
+// going through them first is normal. Only redirect hosts belong here. A
+// platform that hosts anyone's pages or posts is not an exemption: a link
+// that says one site and opens another one there would go unreported.
 var linkTrackers = map[string]bool{
 	"sendgrid.net": true, "list-manage.com": true, "mailchimp.com": true, "mcsv.net": true,
 	"hubspotlinks.com": true, "hubspotemail.net": true, "hs-analytics.net": true, "mandrillapp.com": true,
 	"mailgun.org": true, "sparkpostmail.com": true, "exacttarget.com": true, "rs6.net": true,
-	"awstrack.me": true, "constantcontact.com": true, "substack.com": true, "beehiiv.com": true,
-	"convertkit-mail.com": true, "convertkit-mail2.com": true, "ck.page": true, "klaviyo.com": true,
+	"awstrack.me": true, "convertkit-mail.com": true, "convertkit-mail2.com": true, "ck.page": true,
 	"klclick.com": true, "klclick1.com": true, "klclick2.com": true, "klclick3.com": true,
-	"mailerlite.com": true, "mlsend.com": true, "sendibt3.com": true, "brevo.com": true,
-	"urldefense.com": true, "mimecast.com": true, "outlook.com": true, "google.com": true,
-	"ctfassets.net": true, "salesforce.com": true, "mktoweb.com": true, "mkt.com": true,
-	"campaign-archive.com": true, "eventbrite.com": true, "linkedin.com": true,
+	"mlsend.com": true, "sendibt3.com": true, "urldefense.com": true, "mimecast.com": true,
+	"mktoweb.com": true, "mkt.com": true,
 }
 
 var linkShorteners = map[string]bool{

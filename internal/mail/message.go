@@ -116,8 +116,12 @@ func buildDetail(msg *gmail.Message, env *enmime.Envelope) MessageDetail {
 	from := env.GetHeader("From")
 	if addr, err := netmail.ParseAddress(from); err == nil {
 		d.FromName, d.FromEmail = addr.Name, addr.Address
+	} else if list, lerr := netmail.ParseAddressList(from); lerr == nil && len(list) > 0 {
+		// A group, or a stray comma, that still holds addresses: use the
+		// first, as mail clients do.
+		d.FromName, d.FromEmail = list[0].Name, list[0].Address
 	} else {
-		d.FromName = from
+		d.FromName = from // nothing parses; FromEmail stays empty
 	}
 	if d.FromName == "" {
 		d.FromName = d.FromEmail

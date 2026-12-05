@@ -358,6 +358,8 @@ func summarize(msg *gmail.Message) MessageSummary {
 			case "From":
 				if addr, err := netmail.ParseAddress(h.Value); err == nil {
 					s.FromName, s.FromEmail = addr.Name, addr.Address
+				} else if list, lerr := netmail.ParseAddressList(h.Value); lerr == nil && len(list) > 0 {
+					s.FromName, s.FromEmail = list[0].Name, list[0].Address
 				} else {
 					s.FromName = h.Value
 				}

@@ -15,6 +15,14 @@ import (
 // Releases are published here by .github/workflows/release.yml.
 const releaseRepository = "adrianh21/Uvro-Mail"
 
+// releasePublicKey pins the key that release signatures are verified against
+// (ed25519, PEM-encoded). While it is empty, a release that carries only a
+// SHA256SUMS digest still installs, and that digest is published next to the
+// binary it describes - so anyone who can publish a release can replace both.
+// Set this to the public half of the release signing key and sign SHA256SUMS
+// in the release workflow.
+var releasePublicKey []byte
+
 const (
 	firstCheckDelay = 30 * time.Second
 	checkInterval   = 6 * time.Hour
@@ -110,7 +118,11 @@ func (u *UpdateService) configure(up *updater.Updater, emit func(string, any), g
 		err = up.Init(updater.Config{
 			CurrentVersion: version,
 			Providers:      []updater.Provider{provider},
+			PublicKey:      releasePublicKey,
 		})
+	}
+	if err == nil && len(releasePublicKey) == 0 {
+		log.Printf("updates: no signing key is pinned, so releases are only checked against a checksum published beside them")
 	}
 	if err != nil {
 		u.update(func(s *UpdateStatus) { s.Enabled = false })

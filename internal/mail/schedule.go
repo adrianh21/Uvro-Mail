@@ -129,7 +129,7 @@ func (m *MailService) sendDue(ctx context.Context, now time.Time) error {
 	sent := false
 	for _, s := range due {
 		subject := s.messageID
-		if msgs, err := m.store.GetSummaries([]string{s.messageID}); err == nil && len(msgs) > 0 {
+		if msgs, err := m.store.Summaries([]string{s.messageID}); err == nil && len(msgs) > 0 {
 			subject = msgs[0].Subject
 		}
 		_, err := withRetry(ctx, gm.Users.Drafts.Send("me", &gmail.Draft{Id: s.draftID}).Context(ctx).Do)

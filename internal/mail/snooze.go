@@ -91,7 +91,7 @@ func (m *MailService) wakeSnoozed(ctx context.Context, now time.Time) error {
 	if err != nil || len(due) == 0 {
 		return err
 	}
-	msgs, err := m.store.GetSummaries(due)
+	msgs, err := m.store.Summaries(due)
 	if err != nil {
 		return err
 	}
@@ -122,7 +122,7 @@ func (m *MailService) wakeSnoozed(ctx context.Context, now time.Time) error {
 	}
 	m.notifyChanged()
 	if len(unread) > 0 {
-		if woken, err := m.store.GetSummaries(unread); err == nil {
+		if woken, err := m.store.Summaries(unread); err == nil {
 			emit[[]MessageSummary](EventNewMail)(woken)
 		}
 	}

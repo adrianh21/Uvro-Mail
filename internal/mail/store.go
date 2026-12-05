@@ -16,11 +16,12 @@ import (
 	_ "modernc.org/sqlite" // pure-Go SQLite driver (includes FTS5)
 )
 
-const schemaVersion = 5
+const schemaVersion = 6
 
 // Every statement is idempotent, so applying the schema also migrates
 // older caches (v2 added the labels table, v3 the AI results cache, v4 the
-// recipients of sent mail, v5 the set-aside marks of a resync).
+// recipients of sent mail, v5 the set-aside marks of a resync, v6 the
+// indexes the recipient search groups by).
 const schema = `
 CREATE TABLE IF NOT EXISTS labels (
 	id         TEXT PRIMARY KEY,
@@ -54,6 +55,8 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS messages_date ON messages(date DESC, id DESC);
 CREATE INDEX IF NOT EXISTS messages_thread ON messages(thread_id);
+-- The recipient search groups senders and recipients by address.
+CREATE INDEX IF NOT EXISTS messages_from ON messages(from_email, from_name);
 
 CREATE TABLE IF NOT EXISTS message_labels (
 	message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
@@ -79,6 +82,7 @@ CREATE TABLE IF NOT EXISTS message_recipients (
 	name       TEXT NOT NULL,
 	PRIMARY KEY (message_id, email)
 ) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS message_recipients_email ON message_recipients(email, name);
 
 CREATE TABLE IF NOT EXISTS message_bodies (
 	id          TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
@@ -426,6 +430,47 @@ func (s *Store) ChangeLabels(id string, add, remove []string) (bool, error) {
 	return true, tx.Commit()
 }
 
+// ChangeLabelsBatch is ChangeLabels for many messages in one transaction, so
+// a bulk action doesn't open one per message. Messages that aren't cached are
+// skipped, as they are by the cache's other writes.
+func (s *Store) ChangeLabelsBatch(ids, add, remove []string) error {
+	if len(ids) == 0 || (len(add) == 0 && len(remove) == 0) {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	const chunk = 500
+	for start := 0; start < len(ids); start += chunk {
+		part := ids[start:min(start+chunk, len(ids))]
+		in := `IN (?` + strings.Repeat(",?", len(part)-1) + `)`
+		for _, l := range add {
+			args := make([]any, 0, len(part)+1)
+			args = append(args, l)
+			for _, id := range part {
+				args = append(args, id)
+			}
+			if _, err := tx.Exec(`INSERT OR IGNORE INTO message_labels(message_id, label_id)
+				SELECT m.id, ? FROM messages m WHERE m.id `+in, args...); err != nil {
+				return err
+			}
+		}
+		for _, l := range remove {
+			args := make([]any, 0, len(part)+1)
+			args = append(args, l)
+			for _, id := range part {
+				args = append(args, id)
+			}
+			if _, err := tx.Exec(`DELETE FROM message_labels WHERE label_id = ? AND message_id `+in, args...); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
+}
+
 const summaryColumns = `m.id, m.thread_id, m.from_name, m.from_email, m.subject, m.snippet, m.date,
 	EXISTS(SELECT 1 FROM message_labels x WHERE x.message_id = m.id AND x.label_id = 'UNREAD'),
 	EXISTS(SELECT 1 FROM message_labels x WHERE x.message_id = m.id AND x.label_id = 'STARRED'),
@@ -726,16 +771,31 @@ func labelsEqual(a, b []Label) bool {
 // message ids that have one.
 func (s *Store) GetAIResults(kind string, ids []string) (map[string]string, error) {
 	out := make(map[string]string, len(ids))
-	for _, id := range ids {
-		var result string
-		err := s.db.QueryRow(`SELECT result FROM ai_results WHERE message_id = ? AND kind = ?`, id, kind).Scan(&result)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
+	const chunk = 500
+	for start := 0; start < len(ids); start += chunk {
+		part := ids[start:min(start+chunk, len(ids))]
+		args := make([]any, 0, len(part)+1)
+		args = append(args, kind)
+		for _, id := range part {
+			args = append(args, id)
 		}
+		rows, err := s.db.Query(`SELECT message_id, result FROM ai_results
+			WHERE kind = ? AND message_id IN (?`+strings.Repeat(",?", len(part)-1)+`)`, args...)
 		if err != nil {
 			return nil, err
 		}
-		out[id] = result
+		for rows.Next() {
+			var id, result string
+			if err := rows.Scan(&id, &result); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[id] = result
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }
@@ -750,19 +810,3 @@ func (s *Store) PutAIResult(kind, id, result string) error {
 	return err
 }
 
-// GetSummaries returns cached summaries for message ids.
-func (s *Store) GetSummaries(ids []string) ([]MessageSummary, error) {
-	out := make([]MessageSummary, 0, len(ids))
-	for _, id := range ids {
-		rows, err := s.db.Query(`SELECT `+summaryColumns+` FROM messages m WHERE m.id = ?`, id)
-		if err != nil {
-			return nil, err
-		}
-		got, err := scanSummaries(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, got...)
-	}
-	return out, nil
-}
