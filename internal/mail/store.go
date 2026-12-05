@@ -16,11 +16,11 @@ import (
 	_ "modernc.org/sqlite" // pure-Go SQLite driver (includes FTS5)
 )
 
-const schemaVersion = 4
+const schemaVersion = 5
 
 // Every statement is idempotent, so applying the schema also migrates
 // older caches (v2 added the labels table, v3 the AI results cache, v4 the
-// recipients of sent mail).
+// recipients of sent mail, v5 the set-aside marks of a resync).
 const schema = `
 CREATE TABLE IF NOT EXISTS labels (
 	id         TEXT PRIMARY KEY,
@@ -61,6 +61,17 @@ CREATE TABLE IF NOT EXISTS message_labels (
 	PRIMARY KEY (message_id, label_id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS message_labels_label ON message_labels(label_id, message_id);
+
+-- Marks that only exist on this computer (snoozes, mutes, dismissed
+-- follow-ups, unsubscribes) are set aside here while a resync replaces the
+-- messages they point at, then put back by RestoreFlags.
+CREATE TABLE IF NOT EXISTS saved_flags (
+	message_id TEXT NOT NULL,
+	kind       TEXT NOT NULL,
+	result     TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	PRIMARY KEY (message_id, kind)
+) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS message_recipients (
 	message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
@@ -224,28 +235,83 @@ func (s *Store) EnsureAccount(email string) error {
 
 // Reset deletes all cached mail and sync state.
 func (s *Store) Reset() error {
+	return s.reset(false)
+}
+
+// ResetForResync clears the mail cache and sync state so a full sync can
+// rebuild it, but keeps what exists only on this computer: which account the
+// cache belongs to, scheduled sends (which live in meta and are the only
+// record that a draft must go out), and the snooze, mute, follow-up and
+// unsubscribe marks on messages (set aside in saved_flags).
+func (s *Store) ResetForResync() error {
+	return s.reset(true)
+}
+
+func (s *Store) reset(keepLocal bool) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM saved_flags`); err != nil {
+		return err
+	}
+	if keepLocal {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO saved_flags(message_id, kind, result, created_at)
+			SELECT message_id, kind, result, created_at FROM ai_results WHERE kind IN (?, ?, ?, ?)`,
+			kindSnooze, kindMute, kindNudge, kindUnsub); err != nil {
+			return err
+		}
+	}
 	for _, q := range []string{
 		`DELETE FROM ai_results`,
 		`DELETE FROM message_bodies`,
 		`DELETE FROM message_labels`,
 		`DELETE FROM messages`,
-		`DELETE FROM meta`,
 		`DELETE FROM labels`,
 	} {
 		if _, err := tx.Exec(q); err != nil {
 			return err
 		}
 	}
+	if keepLocal {
+		if _, err := tx.Exec(`DELETE FROM meta WHERE key <> ? AND key NOT LIKE ?`,
+			metaAccount, metaSendAt+"%"); err != nil {
+			return err
+		}
+	} else if _, err := tx.Exec(`DELETE FROM meta`); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
 	_, err = s.db.Exec(`INSERT INTO messages_fts(messages_fts) VALUES('rebuild')`)
 	return err
+}
+
+// RestoreFlags puts back the marks ResetForResync set aside, for the messages
+// that have been downloaded again, and clears the set-aside copy. It reports
+// whether anything was restored.
+func (s *Store) RestoreFlags() (bool, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`INSERT OR REPLACE INTO ai_results(message_id, kind, result, created_at)
+		SELECT f.message_id, f.kind, f.result, f.created_at FROM saved_flags f
+		WHERE EXISTS (SELECT 1 FROM messages m WHERE m.id = f.message_id)`)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(`DELETE FROM saved_flags`); err != nil {
+		return false, err
+	}
+	return n > 0, tx.Commit()
 }
 
 // --- messages ---
@@ -431,6 +497,12 @@ func (s *Store) listByLabel(label, cursor string, limit int, opts ListOptions, w
 		return nil, "", err
 	}
 	after, hasCursor := decodeCursor(cursor)
+	if hasCursor && after.Sort != opts.Sort {
+		// Made in another order (or before the order was recorded in it), so
+		// it says nothing about where this page starts: begin at the top
+		// rather than skip or repeat rows.
+		hasCursor = false
+	}
 	order, afterCond, afterArgs := opts.orderSQL(after)
 	if !hasCursor {
 		afterCond, afterArgs = "1", nil

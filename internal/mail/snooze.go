@@ -3,6 +3,7 @@ package mail
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"slices"
 	"strconv"
@@ -28,13 +29,26 @@ func (m *MailService) Snooze(ctx context.Context, ids []string, until int64) err
 	if until <= time.Now().UnixMilli() {
 		return errors.New("pick a time in the future")
 	}
-	if err := m.ModifyLabels(ctx, ids, nil, []string{"INBOX"}); err != nil {
-		return err
+	// Record the snooze before taking the mail out of the inbox: a message
+	// that isn't cached would otherwise be archived in Gmail with nothing
+	// left to bring it back.
+	for _, id := range ids {
+		cached, err := m.store.HasMessage(id)
+		if err != nil {
+			return err
+		}
+		if !cached {
+			return fmt.Errorf("this message isn't in the local copy yet; try again in a moment")
+		}
 	}
 	for _, id := range ids {
 		if err := m.store.PutAIResult(kindSnooze, id, strconv.FormatInt(until, 10)); err != nil {
 			return err
 		}
+	}
+	if err := m.ModifyLabels(ctx, ids, nil, []string{"INBOX"}); err != nil {
+		_ = m.store.deleteAIResults(kindSnooze, ids) // it's still in the inbox
+		return err
 	}
 	m.notifyChanged()
 	return nil

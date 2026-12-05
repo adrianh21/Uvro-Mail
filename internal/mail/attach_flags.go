@@ -28,22 +28,42 @@ const (
 )
 
 func (s *syncer) flagAttachments(ctx context.Context) {
-	select {
-	case <-ctx.Done():
-		return
-	case <-time.After(attachFlagWait):
+	// Wait for the first sync to finish (minutes on a fresh cache), then keep
+	// going until nothing is left unflagged, so an upgrade doesn't need
+	// several launches to converge.
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(attachFlagWait):
+		}
+		if _, synced, err := s.store.getMetaUint(metaHistoryID); err != nil || !synced {
+			continue // still downloading
+		}
+		if err := s.store.flagFromBodies(); err != nil {
+			log.Printf("attachment flags from bodies: %v", err)
+			return
+		}
+		ids, err := s.store.unflagged(maxAttachLookups)
+		if err != nil {
+			log.Printf("attachment flags: %v", err)
+			return
+		}
+		if len(ids) == 0 {
+			return
+		}
+		if !s.flagBatch(ctx, ids) {
+			return
+		}
+		if s.onChange != nil {
+			s.onChange()
+		}
 	}
-	if _, synced, err := s.store.getMetaUint(metaHistoryID); err != nil || !synced {
-		return // next start
-	}
-	if err := s.store.flagFromBodies(); err != nil {
-		log.Printf("attachment flags from bodies: %v", err)
-		return
-	}
-	ids, err := s.store.unflagged(maxAttachLookups)
-	if err != nil || len(ids) == 0 {
-		return
-	}
+}
+
+// flagBatch looks up the attachment flag of ids, a few at a time and slowly,
+// to go easy on Gmail's quota. It reports whether to carry on.
+func (s *syncer) flagBatch(ctx context.Context, ids []string) bool {
 	slow := rate.NewLimiter(attachUnitsPerSecond, costMessagesGet)
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(attachConcurrency)
@@ -59,20 +79,22 @@ func (s *syncer) flagAttachments(ctx context.Context) {
 				Format("metadata").Fields("payload/mimeType").Context(gctx).Do)
 			switch {
 			case isNotFound(err):
-				return nil // the next sync removes it
+				// Deleted since it was listed; the next sync removes it. Mark
+				// it anyway so it isn't looked up again.
+				return s.store.PutAIResult(kindAttach, id, "0")
 			case err != nil:
 				return fmt.Errorf("get message %s: %w", id, err)
 			}
 			return s.store.PutAIResult(kindAttach, id, flag(summarize(msg).Attachments))
 		})
 	}
-	if err := g.Wait(); err != nil && ctx.Err() == nil {
-		log.Printf("attachment flags: %v", err)
-		return
+	if err := g.Wait(); err != nil {
+		if ctx.Err() == nil {
+			log.Printf("attachment flags: %v", err)
+		}
+		return false
 	}
-	if s.onChange != nil {
-		s.onChange()
-	}
+	return true
 }
 
 // flagFromBodies flags messages whose body is downloaded but not flagged.

@@ -168,11 +168,21 @@ func (s *syncer) syncOnce(ctx context.Context) error {
 	}
 	err = s.incrementalSync(ctx, hid)
 	if isNotFound(err) {
-		// History is only kept for a limited time; start over.
-		if err := s.store.Reset(); err != nil {
+		// History is only kept for a limited time; start over. What exists
+		// only on this computer (which account this is, scheduled sends,
+		// snoozes and mutes) is kept, so a resync doesn't lose it.
+		if err := s.store.ResetForResync(); err != nil {
 			return err
 		}
-		return s.fullSync(ctx)
+		if err := s.fullSync(ctx); err != nil {
+			return err
+		}
+		if restored, err := s.store.RestoreFlags(); err != nil {
+			log.Printf("restore local marks after resync: %v", err)
+		} else if restored && s.onChange != nil {
+			s.onChange()
+		}
+		return nil
 	}
 	return err
 }

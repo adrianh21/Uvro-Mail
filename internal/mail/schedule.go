@@ -26,8 +26,12 @@ const ViewScheduled = "scheduled"
 const (
 	EventScheduledSent = "send:scheduled"
 
-	metaSendAt    = "sendat:" // + draft message id → "<unix ms> <draft id>"
+	metaSendAt    = "sendat:" // + draft message id → "<unix ms> <draft id> <failed tries>"
 	scheduleCheck = 30 * time.Second
+
+	// A draft Gmail keeps refusing to send is tried this many times, then
+	// left in Drafts instead of being retried every 30 seconds for ever.
+	maxScheduleAttempts = 5
 )
 
 func init() {
@@ -44,6 +48,15 @@ type ScheduledResult struct {
 // scheduleFailures remembers drafts whose send failed, so the failure is
 // reported once rather than every check.
 var scheduleFailures sync.Map
+
+// clearScheduleFailures forgets which failures were already reported, so they
+// are reported again after signing in afresh.
+func clearScheduleFailures() {
+	scheduleFailures.Range(func(k, _ any) bool {
+		scheduleFailures.Delete(k)
+		return true
+	})
+}
 
 // ScheduleSend saves a message as a draft and sends it at `at` (unix ms).
 // It returns the draft's message id, for CancelSchedule.
@@ -130,6 +143,23 @@ func (m *MailService) sendDue(ctx context.Context, now time.Time) error {
 		case ctx.Err() != nil:
 			return ctx.Err()
 		default:
+			attempts := s.attempts + 1
+			if attempts >= maxScheduleAttempts {
+				// Give up rather than retry for ever: the draft stays in
+				// Drafts, where it can be fixed or deleted.
+				if err := m.store.deleteMeta(metaSendAt + s.messageID); err != nil {
+					return err
+				}
+				scheduleFailures.Delete(s.draftID)
+				emit[ScheduledResult](EventScheduledSent)(ScheduledResult{
+					Subject: subject,
+					Error:   fmt.Sprintf("couldn't send it after %d tries (%v). It's still in Drafts.", attempts, err),
+				})
+				continue
+			}
+			if err := m.store.setScheduleAttempts(s.messageID, s.draftID, s.at, attempts); err != nil {
+				return err
+			}
 			if _, told := scheduleFailures.LoadOrStore(s.draftID, true); !told {
 				emit[ScheduledResult](EventScheduledSent)(ScheduledResult{Subject: subject, Error: err.Error()})
 			}
@@ -149,6 +179,7 @@ func (m *MailService) sendDue(ctx context.Context, now time.Time) error {
 type scheduled struct {
 	messageID, draftID string
 	at                 int64
+	attempts           int // times sending has failed so far
 }
 
 // dueScheduled returns the schedules due by now (unix ms), oldest first.
@@ -173,12 +204,26 @@ func (s *Store) dueScheduled(now int64) ([]scheduled, error) {
 }
 
 func parseSchedule(key, value string) (scheduled, bool) {
-	at, draftID, ok := strings.Cut(value, " ")
-	n, err := strconv.ParseInt(at, 10, 64)
-	if !ok || err != nil || draftID == "" {
+	at, rest, ok := strings.Cut(value, " ")
+	if !ok {
 		return scheduled{}, false
 	}
-	return scheduled{messageID: strings.TrimPrefix(key, metaSendAt), draftID: draftID, at: n}, true
+	draftID, tries, _ := strings.Cut(rest, " ")
+	n, err := strconv.ParseInt(at, 10, 64)
+	if err != nil || draftID == "" {
+		return scheduled{}, false
+	}
+	sc := scheduled{messageID: strings.TrimPrefix(key, metaSendAt), draftID: draftID, at: n}
+	if a, err := strconv.Atoi(tries); err == nil && a > 0 {
+		sc.attempts = a
+	}
+	return sc, true
+}
+
+// setScheduleAttempts remembers how many times sending a scheduled draft has
+// failed, so it isn't retried for ever.
+func (s *Store) setScheduleAttempts(messageID, draftID string, at int64, attempts int) error {
+	return s.setMeta(metaSendAt+messageID, fmt.Sprintf("%d %s %d", at, draftID, attempts))
 }
 
 // cancelSchedule forgets a draft's schedule and returns when it was due
