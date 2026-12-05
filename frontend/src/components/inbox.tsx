@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Events, Window } from "@wailsio/runtime";
 import { useTheme } from "next-themes";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -255,6 +255,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   const opening = useRef<Promise<unknown>>(Promise.resolve()); // compose windows open one at a time
   const outgoing = useRef(new Map<string, Outgoing>()); // messages that can still be undone
   const readTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const refreshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(readTimer.current), []);
   const leaving = useRef(new Set<string>()); // rows an action is still moving out of the view
   const openRef = useRef<(id: string) => void>(() => {});
@@ -336,11 +337,16 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     loadUnread();
     MailService.GetSyncStatus().then(setSync);
     const offChanged = Events.On("mail:changed", () => {
-      reload();
-      loadLabels();
-      loadUnread();
-      // Gmail searches aren't repeated on every sync: they use up quota.
-      if (queryRef.current && searchKind.current === "local") runSearch(queryRef.current, false);
+      // A sync emits these in bursts; one refresh once the burst settles is
+      // enough, and each of these four is a round trip to the backend.
+      clearTimeout(refreshTimer.current);
+      refreshTimer.current = setTimeout(() => {
+        reload();
+        loadLabels();
+        loadUnread();
+        // Gmail searches aren't repeated on every sync: they use up quota.
+        if (queryRef.current && searchKind.current === "local") runSearch(queryRef.current, false);
+      }, 250);
     });
     const offNew = Events.On("mail:new", (ev) => onNewMail(ev.data ?? []));
     const offOpen = Events.On("notification:open", (ev) => {
@@ -350,6 +356,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     const offSent = Events.On("send:done", (ev) => onSendDone(ev.data));
     const offScheduled = Events.On("send:scheduled", (ev) => onScheduledSent(ev.data));
     return () => {
+      clearTimeout(refreshTimer.current);
       offSent();
       offScheduled();
       offNew();
@@ -1910,6 +1917,17 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     return i > 0 && dateGroup(list[i - 1].date, now) === group ? undefined : group;
   };
 
+  // The rows are memoized, so they share one ref holding the latest version of
+  // each handler rather than a fresh closure per row per render.
+  const rowApi = useRef<RowApi>(null as unknown as RowApi);
+  rowApi.current = { onRowClick, toggleCheck, starTargets, copyCode, startDrag, rowMenu, editDraft, bulk };
+  // Chip lists are worked out once per list, not once per row per render.
+  const chipsById = useMemo(() => {
+    const out = new Map<string, Label[]>();
+    for (const m of list) out.set(m.id, userLabels.filter((l) => (l.id !== view || searching) && m.labels?.includes(l.id)));
+    return out;
+  }, [list, userLabels, view, searching]);
+
   return (
     <div ref={layoutRef} className="flex h-full overflow-hidden bg-background text-foreground">
       {/* Sidebar: the edge slides while the contents keep their own width and are clipped. */}
@@ -2298,16 +2316,9 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
                       group={groupAt(row.index)}
                       compact={prefs.density === "compact"}
                       sentView={view === "SENT" && !searching}
-                      chips={userLabels.filter((l) => (l.id !== view || searching) && m.labels?.includes(l.id))}
+                      chips={chipsById.get(m.id) ?? NO_CHIPS}
                       terms={terms}
-                      menu={() => rowMenu(m)}
-                      bulk={bulk}
-                      onStar={() => starTargets([m.id], [m])}
-                      onClick={(e) => onRowClick(row.index, e)}
-                      onDoubleClick={isDraft(m) ? () => editDraft(m.id) : undefined}
-                      onCheck={(e) => toggleCheck(row.index, e)}
-                      onCopyCode={(c) => void copyCode(c)}
-                      onDragStart={(e) => startDrag(m, e)}
+                      api={rowApi}
                     />
                   );
                 })}
@@ -2793,8 +2804,22 @@ function SortFilterMenu({ sort, onSort, filters, onFilters }: {
   );
 }
 
-function MessageRow({
-  index, measureRef, top, msg, note, selected, checked, group, compact, sentView, chips, terms, menu, bulk, onStar, onClick, onDoubleClick, onCheck, onCopyCode, onDragStart,
+/** What the rows call back into. Held in a ref, so its identity never changes. */
+type RowApi = {
+  onRowClick: (index: number, e: React.MouseEvent) => void;
+  toggleCheck: (index: number, e: { shiftKey: boolean }) => void;
+  starTargets: (ids: string[], msgs: MessageSummary[]) => void;
+  copyCode: (code: string) => void;
+  startDrag: (m: MessageSummary, e: React.DragEvent) => void;
+  rowMenu: (m: MessageSummary) => React.ReactNode;
+  editDraft: (id: string) => void;
+  bulk: Bulk;
+};
+
+const NO_CHIPS: Label[] = [];
+
+function MessageRowImpl({
+  index, measureRef, top, msg, note, selected, checked, group, compact, sentView, chips, terms, api,
 }: {
   index: number;
   measureRef: (el: HTMLElement | null) => void;
@@ -2810,14 +2835,7 @@ function MessageRow({
   sentView: boolean;
   chips: Label[];
   terms: string[];
-  menu: () => React.ReactNode;
-  bulk: Bulk;
-  onStar: () => void;
-  onClick: (e: React.MouseEvent) => void;
-  onDoubleClick?: () => void;
-  onCheck: (e: { shiftKey: boolean }) => void;
-  onCopyCode: (code: string) => void;
-  onDragStart: (e: React.DragEvent) => void;
+  api: React.RefObject<RowApi>;
 }) {
   const draft = isDraft(msg);
   const has = (l: string) => !!msg.labels?.includes(l);
@@ -2827,6 +2845,17 @@ function MessageRow({
   const ids = [msg.id];
   // Not offered for mail the checks think is a scam.
   const code = msg.security === "danger" ? "" : msg.code;
+  // Built here rather than by the parent, so they keep their identity from one
+  // render to the next and the memo below can do its job.
+  const bulk = api.current.bulk;
+  const onStar = useCallback(() => api.current.starTargets([msg.id], [msg]), [api, msg]);
+  const onClick = useCallback((e: React.MouseEvent) => api.current.onRowClick(index, e), [api, index]);
+  const onCheck = useCallback((e: { shiftKey: boolean }) => api.current.toggleCheck(index, e), [api, index]);
+  const onCopyCode = useCallback((c: string) => api.current.copyCode(c), [api]);
+  const onDragStart = useCallback((e: React.DragEvent) => api.current.startDrag(msg, e), [api, msg]);
+  const menu = useCallback(() => api.current.rowMenu(msg), [api, msg]);
+  const edit = useCallback(() => api.current.editDraft(msg.id), [api, msg]);
+  const onDoubleClick = draft ? edit : undefined;
   // The hover actions sit at the end of the subject line. A spacer as wide
   // as them makes the subject give way, as in Gmail, instead of the buttons
   // covering the labels.
@@ -3055,6 +3084,8 @@ function MessageRow({
     </li>
   );
 }
+
+const MessageRow = memo(MessageRowImpl);
 
 /** Builds the menu only once it's opened. */
 function RowMenu({ render }: { render: () => React.ReactNode }) {

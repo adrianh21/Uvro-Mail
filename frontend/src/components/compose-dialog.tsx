@@ -52,8 +52,10 @@ const TITLES: Record<ComposeMode, string> = {
   draft: "Draft",
 };
 
-/** Gmail's limit for the total size of attachments. */
+/** Gmail's limit for the size of the whole message, attachments included. */
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+/** What that leaves for the files themselves, once base64 has added a third. */
+const MAX_FILE_BYTES = MAX_ATTACHMENT_BYTES * 0.72;
 const AUTOSAVE_DELAY_MS = 2500;
 
 const RECIPIENT_FIELDS = ["to", "cc", "bcc"] as const;
@@ -82,6 +84,7 @@ export const EMPTY_DRAFT: EditDraft = {
   html: "",
   text: "",
   attachments: [],
+  attachmentsUnchanged: false,
   threadId: "",
   inReplyTo: "",
   references: "",
@@ -158,6 +161,11 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
   const savedVersion = useRef(0);
   const saveChain = useRef<Promise<void>>(Promise.resolve());
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // `sending` only updates on the next render, so two quick Ctrl+Enter presses
+  // would both get past a state check. This one is set synchronously.
+  const sendingRef = useRef(false);
+  // Set when the attachments change, cleared once a save has stored them.
+  const attachmentsDirty = useRef(false);
 
   useEffect(() => {
     dRef.current = d;
@@ -180,6 +188,8 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
     draftIdRef.current = initial.draftId;
     version.current = 0;
     savedVersion.current = 0;
+    sendingRef.current = false;
+    attachmentsDirty.current = false;
     setShowCcBcc(Boolean(initial.cc || initial.bcc || unfinished.cc || unfinished.bcc));
     setError(null);
     setSending(false);
@@ -232,6 +242,7 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
       draftId: draftIdRef.current,
       html: empty ? "" : editor!.getHTML(),
       text: empty ? "" : editorPlainText(editor!),
+      attachmentsUnchanged: !attachmentsDirty.current,
     };
   }
 
@@ -257,6 +268,9 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
       try {
         draftIdRef.current = await MailService.SaveDraft(s);
         savedVersion.current = target;
+        // Only if nothing changed meanwhile: an edit made during the save may
+        // have added files this one did not store.
+        if (version.current === target) attachmentsDirty.current = false;
         setSaveState("saved");
       } catch (e) {
         setSaveState("error");
@@ -297,24 +311,39 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
   });
 
   async function addFiles(files: FileList | File[]) {
+    const list = Array.from(files);
+    if (list.length === 0) return;
+    // Checked against the file sizes before anything is read, so a 25 MB
+    // drop is turned down instead of being held in memory as base64 first.
+    let total = dRef.current.attachments.reduce((n, a) => n + attachmentSize(a), 0);
+    const added: DraftAttachment[] = [];
+    const rejected: string[] = [];
     try {
-      const added = await Promise.all(Array.from(files).map(readFile));
-      setD((prev) => {
-        const attachments = [...prev.attachments, ...added];
-        const total = attachments.reduce((n, a) => n + attachmentSize(a), 0);
-        if (total > MAX_ATTACHMENT_BYTES) {
-          toast.error(`Attachments would be ${formatSize(total)}; Gmail's limit is 25 MB.`);
-          return prev;
+      for (const file of list) {
+        if (total + file.size > MAX_FILE_BYTES) {
+          rejected.push(file.name);
+          continue;
         }
-        return { ...prev, attachments };
-      });
-      changed();
+        added.push(await readFile(file));
+        total += file.size;
+      }
     } catch (e) {
       toast.error(errorMessage(e));
+      return;
     }
+    if (rejected.length > 0) {
+      toast.error(`${rejected.join(", ")} would take the attachments over Gmail's 25 MB limit.`);
+    }
+    if (added.length === 0) return;
+    attachmentsDirty.current = true;
+    dRef.current = { ...dRef.current, attachments: [...dRef.current.attachments, ...added] };
+    setD((prev) => ({ ...prev, attachments: [...prev.attachments, ...added] }));
+    changed();
   }
 
   function removeAttachment(index: number) {
+    attachmentsDirty.current = true;
+    dRef.current = { ...dRef.current, attachments: dRef.current.attachments.filter((_, i) => i !== index) };
     setD((prev) => ({ ...prev, attachments: prev.attachments.filter((_, i) => i !== index) }));
     changed();
   }
@@ -348,9 +377,13 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
   }
 
   async function send() {
-    if (sending) return;
+    if (sendingRef.current) return;
+    sendingRef.current = true;
     const s = await ready("Send");
-    if (!s) return;
+    if (!s) {
+      sendingRef.current = false;
+      return;
+    }
     clearTimeout(timer.current);
     setSending(true);
     setError(null);
@@ -365,14 +398,19 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
     } catch (e) {
       setError(errorMessage(e));
       setSending(false);
+      sendingRef.current = false;
     }
   }
 
   /** Saves the message to Drafts and sends it at `at` (unix ms). */
   async function scheduleSend(at: number) {
-    if (sending) return;
+    if (sendingRef.current) return;
+    sendingRef.current = true;
     const s = await ready("Schedule");
-    if (!s) return;
+    if (!s) {
+      sendingRef.current = false;
+      return;
+    }
     clearTimeout(timer.current);
     setSending(true);
     setError(null);
@@ -395,6 +433,7 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
     } catch (e) {
       setError(errorMessage(e));
       setSending(false);
+      sendingRef.current = false;
     }
   }
 
@@ -430,7 +469,7 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
 
   /** Closing keeps the work as a Gmail draft (with a Discard option). */
   async function close(): Promise<boolean> {
-    if (sending) return false;
+    if (sendingRef.current) return false;
     clearTimeout(timer.current);
     const s = snapshot();
     if (isBlank(s) && !draftIdRef.current) {
@@ -476,6 +515,7 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
   }));
 
   async function discard() {
+    if (sendingRef.current) return;
     clearTimeout(timer.current);
     await saveChain.current.catch(() => {});
     const id = draftIdRef.current;
@@ -604,6 +644,7 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
           <RichEditor
             key={session}
             initialHTML={draft.html}
+            editable={!sending}
             onChange={changed}
             onReady={(e) => {
               editorRef.current = e;
@@ -716,7 +757,7 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
             }}
           />
           <span className="text-xs text-muted-foreground">
-            {d.attachments.length > 0 && `${formatSize(totalSize)} of 25 MB · `}Ctrl+Enter to send
+            {d.attachments.length > 0 && `${formatSize(totalSize)} of ${formatSize(MAX_FILE_BYTES)} · `}Ctrl+Enter to send
           </span>
           <IconButton size="icon" className="ml-auto" label="Discard draft" onClick={discard}>
             <Trash2 />

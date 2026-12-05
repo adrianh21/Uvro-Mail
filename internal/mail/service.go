@@ -100,6 +100,10 @@ type MailService struct {
 	bg       sync.WaitGroup // the background loops of the current session
 	outbox   outbox
 
+	// draftAttachments is what was last saved with each Gmail draft, so an
+	// autosave that only changed the text needn't be sent the files again.
+	draftAttachments sync.Map
+
 	autoSecurityAI atomic.Bool
 	aiNewSenders   atomic.Bool // ask Claude about suspicious new mail
 	scanMu         sync.Mutex  // one security scan of new mail at a time
