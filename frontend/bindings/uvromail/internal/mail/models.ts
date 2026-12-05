@@ -159,6 +159,12 @@ export interface Draft {
     "attachments": DraftAttachment[] | null;
 
     /**
+     * AttachmentsUnchanged says these are the same files the last save
+     * already stored, so they can be reused instead of uploaded again.
+     */
+    "attachmentsUnchanged": boolean;
+
+    /**
      * Threading, set for replies: the Gmail thread and the RFC 5322
      * Message-ID / References of the message being answered.
      */

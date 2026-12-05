@@ -34,14 +34,39 @@ export function TitleBar() {
   const [maximised, setMaximised] = useState(false);
 
   useEffect(() => {
-    const check = () => {
-      Window.IsMaximised()
-        .then(setMaximised)
-        .catch(() => {});
+    // A drag-resize fires these by the dozen: one call once it settles is
+    // enough, and never two at once.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let busy = false;
+    let again = false;
+    const check = async () => {
+      if (busy) {
+        again = true;
+        return;
+      }
+      busy = true;
+      try {
+        setMaximised(await Window.IsMaximised());
+      } catch {
+        /* not running inside the app window */
+      } finally {
+        busy = false;
+        if (again) {
+          again = false;
+          void check();
+        }
+      }
     };
-    check();
-    window.addEventListener("resize", check);
-    return () => window.removeEventListener("resize", check);
+    const onResize = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => void check(), 120);
+    };
+    void check();
+    window.addEventListener("resize", onResize);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("resize", onResize);
+    };
   }, []);
 
   async function toggleMaximise() {
@@ -61,6 +86,14 @@ export function TitleBar() {
     }
     const startX = e.clientX;
     const startY = e.clientY;
+    const stop = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", stop);
+      window.removeEventListener("pointercancel", stop);
+      window.removeEventListener("blur", stop);
+      document.documentElement.removeEventListener("mouseleave", stop);
+      clearTimeout(guard);
+    };
     const onMove = (ev: MouseEvent) => {
       if (!(ev.buttons & 1)) return stop();
       if (Math.hypot(ev.clientX - startX, ev.clientY - startY) >= DRAG_THRESHOLD) {
@@ -68,12 +101,14 @@ export function TitleBar() {
         System.invoke("wails:drag"); // hand over to Windows' native window move
       }
     };
-    const stop = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", stop);
-    };
+    // A release we never hear about (outside the window, or over a native
+    // menu) would leave these listening for the rest of the session.
+    const guard = setTimeout(stop, 4000);
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", stop);
+    window.addEventListener("pointercancel", stop);
+    window.addEventListener("blur", stop);
+    document.documentElement.addEventListener("mouseleave", stop);
   }
 
   return (

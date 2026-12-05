@@ -22,11 +22,13 @@ import { promptDialog } from "@/components/app-dialogs";
  * Rich-text body editor for compose. Content is set once from `initialHTML`
  * (remount with a new `key` to load different content).
  */
-export function RichEditor({ initialHTML, onChange, onReady, className }: {
+export function RichEditor({ initialHTML, onChange, onReady, className, editable = true }: {
   initialHTML: string;
   onChange: () => void;
   onReady: (editor: Editor) => void;
   className?: string;
+  /** False while the message is on its way out, so nothing typed is lost. */
+  editable?: boolean;
 }) {
   const editor = useEditor({
     extensions: [
@@ -52,6 +54,11 @@ export function RichEditor({ initialHTML, onChange, onReady, className }: {
     // onReady is only relevant when the editor is created.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor]);
+
+  // Set apart from useEditor so a change here can never rebuild the editor.
+  useEffect(() => {
+    if (editor && editor.isEditable !== editable) editor.setEditable(editable);
+  }, [editor, editable]);
 
   if (!editor) return null;
   return (
@@ -148,12 +155,26 @@ function walk(node: PMNode, prefix: string, out: string[]) {
       return;
     case "bulletList":
     case "orderedList": {
+      const ordered = node.type.name === "orderedList";
       let n = 1;
       node.forEach((item) => {
-        const marker = node.type.name === "orderedList" ? `${n++}. ` : "- ";
-        const itemLines: string[] = [];
-        item.forEach((child) => walk(child, "", itemLines));
-        itemLines.filter((l) => l !== "").forEach((l, i) => out.push(prefix + (i === 0 ? marker : "   ") + l));
+        const marker = ordered ? `${n++}. ` : "- ";
+        // The item's own text takes the marker; a nested list hangs under it.
+        let marked = false;
+        item.forEach((child) => {
+          const nested = child.type.name === "bulletList" || child.type.name === "orderedList";
+          const lines: string[] = [];
+          walk(child, nested ? prefix + "   " : "", lines);
+          for (const line of lines) {
+            if (nested) out.push(line);
+            else if (line === "") continue;
+            else if (marked) out.push((prefix + "   " + line).trimEnd());
+            else {
+              out.push((prefix + marker + line).trimEnd());
+              marked = true;
+            }
+          }
+        });
       });
       out.push("");
       return;
@@ -161,13 +182,20 @@ function walk(node: PMNode, prefix: string, out: string[]) {
     default: {
       // Paragraph: keep hard breaks and append link targets.
       let text = "";
+      let lastHref = "";
       node.descendants((child) => {
-        if (child.type.name === "hardBreak") text += "\n";
-        if (child.isText) {
-          const link = child.marks.find((m) => m.type.name === "link");
-          text += child.text ?? "";
-          if (link && link.attrs.href && link.attrs.href !== child.text) text += ` <${link.attrs.href}>`;
+        if (child.type.name === "hardBreak") {
+          text += "\n";
+          lastHref = "";
+          return;
         }
+        if (!child.isText) return;
+        const link = child.marks.find((m) => m.type.name === "link");
+        const href = typeof link?.attrs.href === "string" ? link.attrs.href : "";
+        text += child.text ?? "";
+        // One link can span several text nodes; name its target only once.
+        if (href && href !== lastHref && href !== child.text) text += ` <${href}>`;
+        lastHref = href;
       });
       for (const line of text.split("\n")) out.push((prefix + line).trimEnd());
       out.push(prefix.trimEnd());

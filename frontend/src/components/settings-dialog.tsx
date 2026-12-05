@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTheme } from "next-themes";
 import { Loader2, Sparkles, X } from "lucide-react";
 import { CheckboxField } from "@/components/checkbox-field";
@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { notifyError } from "@/lib/notify";
-import { type EmailColors, setPrefs, UNDO_CHOICES, usePrefs } from "@/lib/prefs";
+import { type EmailColors, getPrefs, setPrefs, UNDO_CHOICES, usePrefs } from "@/lib/prefs";
 import { checkForUpdates, restartToUpdate, useUpdateStatus } from "@/lib/updates";
 import { MailService } from "../../bindings/uvromail/internal/mail";
 
@@ -25,6 +25,28 @@ export function SettingsDialog({ open, onOpenChange, email, aiConfigured, onAISe
 }) {
   const prefs = usePrefs();
   const signatureId = useId();
+  // Typed here and written to prefs a moment later: setPrefs notifies every
+  // usePrefs subscriber, so writing on each keystroke re-renders the inbox.
+  const [signature, setSignature] = useState(prefs.signature);
+  const signatureRef = useRef(prefs.signature);
+  const signatureTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    setSignature(prefs.signature);
+    signatureRef.current = prefs.signature;
+  }, [prefs.signature]);
+  const commitSignature = (value: string) => {
+    signatureRef.current = value;
+    if (getPrefs().signature !== value) setPrefs({ signature: value });
+  };
+  useEffect(
+    () => () => {
+      // Closing the dialog with text half-typed must not lose it.
+      clearTimeout(signatureTimer.current);
+      commitSignature(signatureRef.current);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
   const { theme = "system", setTheme } = useTheme();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -107,9 +129,18 @@ export function SettingsDialog({ open, onOpenChange, email, aiConfigured, onAISe
               <Textarea
                 id={signatureId}
                 rows={3}
-                value={prefs.signature}
+                value={signature}
                 placeholder="Added to new messages, replies and forwards"
-                onChange={(e) => setPrefs({ signature: e.target.value })}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setSignature(value);
+                  clearTimeout(signatureTimer.current);
+                  signatureTimer.current = setTimeout(() => commitSignature(value), 600);
+                }}
+                onBlur={(e) => {
+                  clearTimeout(signatureTimer.current);
+                  commitSignature(e.target.value);
+                }}
               />
             </div>
             <CheckboxField

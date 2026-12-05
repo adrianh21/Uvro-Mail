@@ -32,6 +32,10 @@ type Draft struct {
 	HTML        string            `json:"html"`
 	Text        string            `json:"text"`
 	Attachments []DraftAttachment `json:"attachments"`
+	// AttachmentsUnchanged says these are the attachments already saved with
+	// this draft, so the backend can reuse what it sent last time instead of
+	// having the frontend ship every attachment again on each autosave.
+	AttachmentsUnchanged bool `json:"attachmentsUnchanged"`
 	// Threading, set for replies: the Gmail thread and the RFC 5322
 	// Message-ID / References of the message being answered.
 	ThreadID   string `json:"threadId"`
@@ -97,6 +101,13 @@ func (m *MailService) saveDraft(ctx context.Context, d Draft) (*gmail.Draft, err
 	if err != nil {
 		return nil, err
 	}
+	// Only the text changed: reuse the attachments already saved with this
+	// draft rather than making the frontend send megabytes of base64 again.
+	if d.AttachmentsUnchanged && d.DraftID != "" {
+		if saved, ok := m.draftAttachments.Load(d.DraftID); ok {
+			d.Attachments = saved.([]DraftAttachment)
+		}
+	}
 	raw, err := buildRawMessage(from, d, false)
 	if err != nil {
 		return nil, err
@@ -109,6 +120,7 @@ func (m *MailService) saveDraft(ctx context.Context, d Draft) (*gmail.Draft, err
 		saved, err := gm.Users.Drafts.Update("me", d.DraftID, draft).
 			Media(bytes.NewReader(raw), media...).Context(ctx).Do()
 		if err == nil {
+			m.rememberDraftAttachments(saved.Id, d.Attachments)
 			return saved, nil
 		}
 		if !isNotFound(err) {
@@ -122,6 +134,7 @@ func (m *MailService) saveDraft(ctx context.Context, d Draft) (*gmail.Draft, err
 	if err != nil {
 		return nil, fmt.Errorf("save draft: %w", err)
 	}
+	m.rememberDraftAttachments(saved.Id, d.Attachments)
 	return saved, nil
 }
 
@@ -138,8 +151,18 @@ func (m *MailService) DiscardDraft(ctx context.Context, draftID string) error {
 	if err != nil && !isNotFound(err) {
 		return fmt.Errorf("discard draft: %w", err)
 	}
+	m.draftAttachments.Delete(draftID)
 	m.SyncNow()
 	return nil
+}
+
+// rememberDraftAttachments keeps what was last saved with a draft, so a later
+// autosave that only changed the text doesn't have to send it all again.
+func (m *MailService) rememberDraftAttachments(draftID string, attachments []DraftAttachment) {
+	if draftID == "" {
+		return
+	}
+	m.draftAttachments.Store(draftID, attachments)
 }
 
 // DiscardDraftMessages deletes the drafts behind messages listed in the

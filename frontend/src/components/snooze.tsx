@@ -157,7 +157,10 @@ function WhenDialog({ open, title, description, footer, confirmLabel, choices: c
           className="grid gap-2 border-t pt-4"
           onSubmit={(e) => {
             e.preventDefault();
-            if (customOK) pick(customTime);
+            // The button only re-checks on render, so the time can have
+            // passed while the dialog sat open.
+            const when = custom ? new Date(custom).getTime() : NaN;
+            if (Number.isFinite(when) && when > Date.now()) pick(when);
           }}
         >
           <Label htmlFor="when-custom">Pick a date and time</Label>
