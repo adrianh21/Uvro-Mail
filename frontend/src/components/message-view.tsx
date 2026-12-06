@@ -130,6 +130,12 @@ export type MessageViewHandle = {
   print: () => void;
   /** Mutes, or unmutes a muted conversation. */
   toggleMute: () => void;
+  /** Opens the next message of the conversation. False at the last one. */
+  next: () => boolean;
+  /** Opens the previous message. False at the first one. */
+  prev: () => boolean;
+  /** Moves keyboard focus into the reading pane. */
+  focus: () => void;
 };
 
 function formatSize(bytes: number) {
@@ -189,6 +195,7 @@ export function MessageView({ id, openIds, userLabels, actions, handle, onBack }
   const newest = useRef<number | null>(null); // date of the newest message shown so far
   const pending = useRef(0); // our own star/label changes still being saved
   const seq = useRef(0);
+  const paneRef = useRef<HTMLDivElement>(null);
   if (handle) handle.current = null; // set again below once the message has loaded
 
   const load = useCallback(async () => {
@@ -381,6 +388,22 @@ export function MessageView({ id, openIds, userLabels, actions, handle, onBack }
     }
   }
 
+  /** Opens the next or previous message of the conversation. */
+  function step(delta: number) {
+    const ids = items!.map((m) => m.id);
+    const at = ids.indexOf(current ?? target.id);
+    const next = at < 0 ? 0 : at + delta;
+    if (next < 0 || next >= ids.length) return false;
+    const to = ids[next];
+    setExpanded((e) => new Set(e).add(to));
+    setCurrent(to);
+    // After the card has opened, so there is a box to scroll to.
+    requestAnimationFrame(() =>
+      document.querySelector<HTMLElement>('[data-message-id="' + CSS.escape(to) + '"]')?.scrollIntoView({ block: "nearest" }),
+    );
+    return true;
+  }
+
   if (handle)
     handle.current = {
       id,
@@ -389,6 +412,9 @@ export function MessageView({ id, openIds, userLabels, actions, handle, onBack }
       summarize: () => summarize(target.id),
       print: () => void print(),
       toggleMute,
+      next: () => step(1),
+      prev: () => step(-1),
+      focus: () => paneRef.current?.focus(),
     };
   const sender = received[received.length - 1]?.fromEmail;
 
@@ -400,7 +426,7 @@ export function MessageView({ id, openIds, userLabels, actions, handle, onBack }
   const folded = !showAll && firstShown > 3 ? firstShown - 2 : 0;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div ref={paneRef} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none">
       {/* Toolbar */}
       {isDraft ? (
         <div className="flex h-12 shrink-0 items-center gap-2 border-b px-3">
@@ -599,19 +625,20 @@ export function MessageView({ id, openIds, userLabels, actions, handle, onBack }
                 );
               }
               return (
-                <MessageCard
-                  key={m.id}
-                  item={m}
-                  single={single}
-                  expanded={single || expanded.has(m.id)}
-                  onToggle={() => toggle(m.id)}
-                  actions={actions}
-                  onStar={() => star([m.id], !m.starred)}
-                  onSummarize={() => summarize(m.id)}
-                  summary={summaryFor === m.id}
-                  onCloseSummary={() => setSummaryFor(null)}
-                  onPrint={() => void printOne(m.id)}
-                />
+                <div key={m.id} data-message-id={m.id}>
+                  <MessageCard
+                    item={m}
+                    single={single}
+                    expanded={single || expanded.has(m.id)}
+                    onToggle={() => toggle(m.id)}
+                    actions={actions}
+                    onStar={() => star([m.id], !m.starred)}
+                    onSummarize={() => summarize(m.id)}
+                    summary={summaryFor === m.id}
+                    onCloseSummary={() => setSummaryFor(null)}
+                    onPrint={() => void printOne(m.id)}
+                  />
+                </div>
               );
             })}
           </div>

@@ -89,6 +89,9 @@ export const SHORTCUT_HELP: { group: string; items: [keys: string, description: 
     items: [
       ["j / ↓", "Next message"],
       ["k / ↑", "Previous message"],
+      ["n / p", "Next or previous message in the conversation"],
+      ["o / Enter", "Open the message and move into it"],
+      ["u", "Back to the list"],
       ["Enter", "Edit the selected draft"],
       ["Ctrl + K", "Command palette"],
       ["/", "Search"],
@@ -120,6 +123,8 @@ export const SHORTCUT_HELP: { group: string; items: [keys: string, description: 
       ["e", "Archive"],
       ["# / Delete", "Delete (discard in Drafts)"],
       ["!", "Report spam"],
+      ["l", "Label…"],
+      ["v", "Move to…"],
       ["b", "Snooze or unsnooze"],
       ["m", "Mute or unmute"],
       ["Ctrl + P", "Print or save as PDF"],

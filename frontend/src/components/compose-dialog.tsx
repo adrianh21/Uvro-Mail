@@ -20,7 +20,7 @@ import { Input } from "@/components/ui/input";
 import { ItemButton } from "@/components/ui/item-button";
 import { Chip } from "@/components/chip";
 import { ErrorBox } from "@/components/error-box";
-import { IconButton } from "@/components/tip";
+import { IconButton, Tip } from "@/components/tip";
 import { RichEditor, editorPlainText } from "@/components/rich-editor";
 import { RecipientInput } from "@/components/recipient-input";
 import { ComposeAssist } from "@/components/ai";
@@ -757,7 +757,17 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
             }}
           />
           <span className="text-xs text-muted-foreground">
-            {d.attachments.length > 0 && `${formatSize(totalSize)} of ${formatSize(MAX_FILE_BYTES)} · `}Ctrl+Enter to send
+            {d.attachments.length > 0 && (
+              <>
+                <Tip label="Gmail's 25 MB limit covers the whole message, so about 18 MB of files fit once they are encoded.">
+                  <span className="underline decoration-dotted underline-offset-2">
+                    {formatSize(totalSize)} of 25 MB
+                  </span>
+                </Tip>
+                {" · "}
+              </>
+            )}
+            Ctrl+Enter to send
           </span>
           <IconButton size="icon" className="ml-auto" label="Discard draft" onClick={discard}>
             <Trash2 />

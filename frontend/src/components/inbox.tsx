@@ -123,6 +123,7 @@ import { SettingsDialog } from "@/components/settings-dialog";
 import { RuleDialog } from "@/components/rules";
 import { NudgeBar } from "@/components/nudges";
 import { PaneResizer } from "@/components/pane-resizer";
+import { LabelPicker } from "@/components/label-picker";
 import { ShortcutsDialog } from "@/components/shortcuts-dialog";
 import { confirmDialog, promptDialog } from "@/components/app-dialogs";
 import { AIReplyDialog, AISettingsDialog, TriageDialog, type TriagePlan } from "@/components/ai";
@@ -257,6 +258,8 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   const readTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(readTimer.current), []);
+  /** Which label picker is open (L or V), if any. */
+  const [labelPicker, setLabelPicker] = useState<"label" | "move" | null>(null);
   const leaving = useRef(new Set<string>()); // rows an action is still moving out of the view
   const openRef = useRef<(id: string) => void>(() => {});
   const layoutRef = useRef<HTMLDivElement>(null);
@@ -1270,7 +1273,12 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
       });
     }
     anchor.current = next;
-    if (next !== cur) select(list[next], extend ? "never" : "soon");
+    if (next !== cur) {
+      select(list[next], extend ? "never" : "soon");
+      // The list is one tab stop now, so nothing else tells a screen reader what moved.
+      const m = list[next];
+      setAnnouncement((m.fromName || m.fromEmail) + ", " + (m.subject || "(no subject)") + (m.unread ? ", unread" : ""));
+    }
     virtualizer.scrollToIndex(next, { align: "auto" });
   }
 
@@ -1299,6 +1307,13 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     else bulk.trash(ids);
   });
 
+  /** Moves keyboard focus into the reading pane, so Tab reaches its actions. */
+  function focusReader() {
+    const h = viewHandle.current;
+    if (!h || h.id !== selectedId) return false;
+    h.focus();
+  }
+
   const shortcuts: ShortcutMap = {
     j: () => move(1),
     ArrowDown: () => move(1),
@@ -1310,8 +1325,40 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     "shift+ArrowUp": () => move(-1, true),
     Enter: () => {
       const m = list.find((x) => x.id === selectedId);
-      if (!m || !isDraft(m)) return false;
-      editDraft(m.id);
+      if (!m) return false;
+      if (isDraft(m)) {
+        editDraft(m.id);
+        return;
+      }
+      focusReader();
+    },
+    o: focusReader,
+    n: () => {
+      const h = viewHandle.current;
+      if (!h || h.id !== selectedId) return false;
+      return h.next();
+    },
+    p: () => {
+      const h = viewHandle.current;
+      if (!h || h.id !== selectedId) return false;
+      return h.prev();
+    },
+    u: () => {
+      if (!selectedId) return false;
+      if (panes.single) {
+        setSelectedId(null);
+        return;
+      }
+      // Two panes: put focus back on the open row, so Tab carries on from the list.
+      requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-row-primary]")?.focus());
+    },
+    l: () => {
+      if (targets().length === 0) return false;
+      setLabelPicker("label");
+    },
+    v: () => {
+      if (targets().length === 0) return false;
+      setLabelPicker("move");
     },
     x: () => {
       const i = list.findIndex((m) => m.id === selectedId);
@@ -1917,6 +1964,10 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     return i > 0 && dateGroup(list[i - 1].date, now) === group ? undefined : group;
   };
 
+  // What L and V act on: the checked rows, or the open one.
+  const pickerIds = targets();
+  const pickerMsgs = list.filter((m) => pickerIds.includes(m.id));
+
   // The rows are memoized, so they share one ref holding the latest version of
   // each handler rather than a fresh closure per row per render.
   const rowApi = useRef<RowApi>(null as unknown as RowApi);
@@ -2300,7 +2351,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
                           : "Nothing here."}
               </p>
             ) : (
-              <ul className="relative" style={{ height: virtualizer.getTotalSize() }}>
+              <ul aria-label="Messages" className="relative" style={{ height: virtualizer.getTotalSize() }}>
                 {virtualRows.map((row) => {
                   const m = list[row.index];
                   return (
@@ -2426,6 +2477,20 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
         }}
       />
       <ShortcutsDialog open={helpOpen} onOpenChange={setHelpOpen} />
+      <LabelPicker
+        open={labelPicker !== null}
+        mode={labelPicker ?? "label"}
+        labels={userLabels}
+        count={pickerIds.length}
+        isApplied={(labelId) => pickerMsgs.length > 0 && pickerMsgs.every((m) => m.labels?.includes(labelId))}
+        onToggle={(labelId, on) => bulk.toggleLabel(pickerIds, labelId, on)}
+        onMove={(labelId) => {
+          bulk.toggleLabel(pickerIds, labelId, true);
+          bulk.archive(pickerIds);
+          setLabelPicker(null);
+        }}
+        onClose={() => setLabelPicker(null)}
+      />
       <AISettingsDialog open={aiSettingsOpen} onOpenChange={setAISettingsOpen} status={ai} onStatus={setAI} />
       <AIReplyDialog
         messageId={aiReplyFor}
@@ -2895,6 +2960,7 @@ function MessageRowImpl({
             )}
           >
             <Checkbox
+              tabIndex={-1}
               className={cn(compact ? "mt-2.5" : "mt-3.5", !checked && "opacity-40 group-hover:opacity-100")}
               checked={checked}
               onClick={(e) => {
@@ -2906,6 +2972,9 @@ function MessageRowImpl({
             <ItemButton
               onClick={onClick}
               onDoubleClick={onDoubleClick}
+              // One tab stop for the whole list; j and k move within it.
+              tabIndex={selected ? 0 : -1}
+              data-row-primary={selected || undefined}
               className={cn("flex min-w-0 flex-1 flex-col gap-0.5 pr-4", compact ? "py-1.5" : "py-3")}
             >
               <div className="flex w-full items-center gap-2">
@@ -3036,6 +3105,7 @@ function MessageRowImpl({
                       <Button
                         size="xs"
                         variant="ghost"
+                        tabIndex={-1}
                         className="font-mono font-semibold tracking-wider"
                         aria-label={`Copy code ${code}`}
                         onClick={() => onCopyCode(code)}
@@ -3093,7 +3163,9 @@ function RowMenu({ render }: { render: () => React.ReactNode }) {
 }
 
 function RowButton(props: Omit<React.ComponentProps<typeof IconButton>, "size">) {
-  return <IconButton size="icon-xs" {...props} />;
+  // Reached by shortcut and from the right-click menu (Shift+F10), not by
+  // tabbing through every row: the list keeps a single tab stop.
+  return <IconButton size="icon-xs" tabIndex={-1} {...props} />;
 }
 
 function ListSkeleton() {
