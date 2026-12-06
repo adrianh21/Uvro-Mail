@@ -1,8 +1,14 @@
 import { useSyncExternalStore } from "react";
+import type { ReadingPane } from "@/lib/panes";
 
 export type EmailColors = "original" | "theme" | "dark";
 export type ListSort = "newest" | "oldest" | "sender";
 export const LIST_SORTS: ListSort[] = ["newest", "oldest", "sender"];
+
+/** The app's highlight color (selection, unread, buttons). */
+export type Accent = "violet" | "blue" | "teal" | "green" | "orange" | "rose";
+export const ACCENTS: Accent[] = ["violet", "blue", "teal", "green", "orange", "rose"];
+const READING_PANES: ReadingPane[] = ["right", "below", "off"];
 
 /** A saved reply: rich text to insert while writing. */
 export type Template = { id: string; name: string; html: string };
@@ -26,6 +32,8 @@ export type Prefs = {
   templates: Template[];
   /** Suggest following up on sent mail that got no answer. */
   nudges: boolean;
+  readingPane: ReadingPane;
+  accent: Accent;
 };
 
 const STORAGE_KEY = "uvro-prefs";
@@ -46,6 +54,8 @@ const DEFAULTS: Prefs = {
   collapsedLabels: [],
   templates: [],
   nudges: true,
+  readingPane: "right",
+  accent: "violet",
 };
 
 function load(): Prefs {
@@ -72,7 +82,15 @@ function load(): Prefs {
     collapsedLabels: strings(raw.collapsedLabels),
     templates: templates(raw.templates),
     nudges: bool(raw.nudges, DEFAULTS.nudges),
+    readingPane: READING_PANES.includes(raw.readingPane as ReadingPane) ? raw.readingPane! : DEFAULTS.readingPane,
+    accent: ACCENTS.includes(raw.accent as Accent) ? raw.accent! : DEFAULTS.accent,
   };
+}
+
+/** The accent is a data attribute on the page; index.css has the colors. */
+function applyAccent(a: Accent) {
+  if (a === "violet") delete document.documentElement.dataset.accent;
+  else document.documentElement.dataset.accent = a;
 }
 
 function templates(v: unknown): Template[] {
@@ -90,12 +108,14 @@ function emailColors(raw: Partial<Prefs> & { darkEmails?: unknown }): EmailColor
 }
 
 let prefs = load();
+applyAccent(prefs.accent);
 const listeners = new Set<() => void>();
 
 export const getPrefs = () => prefs;
 
 export function setPrefs(change: Partial<Prefs>) {
   prefs = { ...prefs, ...change };
+  if (change.accent) applyAccent(prefs.accent);
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
   } catch {

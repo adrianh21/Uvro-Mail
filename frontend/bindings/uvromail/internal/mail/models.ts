@@ -70,6 +70,23 @@ export interface Attachment {
 }
 
 /**
+ * AttachmentPreview is an attachment the app can show.
+ */
+export interface AttachmentPreview {
+    /**
+     * Index is its place in MessageDetail.Attachments.
+     */
+    "index": number;
+
+    /**
+     * ContentType is image/png, image/jpeg, image/gif, image/webp, image/bmp
+     * or application/pdf, as found in the bytes.
+     */
+    "contentType": string;
+    "data": string | null;
+}
+
+/**
  * AuthCheck is one result from the Authentication-Results header Gmail
  * adds when it receives a message, e.g. spf=pass.
  */
@@ -159,8 +176,9 @@ export interface Draft {
     "attachments": DraftAttachment[] | null;
 
     /**
-     * AttachmentsUnchanged says these are the same files the last save
-     * already stored, so they can be reused instead of uploaded again.
+     * AttachmentsUnchanged says these are the attachments already saved with
+     * this draft, so the backend can reuse what it sent last time instead of
+     * having the frontend ship every attachment again on each autosave.
      */
     "attachmentsUnchanged": boolean;
 

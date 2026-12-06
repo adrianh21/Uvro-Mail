@@ -91,6 +91,7 @@ import { Separator } from "@/components/ui/separator";
 import { Toggle } from "@/components/ui/toggle";
 import { ErrorBox } from "@/components/error-box";
 import { LABEL_COLORS, LabelBadge, LabelDot, LabelInitial } from "@/components/mail-label";
+import { SenderAvatar } from "@/components/sender-avatar";
 import { IconButton, Tip } from "@/components/tip";
 import { SecurityMark } from "@/components/security";
 import { cn } from "@/lib/utils";
@@ -106,7 +107,7 @@ import {
   withSignature,
 } from "@/lib/mail-text";
 import { notifyError } from "@/lib/notify";
-import { LIST, RAIL_WIDTH, SIDEBAR, usePanes } from "@/lib/panes";
+import { LIST, LIST_HEIGHT, RAIL_WIDTH, SIDEBAR, usePanes } from "@/lib/panes";
 import { getPrefs, setPrefs, usePrefs, type ListSort } from "@/lib/prefs";
 import { overlayOpen, useShortcuts, type ShortcutMap } from "@/lib/shortcuts";
 import { membersOf, newestOf, replyTarget, setMembers, threadOf, toRows } from "@/lib/threads";
@@ -208,7 +209,10 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   const [accountName, setAccountName] = useState("");
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<MessageSummary[] | null>(null);
-  const [compose, setCompose] = useState<{ mode: ComposeMode; draft: Draft | null }>({ mode: "new", draft: null });
+  const [compose, setCompose] = useState<{ mode: ComposeMode; draft: Draft | null; anchor?: string | null }>({
+    mode: "new",
+    draft: null,
+  });
   const [helpOpen, setHelpOpen] = useState(false);
   /** Rows the snooze dialog is open for. */
   const [snoozeFor, setSnoozeFor] = useState<string[] | null>(null);
@@ -263,7 +267,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   const leaving = useRef(new Set<string>()); // rows an action is still moving out of the view
   const openRef = useRef<(id: string) => void>(() => {});
   const layoutRef = useRef<HTMLDivElement>(null);
-  const panes = usePanes(layoutRef);
+  const panes = usePanes(layoutRef, prefs.readingPane);
   const { rail, sliding, fading } = useSidebarSlide(panes.collapsed);
 
   useEffect(() => {
@@ -900,13 +904,13 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
    * Opens the compose window, first saving a message that's being written.
    * Resolves to false if that one couldn't be put away.
    */
-  function openCompose(mode: ComposeMode, draft: Draft): Promise<boolean> {
+  function openCompose(mode: ComposeMode, draft: Draft, anchor: string | null = null): Promise<boolean> {
     const next = opening.current.then(async () => {
       if (composeOpen.current && !(await composeHandle.current?.close())) {
         composeHandle.current?.show();
         return false;
       }
-      setCompose({ mode, draft });
+      setCompose({ mode, draft, anchor });
       composeOpen.current = true;
       await new Promise((r) => setTimeout(r, 0)); // rendered, so it can be closed in turn
       return true;
@@ -916,8 +920,8 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
   }
 
   /** A new message, reply or forward: adds the signature. */
-  const startCompose = (mode: ComposeMode, draft: Draft) =>
-    openCompose(mode, { ...draft, html: withSignature(draft.html, getPrefs().signature) });
+  const startCompose = (mode: ComposeMode, draft: Draft, anchor: string | null = null) =>
+    openCompose(mode, { ...draft, html: withSignature(draft.html, getPrefs().signature) }, anchor);
 
   const newCompose = () => void startCompose("new", { ...EMPTY_DRAFT });
 
@@ -1121,12 +1125,15 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     toggleLabel: (id, labelId, on) => bulk.toggleLabel([id], labelId, on),
     compose: async (mode, rowId) => {
       const id = mode === "forward" ? newestOf(rowId) : replyTarget(rowId);
+      // Written in place when it answers the conversation that's open.
+      const open = selectedId;
+      const anchor = open && (rowId === open || membersOf(open).includes(rowId)) ? open : null;
       try {
         const draft =
           mode === "forward"
             ? await MailService.ForwardDraft(id)
             : await MailService.ReplyDraft(id, mode === "replyAll");
-        await startCompose(mode, draft);
+        await startCompose(mode, draft, anchor);
       } catch (e) {
         notifyError(e, () => actions.compose(mode, rowId));
       }
@@ -1770,7 +1777,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
           else add("Message", `Mute ${what}`, <BellOff />, () => bulk.mute(ids), "M", "ignore silence");
         }
         if (ids.length === 1 && msgs[0].fromEmail && !msgs[0].labels?.includes("SENT"))
-          add("Message", `Always do this for mail from ${msgs[0].fromEmail}…`, <ListFilter />, () => setRuleFrom(msgs[0].fromEmail), undefined, "rule filter");
+          add("Message", "Always do this for this sender…", <ListFilter />, () => setRuleFrom(msgs[0].fromEmail), undefined, "rule filter");
         if (ids.length === 1 && viewHandle.current?.id === ids[0])
           add("Message", "Print or save as PDF", <Printer />, () => viewHandle.current?.print(), "Ctrl+P");
         if (ids.length === 1 && msgs[0].code && msgs[0].security !== "danger")
@@ -1917,7 +1924,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
         )}
         {ids.length === 1 && m.fromEmail && !m.labels?.includes("SENT") && (
           <ContextMenuItem onSelect={() => setRuleFrom(m.fromEmail)}>
-            <ListFilter /> <span className="truncate">Always do this for mail from {m.fromEmail}…</span>
+            <ListFilter /> Always do this for this sender…
           </ContextMenuItem>
         )}
         <ContextMenuSeparator />
@@ -2187,13 +2194,16 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
         />
       )}
 
-      <div className="relative flex min-w-0 flex-1">
+      <div className={cn("relative flex min-w-0 flex-1", panes.below && "flex-col")}>
         {/* Message list (kept mounted behind the message, so it keeps its scroll position) */}
         <section
           aria-label="Messages"
           inert={readerOnly}
-          className={cn("flex min-w-0 flex-col", panes.single ? "flex-1" : "shrink-0 border-r")}
-          style={panes.single ? undefined : { width: panes.listWidth }}
+          className={cn(
+            "flex min-h-0 min-w-0 flex-col",
+            panes.single ? "flex-1" : panes.below ? "shrink-0 border-b" : "shrink-0 border-r",
+          )}
+          style={panes.single ? undefined : panes.below ? { height: panes.listHeight } : { width: panes.listWidth }}
         >
           {checkedIds.length > 0 ? (
             <BulkBar
@@ -2406,21 +2416,32 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
           </div>
         </section>
 
-        {!panes.single && (
-          <PaneResizer
-            label="Resize message list"
-            value={panes.listWidth}
-            min={LIST.min}
-            max={panes.listMax}
-            initial={LIST.initial}
-            onChange={panes.setList}
-          />
-        )}
+        {!panes.single &&
+          (panes.below ? (
+            <PaneResizer
+              horizontal
+              label="Resize message list"
+              value={panes.listHeight}
+              min={LIST_HEIGHT.min}
+              max={panes.listHeightMax}
+              initial={LIST_HEIGHT.initial}
+              onChange={panes.setListHeight}
+            />
+          ) : (
+            <PaneResizer
+              label="Resize message list"
+              value={panes.listWidth}
+              min={LIST.min}
+              max={panes.listMax}
+              initial={LIST.initial}
+              onChange={panes.setList}
+            />
+          ))}
 
         {/* Reading pane */}
         <main
           className={cn(
-            "flex min-w-0 flex-1 flex-col bg-background",
+            "flex min-h-0 min-w-0 flex-1 flex-col bg-background",
             panes.single && (readerOnly ? "absolute inset-0 z-10" : "hidden"),
           )}
         >
@@ -2450,6 +2471,7 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
         onQueued={onQueued}
         mode={compose.mode}
         draft={compose.draft}
+        anchor={compose.anchor}
         onClose={() => setCompose((c) => ({ ...c, draft: null }))}
         aiReady={!!ai?.configured}
         onNeedAI={() => setAISettingsOpen(true)}
@@ -2883,6 +2905,9 @@ type RowApi = {
 
 const NO_CHIPS: Label[] = [];
 
+/** "Jordan Vale" from "Jordan Vale <jv@x.com>, pat@y.com". */
+const firstRecipient = (to: string) => to.split(/[,;]/)[0].replace(/<[^>]*>/, "").replace(/"/g, "").trim();
+
 function MessageRowImpl({
   index, measureRef, top, msg, note, selected, checked, group, compact, sentView, chips, terms, api,
 }: {
@@ -2969,6 +2994,13 @@ function MessageRowImpl({
               }}
               aria-label={`Select message from ${msg.fromName}`}
             />
+            {!compact && (
+              <SenderAvatar
+                name={sent && msg.to ? firstRecipient(msg.to) : msg.fromName}
+                email={sent && msg.to ? firstRecipient(msg.to) : msg.fromEmail}
+                className="mt-3"
+              />
+            )}
             <ItemButton
               onClick={onClick}
               onDoubleClick={onDoubleClick}
@@ -3037,13 +3069,18 @@ function MessageRowImpl({
                     {code}
                   </span>
                 )}
-                {chips.slice(0, 2).map((l) => (
-                  <LabelBadge key={l.id} label={l} short className="max-w-24 py-0 text-[11px] leading-4" />
-                ))}
-                {chips.length > 2 && (
-                  <Tip label={chips.map((l) => l.name).join(", ")}>
-                    <span className="shrink-0 text-[11px] text-muted-foreground">+{chips.length - 2}</span>
-                  </Tip>
+                {chips.length > 0 && (
+                  // Shrinks (labels cut short) when the hover actions need the room.
+                  <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
+                    {chips.slice(0, 2).map((l) => (
+                      <LabelBadge key={l.id} label={l} short className="max-w-24 min-w-6 shrink py-0 text-[11px] leading-4" />
+                    ))}
+                    {chips.length > 2 && (
+                      <Tip label={chips.map((l) => l.name).join(", ")}>
+                        <span className="shrink-0 text-[11px] text-muted-foreground">+{chips.length - 2}</span>
+                      </Tip>
+                    )}
+                  </span>
                 )}
                 <span
                   aria-hidden

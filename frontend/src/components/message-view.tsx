@@ -14,6 +14,7 @@ import {
   Clock,
   Copy,
   Download,
+  Eye,
   FolderOpen,
   Forward,
   ImageOff,
@@ -40,7 +41,7 @@ import {
 } from "lucide-react";
 import { useTheme } from "next-themes";
 import { toast } from "sonner";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { SenderAvatar } from "@/components/sender-avatar";
 import { Button } from "@/components/ui/button";
 import {
   ContextMenu,
@@ -72,15 +73,17 @@ import { formatSnooze } from "@/components/snooze";
 import { printMessages } from "@/lib/print";
 import { Browser } from "@wailsio/runtime";
 import { MessageDetailsDialog } from "@/components/message-details-dialog";
+import { AttachmentPreviewDialog, canPreview, useThumbnails } from "@/components/attachment-preview";
 import { SecurityBanner } from "@/components/security";
 import { askClaudeOnce, isAIAlarming, isAlarming, useCachedSecurityAI, useSecurityReport } from "@/lib/security";
 import { SummaryCard } from "@/components/ai";
 import type { ComposeMode } from "@/components/compose-dialog";
 import { cn } from "@/lib/utils";
-import { errorMessage, formatMailDate, initials } from "@/lib/format";
+import { errorMessage, formatMailDate } from "@/lib/format";
 import { notifyError } from "@/lib/notify";
 import { getPrefs, setPrefs, usePrefs } from "@/lib/prefs";
 import { setMembers, threadOf } from "@/lib/threads";
+import { clearReplyDock, setReplyDock } from "@/lib/reply-dock";
 import { MailService } from "../../bindings/uvromail/internal/mail";
 import type { Label, MessageDetail, MessageSummary } from "../../bindings/uvromail/internal/mail/models";
 
@@ -196,6 +199,16 @@ export function MessageView({ id, openIds, userLabels, actions, handle, onBack }
   const pending = useRef(0); // our own star/label changes still being saved
   const seq = useRef(0);
   const paneRef = useRef<HTMLDivElement>(null);
+  // Where a reply to this conversation is written in place.
+  const dockEl = useRef<HTMLDivElement | null>(null);
+  const dockRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      if (el) setReplyDock({ rowId: id, el });
+      else if (dockEl.current) clearReplyDock(dockEl.current);
+      dockEl.current = el;
+    },
+    [id],
+  );
   if (handle) handle.current = null; // set again below once the message has loaded
 
   const load = useCallback(async () => {
@@ -566,7 +579,7 @@ export function MessageView({ id, openIds, userLabels, actions, handle, onBack }
               )}
               {sender && (
                 <DropdownMenuItem onSelect={() => actions.makeRule(sender)}>
-                  <ListFilter /> <span className="truncate">Always do this for mail from {sender}…</span>
+                  <ListFilter /> Always do this for this sender…
                 </DropdownMenuItem>
               )}
               <DropdownMenuItem onSelect={() => void print()}>
@@ -642,6 +655,23 @@ export function MessageView({ id, openIds, userLabels, actions, handle, onBack }
               );
             })}
           </div>
+
+          {!isDraft && (
+            <div className="group/reply space-y-3">
+              <div ref={dockRef} data-reply-dock />
+              <div className="flex flex-wrap gap-2 group-has-[[data-compose]]/reply:hidden">
+                <Button variant="outline" onClick={() => actions.compose("reply", target.id)}>
+                  <Reply /> Reply
+                </Button>
+                <Button variant="outline" onClick={() => actions.compose("replyAll", target.id)}>
+                  <ReplyAll /> Reply all
+                </Button>
+                <Button variant="outline" onClick={() => actions.compose("forward", target.id)}>
+                  <Forward /> Forward
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       </ScrollArea>
     </div>
@@ -677,6 +707,7 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
   const [saving, setSaving] = useState<Set<number>>(new Set());
   const [menuOpen, setMenuOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const wanted = expanded && !msg;
 
   useEffect(() => {
@@ -742,6 +773,9 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
   const showBanner =
     !!security && ((isAlarming(security) && securityAI?.verdict !== "safe") || isAIAlarming(securityAI));
   const scam = security?.level === "danger" || securityAI?.verdict === "dangerous";
+  // Not for spam or scams: those are only offered to save.
+  const spamOrScam = scam || has(item, "SPAM") || !!msg?.labels?.includes("SPAM");
+  const thumbnails = useThumbnails(id, msg?.attachments, expanded && !!msg && !spamOrScam);
   const name = msg?.fromName || item.fromName;
   const date = msg?.date || item.date;
   const fromEmail = msg?.fromEmail || item.fromEmail;
@@ -861,7 +895,7 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
       )}
       {fromEmail && !draft && !sent && (
         <ContextMenuItem onSelect={() => actions.makeRule(fromEmail)}>
-          <ListFilter /> Always do this for mail from…
+          <ListFilter /> Always do this for this sender…
         </ContextMenuItem>
       )}
       {!draft && (
@@ -886,9 +920,7 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
             onClick={onToggle}
             className="flex w-full items-center gap-3 px-3 py-2 hover:bg-accent/50 data-[state=open]:bg-accent/50"
           >
-            <Avatar size="sm">
-              <AvatarFallback>{initials(name)}</AvatarFallback>
-            </Avatar>
+            <SenderAvatar size="sm" name={name} email={fromEmail} />
             {item.unread && <span className="size-2 shrink-0 rounded-full bg-primary" role="img" aria-label="Unread" />}
             <span className={cn("max-w-40 shrink-0 truncate", item.unread && "font-semibold")}>
               {draft ? <span className="text-destructive">Draft</span> : sent ? "me" : name}
@@ -915,14 +947,17 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
 
   const header = (
     <>
-      <Avatar>
-        <AvatarFallback>{initials(name)}</AvatarFallback>
-      </Avatar>
+      <SenderAvatar name={name} email={fromEmail} />
       <span className="min-w-0 flex-1 text-sm">
-        <span className="block wrap-anywhere">
-          <span className="font-medium">{name}</span>{" "}
-          <span className="text-muted-foreground">&lt;{fromEmail}&gt;</span>
-        </span>
+        {/* One line: the address is cut short first, the name only when it has to be. */}
+        <Tip label={fromEmail && fromEmail !== name ? `${name} <${fromEmail}>` : name}>
+          <span className="flex min-w-0 items-baseline gap-1">
+            <span className="max-w-full shrink-0 truncate font-medium">{name}</span>
+            {fromEmail && fromEmail !== name && (
+              <span className="min-w-0 truncate text-muted-foreground">&lt;{fromEmail}&gt;</span>
+            )}
+          </span>
+        </Tip>
         {msg?.to && <span className="block truncate text-xs text-muted-foreground">To: {msg.to}</span>}
         {msg?.cc && <span className="block truncate text-xs text-muted-foreground">Cc: {msg.cc}</span>}
       </span>
@@ -930,7 +965,7 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
   );
 
   return (
-    <article className={cn("space-y-4", !single && "p-3")} aria-label={`Message from ${name}`}>
+    <article className={cn("@container space-y-4", !single && "p-3")} aria-label={`Message from ${name}`}>
       <ContextMenu>
         <ContextMenuTrigger asChild>
           <div className="flex items-start gap-3">
@@ -958,11 +993,19 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
                       disabled={unsubscribing}
                       onClick={() => void unsubscribe()}
                     >
-                      {unsubscribing ? <Loader2 className="animate-spin" /> : <MailMinus />} Unsubscribe
+                      {unsubscribing ? <Loader2 className="animate-spin" /> : <MailMinus />}
+                      <span className="hidden @lg:inline">Unsubscribe</span>
                     </Button>
                   </Tip>
                 ))}
-              <span className="mr-1 text-xs text-muted-foreground">{date > 0 && new Date(date).toLocaleString()}</span>
+              {date > 0 && (
+                <Tip label={new Date(date).toLocaleString()}>
+                  <span className="mr-1 text-xs whitespace-nowrap text-muted-foreground">
+                    <span className="@lg:hidden">{formatMailDate(date)}</span>
+                    <span className="hidden @lg:inline">{new Date(date).toLocaleString()}</span>
+                  </span>
+                </Tip>
+              )}
               {canDarken && (
                 <IconButton label={dark ? "Show in original colors" : "Show in dark colors"} onClick={() => setDarkChoice(!dark)}>
                   {dark ? <Sun /> : <Moon />}
@@ -1098,27 +1141,52 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
 
           {msg.attachments && msg.attachments.length > 0 && (
             <div className="flex flex-wrap gap-2">
-              {msg.attachments.map((a, i) => (
+              {msg.attachments.map((a, i) => {
+                const fileName = a.filename || "attachment";
+                const preview = !spamOrScam && canPreview(a);
+                const thumb = thumbnails.get(i);
+                const open = () => (preview ? setPreviewIndex(i) : saveAttachment(i, fileName));
+                return (
                 <ContextMenu key={i}>
-                  <Tip label={`Save ${a.filename || "attachment"}…`}>
+                  <Tip label={preview ? `Open ${fileName} (right-click to save)` : `Save ${fileName}…`}>
                     <ContextMenuTrigger asChild>
+                      {thumb ? (
+                        <ItemButton
+                          onClick={open}
+                          className="flex w-40 flex-col overflow-hidden rounded-md border text-left hover:bg-accent"
+                        >
+                          <img src={thumb} alt="" className="h-24 w-full bg-muted object-cover" draggable={false} />
+                          <span className="flex w-full items-center gap-1.5 px-2 py-1 text-xs">
+                            <span className="min-w-0 flex-1 truncate">{fileName}</span>
+                            <span className="shrink-0 text-muted-foreground">{formatSize(a.size)}</span>
+                          </span>
+                        </ItemButton>
+                      ) : (
                       <ItemButton
-                        onClick={() => saveAttachment(i, a.filename || "attachment")}
+                        onClick={open}
                         disabled={saving.has(i)}
                         className="group flex items-center gap-2 rounded-md border px-3 py-2 hover:bg-accent"
                       >
                         <Paperclip className="size-4 text-muted-foreground" />
-                        <span className="max-w-56 truncate">{a.filename || "attachment"}</span>
+                        <span className="max-w-56 truncate">{fileName}</span>
                         <span className="text-xs text-muted-foreground">{formatSize(a.size)}</span>
                         {saving.has(i) ? (
                           <Loader2 className="size-4 animate-spin text-muted-foreground" />
+                        ) : preview ? (
+                          <Eye className="size-4 text-muted-foreground group-hover:text-foreground" />
                         ) : (
                           <Download className="size-4 text-muted-foreground group-hover:text-foreground" />
                         )}
                       </ItemButton>
+                      )}
                     </ContextMenuTrigger>
                   </Tip>
                   <ContextMenuContent className="w-56">
+                    {preview && (
+                      <ContextMenuItem onSelect={() => setPreviewIndex(i)}>
+                        <Eye /> Open
+                      </ContextMenuItem>
+                    )}
                     <ContextMenuItem disabled={saving.has(i)} onSelect={() => saveAttachment(i, a.filename || "attachment")}>
                       <Download /> Save…
                     </ContextMenuItem>
@@ -1132,8 +1200,19 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
                     )}
                   </ContextMenuContent>
                 </ContextMenu>
-              ))}
+                );
+              })}
             </div>
+          )}
+          {msg.attachments && msg.attachments.length > 0 && !spamOrScam && (
+            <AttachmentPreviewDialog
+              messageId={id}
+              attachments={msg.attachments}
+              index={previewIndex}
+              onIndex={setPreviewIndex}
+              onSave={(i) => saveAttachment(i, msg.attachments![i]?.filename || "attachment")}
+              thumbnails={thumbnails}
+            />
           )}
 
           <EmailFrame

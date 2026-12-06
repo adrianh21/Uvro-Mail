@@ -24,7 +24,7 @@ var savedFiles sync.Map // path -> struct{}
 // it where the user chooses in a Save dialog. It returns the saved path, or
 // "" if the dialog was cancelled. Attachments are never opened or run.
 func (m *MailService) SaveAttachment(ctx context.Context, messageID string, index int) (string, error) {
-	_, env, err := m.fetchEnvelope(ctx, messageID)
+	env, err := m.envelope(ctx, messageID)
 	if err != nil {
 		return "", err
 	}

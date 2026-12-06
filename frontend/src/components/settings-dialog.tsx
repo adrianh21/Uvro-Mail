@@ -11,7 +11,9 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { notifyError } from "@/lib/notify";
-import { type EmailColors, getPrefs, setPrefs, UNDO_CHOICES, usePrefs } from "@/lib/prefs";
+import { ACCENTS, type Accent, type EmailColors, getPrefs, setPrefs, UNDO_CHOICES, usePrefs } from "@/lib/prefs";
+import type { ReadingPane } from "@/lib/panes";
+import { cn } from "@/lib/utils";
 import { checkForUpdates, restartToUpdate, useUpdateStatus } from "@/lib/updates";
 import { MailService } from "../../bindings/uvromail/internal/mail";
 
@@ -62,6 +64,13 @@ export function SettingsDialog({ open, onOpenChange, email, aiConfigured, onAISe
               value={theme}
               onChange={setTheme}
               options={[["light", "Light"], ["dark", "Dark"], ["system", "System"]]}
+            />
+            <AccentPicker value={prefs.accent} onChange={(accent) => setPrefs({ accent })} />
+            <Choice
+              label="Reading pane"
+              value={prefs.readingPane}
+              onChange={(v) => setPrefs({ readingPane: v as ReadingPane })}
+              options={[["right", "Right of the list"], ["below", "Below the list"], ["off", "Off (open over the list)"]]}
             />
             <Choice
               label="Message list"
@@ -327,6 +336,49 @@ function Choice({ label, value, onChange, options }: {
           ))}
         </SelectContent>
       </Select>
+    </div>
+  );
+}
+
+/** Swatches for the accent picker (the light-theme colors from index.css). */
+const ACCENT_SWATCHES: Record<Accent, [color: string, name: string]> = {
+  violet: ["oklch(0.53 0.24 283)", "Violet"],
+  blue: ["oklch(0.53 0.2 258)", "Blue"],
+  teal: ["oklch(0.53 0.1 195)", "Teal"],
+  green: ["oklch(0.52 0.14 150)", "Green"],
+  orange: ["oklch(0.56 0.18 42)", "Orange"],
+  rose: ["oklch(0.54 0.21 12)", "Rose"],
+};
+
+function AccentPicker({ value, onChange }: { value: Accent; onChange: (a: Accent) => void }) {
+  const id = useId();
+  return (
+    <div className="flex items-center justify-between gap-4">
+      <span id={id} className="text-sm leading-5">
+        Accent color
+      </span>
+      <div role="radiogroup" aria-labelledby={id} className="flex gap-1.5">
+        {ACCENTS.map((a) => {
+          const [color, name] = ACCENT_SWATCHES[a];
+          const on = value === a;
+          return (
+            <button
+              key={a}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              aria-label={name}
+              title={name}
+              onClick={() => onChange(a)}
+              className={cn(
+                "size-6 rounded-full ring-offset-2 ring-offset-background outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                on && "ring-2 ring-foreground/60",
+              )}
+              style={{ background: color }}
+            />
+          );
+        })}
+      </div>
     </div>
   );
 }

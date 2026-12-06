@@ -11,20 +11,27 @@ with Wails v3.
 - **Snooze:** take mail out of the inbox until later today, tomorrow, the weekend, next week or a time you pick;
   it comes back unread with a notification. Snoozes are kept on this computer.
 - **Inbox tidying:** one-click unsubscribe from mailing lists, mute a conversation so new replies skip the inbox,
-  drag messages onto a label in the sidebar, and "Always do this for mail from…" rules, saved as real Gmail filters
+  drag messages onto a label in the sidebar, and "Always do this for this sender…" rules, saved as real Gmail filters
   so they also work on the web and your phone (manage them in **Settings → Rules**).
 - **Follow-up nudges:** mail you sent 3 to 14 days ago that got no answer is suggested at the top of the inbox.
 - **One-time codes** from verification emails are shown in the list, over the message and in notifications,
   ready to copy. The list also marks mail with attachments.
 - **Writing:** rich-text compose with attachments, drafts saved to Gmail, signature, saved replies, recipient
-  suggestions and undo send.
+  suggestions and undo send. Replies open at the bottom of the conversation; pop one out into its own window
+  and put it back any time.
 - **Schedule send:** the message waits in Gmail's Drafts and Uvro Mail sends it at the time you pick. Gmail's API
   has no scheduled send, so this happens while the app is running (it can keep running in the tray); anything due
   while it was closed goes out as soon as it next starts. See and cancel them in the **Scheduled** view.
 - **Safe reading:** emails are shown sandboxed with remote images blocked until you allow them; hovering a link
   shows where it really goes, and links in suspicious mail ask before opening. Tracking pixels are always blocked
   and the message says who was tracking. Dark emails can follow the app theme or always be on.
+- **Attachment previews:** thumbnails of attached images, and images and PDFs open in the app without saving
+  them. What can be shown is decided from the file itself, never from the type the sender claims; there are no
+  previews in spam or suspected scams.
 - **Print or save as PDF** a message or a whole conversation (Ctrl+P).
+- **Look and layout:** light or dark theme, six accent colors, the reading pane to the right of the list, below
+  it or off, comfortable or compact density, and senders shown with colored initials (nothing is loaded from the
+  internet for them).
 - **Security checks:** incoming mail is checked for failed sender verification, look-alike and made-up addresses,
   senders using your name, account threats from new senders, misleading links and risky attachments. Suspicious
   messages get a warning in the list and over the message.
@@ -130,6 +137,7 @@ and can be edited on GitHub afterwards.
 | `internal/mail/message.go` | Fetch + parse a full message (`enmime`), inline `cid:` images, body cache |
 | `internal/mail/details.go` | Message details: headers, authentication results, original `.eml` download |
 | `internal/mail/attachments.go` | Save attachments via the native Save dialog (sanitized file names; files are never opened or run) |
+| `internal/mail/previews.go` | Attachment previews: image thumbnails and image/PDF preview, type sniffed from the bytes (never SVG) |
 | `internal/mail/compose.go` | Send (HTML + text, attachments up to 25 MB, media upload), Gmail drafts (save/open/send/discard), reply/reply-all/forward with threading headers |
 | `internal/mail/outbox.go` | Undo send: messages wait out the undo window before they go |
 | `internal/mail/notify.go` | New-mail notifications |
@@ -148,11 +156,15 @@ and can be edited on GitHub afterwards.
 | `frontend/src/components/nudges.tsx` | Follow-up bar at the top of the inbox |
 | `frontend/src/components/security.tsx` | Security banner, list marks, findings and the AI check |
 | `frontend/src/components/message-details-dialog.tsx` | Message details dialog |
-| `frontend/src/components/compose-dialog.tsx` | Compose window: attachments (button or drag-and-drop), draft autosave, Ctrl+Enter to send |
+| `frontend/src/components/compose-dialog.tsx` | Compose window: attachments (button or drag-and-drop), draft autosave, Ctrl+Enter to send; replies dock at the bottom of the conversation |
+| `frontend/src/components/attachment-preview.tsx` | Attachment thumbnails and the image/PDF preview dialog |
+| `frontend/src/components/sender-avatar.tsx` | Sender initials in a color picked from the address |
 | `frontend/src/components/rich-editor.tsx` | Tiptap rich-text editor + plain-text conversion |
 | `frontend/src/components/ai.tsx` | AI settings, summary card, AI reply dialog, compose AI menu, triage dialog (suggestions only run when you apply them) |
 | `frontend/src/components/settings-dialog.tsx` | Settings: appearance, window, notifications, writing, saved replies, rules, images, updates, AI |
-| `frontend/src/lib/prefs.ts` | Preferences saved on this computer (including saved replies) |
+| `frontend/src/lib/prefs.ts` | Preferences saved on this computer (including saved replies, accent color and reading pane position) |
+| `frontend/src/lib/panes.ts` | Pane sizes and the reading pane position (right, below or off) |
+| `frontend/src/lib/reply-dock.ts` | Where the open conversation lets a reply dock |
 | `frontend/src/lib/trackers.ts` | Recognizes tracking pixels |
 | `frontend/src/lib/print.ts` | Print / save as PDF from a sandboxed frame |
 | `frontend/src/lib/shortcuts.ts` | Gmail-style shortcut dispatcher (`j`/`k`, `e`, `#`, `s`, `g i`, …); press `?` in the app for the full list |
@@ -169,4 +181,5 @@ and can be edited on GitHub afterwards.
 8. ~~Security: message details, local checks, AI second opinion, list warnings, link previews~~
 9. ~~Sorting and filtering~~
 10. ~~Unsubscribe, schedule send, mute, print, saved replies, follow-ups, rules, drag to label, tracker notice~~
-11. Multiple accounts
+11. ~~Reply in place, attachment previews, sender avatars, reading pane position, accent colors~~
+12. Multiple accounts

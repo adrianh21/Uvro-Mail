@@ -274,7 +274,7 @@ export function RulesSection({ email, open }: { email: string; open: boolean }) 
   if (rules.length === 0) {
     return (
       <p className="text-xs text-muted-foreground">
-        No rules yet. Right-click a message and choose “Always do this for mail from…” to make one.
+        No rules yet. Right-click a message and choose “Always do this for this sender…” to make one.
       </p>
     );
   }

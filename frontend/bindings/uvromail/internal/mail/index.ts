@@ -12,6 +12,7 @@ export type {
     AISecurityReason,
     AIStatus,
     Attachment,
+    AttachmentPreview,
     AuthCheck,
     ComposeAIRequest,
     ComposeAIResult,
