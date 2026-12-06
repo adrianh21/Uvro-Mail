@@ -259,6 +259,13 @@ export function GroupConversations(ids: string[] | null): $CancellablePromise<$m
 }
 
 /**
+ * ImagePreviews returns a message's image attachments, for thumbnails.
+ */
+export function ImagePreviews(messageID: string): $CancellablePromise<$models.AttachmentPreview[] | null> {
+    return $Call.ByID(4067011390, messageID);
+}
+
+/**
  * ListConversations is ListMessages with one row per conversation: its newest
  * message in the view, with Thread set.
  */
@@ -349,6 +356,13 @@ export function OpenConfigFolder(): $CancellablePromise<void> {
  */
 export function OpenDraft(messageID: string): $CancellablePromise<$models.Draft> {
     return $Call.ByID(2696537377, messageID);
+}
+
+/**
+ * PreviewAttachment returns one attachment if the app can show it.
+ */
+export function PreviewAttachment(messageID: string, index: number): $CancellablePromise<$models.AttachmentPreview> {
+    return $Call.ByID(2279113235, messageID, index);
 }
 
 /**

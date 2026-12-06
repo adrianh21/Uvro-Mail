@@ -1,4 +1,5 @@
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
+import { createPortal } from "react-dom";
 import type { Editor } from "@tiptap/react";
 import {
   BookmarkPlus,
@@ -10,6 +11,8 @@ import {
   Maximize2,
   Minimize2,
   Paperclip,
+  PictureInPicture2,
+  PanelBottomClose,
   Send,
   Trash2,
   X,
@@ -39,6 +42,7 @@ import { formatAddresses, parseAddresses, unique } from "@/lib/addresses";
 import { errorMessage, formatFullDate } from "@/lib/format";
 import { getPrefs, setComposing, setPrefs, usePrefs } from "@/lib/prefs";
 import { notifyError } from "@/lib/notify";
+import { useReplyDock } from "@/lib/reply-dock";
 import { MailService } from "../../bindings/uvromail/internal/mail";
 import type { Draft, DraftAttachment } from "../../bindings/uvromail/internal/mail/models";
 
@@ -117,10 +121,16 @@ function readFile(file: File): Promise<DraftAttachment> {
   });
 }
 
-/** The compose window. It floats over the app, which stays usable behind it. */
-export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedAI, ref }: {
+/**
+ * The compose window. It floats over the app, which stays usable behind it.
+ * A reply or forward from the conversation open in the reading pane is
+ * written in place, at the bottom of that conversation, until popped out.
+ */
+export function ComposeWindow({ mode, draft, anchor, onClose, onQueued, aiReady, onNeedAI, ref }: {
   mode: ComposeMode;
   draft: Draft | null; // null = closed
+  /** The open row this reply or forward was started from, if any. */
+  anchor?: string | null;
   onClose: () => void;
   /** The message is on its way, and can be undone for a few seconds. */
   onQueued: (id: string, sent: EditDraft, mode: ComposeMode) => void;
@@ -143,14 +153,27 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
   const [sendLaterOpen, setSendLaterOpen] = useState(false);
   /** When the draft was scheduled to go out before it was opened, else 0. */
   const [wasScheduled, setWasScheduled] = useState(0);
+  const [poppedOut, setPoppedOut] = useState(false);
   const prefs = usePrefs();
   const initialText = useRef(""); // body text before any edits (e.g. a signature)
   const open = draft !== null;
 
+  // In place while its conversation is open; the window moves (rather than
+  // re-rendering) between there and the app, so nothing typed is lost.
+  const dock = useReplyDock();
+  const canDock = !!anchor && dock?.rowId === anchor && mode !== "new" && mode !== "draft";
+  const docked = canDock && !poppedOut;
+  const [host] = useState(() => document.createElement("div"));
+  useLayoutEffect(() => {
+    const target = docked && dock ? dock.el : document.body;
+    if (host.parentElement !== target) target.appendChild(host);
+  }, [docked, dock, host]);
+  useEffect(() => () => host.remove(), [host]);
+
   useEffect(() => {
-    setComposing(open);
+    setComposing(open && !docked);
     return () => setComposing(false);
-  }, [open]);
+  }, [open, docked]);
 
   const editorRef = useRef<Editor | null>(null);
   const toRef = useRef<HTMLInputElement>(null);
@@ -195,11 +218,15 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
     setSending(false);
     setAIPanel(null);
     setMinimized(false);
+    setPoppedOut(false);
     setSaveState(initial.draftId ? "saved" : "idle");
     setWasScheduled(draft.scheduledAt ?? 0);
     setSendLaterOpen(false);
     setSession((s) => s + 1);
-    const focusTimer = setTimeout(focusInitial, 0);
+    const focusTimer = setTimeout(() => {
+      focusInitial();
+      reveal();
+    }, 0);
     return () => {
       clearTimeout(timer.current);
       clearTimeout(focusTimer);
@@ -207,6 +234,11 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
     // mode is set together with draft by the parent.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft]);
+
+  /** Scrolls a reply written in place into view. */
+  function reveal() {
+    if (host.parentElement && host.parentElement !== document.body) host.scrollIntoView({ block: "nearest" });
+  }
 
   /** Replies start typing above the quote; everything else starts at To. */
   function focusInitial() {
@@ -509,7 +541,10 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
     close,
     show: () => {
       setMinimized(false);
-      setTimeout(focusInitial, 0);
+      setTimeout(() => {
+        focusInitial();
+        reveal();
+      }, 0);
     },
     draftId: () => draftIdRef.current,
   }));
@@ -550,20 +585,25 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
   }
 
   if (!open) return null;
+  const inline = docked && !minimized;
   const status =
     saveState === "saving" ? "Saving…" : saveState === "saved" ? "Draft saved" : saveState === "error" ? "Couldn't save draft" : "";
-  return (
+  return createPortal(
     <section
       data-compose
       aria-label={`Compose: ${TITLES[mode]}`}
       tabIndex={-1}
       className={cn(
-        "fixed right-4 bottom-0 z-30 flex flex-col rounded-t-xl bg-popover text-popover-foreground shadow-2xl ring-1 ring-foreground/15 outline-none",
-        minimized
-          ? "w-80 max-w-[calc(100vw-2rem)]"
-          : expanded
-            ? "top-12 bottom-4 left-4 mx-auto w-auto max-w-5xl rounded-b-xl"
-            : "h-[min(38rem,calc(100vh-3.5rem))] w-[min(36rem,calc(100vw-2rem))]",
+        "flex flex-col bg-popover text-popover-foreground outline-none",
+        inline
+          ? "scroll-mb-4 rounded-xl border shadow-sm"
+          : "fixed right-4 bottom-0 z-30 rounded-t-xl shadow-2xl ring-1 ring-foreground/15",
+        !inline &&
+          (minimized
+            ? "w-80 max-w-[calc(100vw-2rem)]"
+            : expanded
+              ? "top-12 bottom-4 left-4 mx-auto w-auto max-w-5xl rounded-b-xl"
+              : "h-[min(38rem,calc(100vh-3.5rem))] w-[min(36rem,calc(100vw-2rem))]"),
         dragging && "ring-2 ring-primary",
       )}
       onKeyDownCapture={(e) => {
@@ -591,23 +631,52 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
       }}
     >
       <header className="flex h-10 shrink-0 items-center gap-0.5 rounded-t-xl bg-muted pr-1 pl-4">
-        <ItemButton
-          className="flex h-full min-w-0 flex-1 items-center gap-3"
-          aria-expanded={!minimized}
-          onClick={() => setMinimized(!minimized)}
-        >
-          <span className="truncate text-sm font-medium">{(minimized && d.subject) || TITLES[mode]}</span>
-          <span className="shrink-0 text-xs text-muted-foreground" aria-live="polite">
-            {status}
-          </span>
-        </ItemButton>
-        <IconButton label={minimized ? "Restore" : "Minimize"} onClick={() => setMinimized(!minimized)}>
-          {minimized ? <ChevronUp /> : <ChevronDown />}
-        </IconButton>
-        {!minimized && (
-          <IconButton label={expanded ? "Smaller window" : "Larger window"} onClick={() => setExpanded(!expanded)}>
-            {expanded ? <Minimize2 /> : <Maximize2 />}
+        {inline ? (
+          <div className="flex h-full min-w-0 flex-1 items-center gap-3">
+            <span className="truncate text-sm font-medium">{TITLES[mode]}</span>
+            <span className="shrink-0 text-xs text-muted-foreground" aria-live="polite">
+              {status}
+            </span>
+          </div>
+        ) : (
+          <ItemButton
+            className="flex h-full min-w-0 flex-1 items-center gap-3"
+            aria-expanded={!minimized}
+            onClick={() => setMinimized(!minimized)}
+          >
+            <span className="truncate text-sm font-medium">{(minimized && d.subject) || TITLES[mode]}</span>
+            <span className="shrink-0 text-xs text-muted-foreground" aria-live="polite">
+              {status}
+            </span>
+          </ItemButton>
+        )}
+        {inline ? (
+          <IconButton label="Pop out into a window" onClick={() => setPoppedOut(true)}>
+            <PictureInPicture2 />
           </IconButton>
+        ) : (
+          <>
+            {canDock && !minimized && (
+              <IconButton
+                label="Put back in the conversation"
+                onClick={() => {
+                  setPoppedOut(false);
+                  setExpanded(false);
+                  setTimeout(reveal, 0);
+                }}
+              >
+                <PanelBottomClose />
+              </IconButton>
+            )}
+            <IconButton label={minimized ? "Restore" : "Minimize"} onClick={() => setMinimized(!minimized)}>
+              {minimized ? <ChevronUp /> : <ChevronDown />}
+            </IconButton>
+            {!minimized && (
+              <IconButton label={expanded ? "Smaller window" : "Larger window"} onClick={() => setExpanded(!expanded)}>
+                {expanded ? <Minimize2 /> : <Maximize2 />}
+              </IconButton>
+            )}
+          </>
         )}
         <IconButton label="Save and close (Esc)" onClick={() => void close()}>
           <X />
@@ -635,9 +704,12 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
               </Field>
             </>
           )}
-          <Field label="Subject">
-            <Input value={d.subject} onChange={(e) => setField("subject", e.target.value)} aria-label="Subject" />
-          </Field>
+          {/* A reply in place keeps the conversation's subject; pop out to change it. */}
+          {!(inline && (mode === "reply" || mode === "replyAll")) && (
+            <Field label="Subject">
+              <Input value={d.subject} onChange={(e) => setField("subject", e.target.value)} aria-label="Subject" />
+            </Field>
+          )}
         </div>
 
         {session > 0 && (
@@ -651,7 +723,7 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
               initialText.current = draft.draftId ? "" : editorPlainText(e).trim();
               setTimeout(focusInitial, 0);
             }}
-            className="min-h-32 flex-1"
+            className={cn("flex-1", inline ? "min-h-40" : "min-h-32")}
           />
         )}
 
@@ -775,7 +847,8 @@ export function ComposeWindow({ mode, draft, onClose, onQueued, aiReady, onNeedA
         </div>
       </div>
       <SendLaterDialog open={sendLaterOpen} onPick={(at) => void scheduleSend(at)} onClose={() => setSendLaterOpen(false)} />
-    </section>
+    </section>,
+    host,
   );
 }
 

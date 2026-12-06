@@ -113,6 +113,9 @@ type MailService struct {
 
 	aiOpts     []aopt.RequestOption              // test hook: extra Claude client options (base URL)
 	choosePath func(name string) (string, error) // test hook: replaces the Save dialog
+
+	// envelopes keeps recently opened messages for attachment previews.
+	envelopes envelopeCache
 }
 
 func NewService() *MailService { return &MailService{} }
@@ -220,6 +223,7 @@ func (m *MailService) SignOut() error {
 	}
 	m.stopSyncLoop()
 	clearScheduleFailures()
+	m.envelopes.forget()
 	m.mu.Lock()
 	m.gm, m.email, m.syncer = nil, "", nil
 	m.mu.Unlock()
