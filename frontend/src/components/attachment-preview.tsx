@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { ErrorBox } from "@/components/error-box";
 import { IconButton } from "@/components/tip";
+import { blobURL } from "@/lib/blob-url";
 import { errorMessage } from "@/lib/format";
 import { MailService } from "../../bindings/uvromail/internal/mail";
 import type { Attachment, AttachmentPreview } from "../../bindings/uvromail/internal/mail/models";
@@ -19,12 +20,7 @@ const looksLikePDF = (a: Attachment) => /^application\/pdf$/i.test(a.contentType
 export const canPreview = (a: Attachment) => looksLikeImage(a) || looksLikePDF(a);
 
 /** A blob: URL for a preview; the type is the one the backend found in the bytes. */
-export function previewURL(p: AttachmentPreview): string {
-  const bin = atob(p.data ?? "");
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return URL.createObjectURL(new Blob([bytes], { type: p.contentType }));
-}
+export const previewURL = (p: AttachmentPreview) => blobURL(p.data, p.contentType);
 
 /** Thumbnails of a message's image attachments, by index. */
 export function useThumbnails(messageId: string, attachments: Attachment[] | null | undefined, enabled: boolean) {

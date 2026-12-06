@@ -34,6 +34,8 @@ export type Prefs = {
   nudges: boolean;
   readingPane: ReadingPane;
   accent: Accent;
+  /** Photos from your Google contacts instead of initials. */
+  contactPhotos: boolean;
 };
 
 const STORAGE_KEY = "uvro-prefs";
@@ -56,6 +58,7 @@ const DEFAULTS: Prefs = {
   nudges: true,
   readingPane: "right",
   accent: "violet",
+  contactPhotos: false,
 };
 
 function load(): Prefs {
@@ -84,6 +87,7 @@ function load(): Prefs {
     nudges: bool(raw.nudges, DEFAULTS.nudges),
     readingPane: READING_PANES.includes(raw.readingPane as ReadingPane) ? raw.readingPane! : DEFAULTS.readingPane,
     accent: ACCENTS.includes(raw.accent as Accent) ? raw.accent! : DEFAULTS.accent,
+    contactPhotos: bool(raw.contactPhotos, DEFAULTS.contactPhotos),
   };
 }
 

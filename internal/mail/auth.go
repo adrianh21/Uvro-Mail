@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -58,7 +59,9 @@ func CredentialsPath() (string, error) {
 	return filepath.Join(dir, credsFileName), nil
 }
 
-func loadOAuthConfig() (*oauth2.Config, error) {
+// loadOAuthConfig reads the OAuth client, asking for the Gmail scopes plus
+// extra ones.
+func loadOAuthConfig(extra ...string) (*oauth2.Config, error) {
 	path, err := CredentialsPath()
 	if err != nil {
 		return nil, err
@@ -70,7 +73,7 @@ func loadOAuthConfig() (*oauth2.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := google.ConfigFromJSON(b, scopes...)
+	cfg, err := google.ConfigFromJSON(b, append(slices.Clone(scopes), extra...)...)
 	if err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}

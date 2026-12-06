@@ -78,6 +78,7 @@ export function SettingsDialog({ open, onOpenChange, email, aiConfigured, onAISe
               onChange={(v) => setPrefs({ density: v as typeof prefs.density })}
               options={[["comfortable", "Comfortable"], ["compact", "Compact"]]}
             />
+            <ContactPhotosField />
             <CheckboxField
               label="Group messages into conversations"
               hint="Replies are listed and read together with the message they answer."
@@ -349,6 +350,47 @@ const ACCENT_SWATCHES: Record<Accent, [color: string, name: string]> = {
   orange: ["oklch(0.56 0.18 42)", "Orange"],
   rose: ["oklch(0.54 0.21 12)", "Rose"],
 };
+
+/** Turning contact photos on may need Google's OK to read your contacts. */
+function ContactPhotosField() {
+  const { contactPhotos } = usePrefs();
+  const [busy, setBusy] = useState(false);
+
+  async function change(on: boolean) {
+    if (!on) {
+      setPrefs({ contactPhotos: false });
+      return;
+    }
+    setBusy(true);
+    try {
+      await MailService.EnableContactPhotos();
+      setPrefs({ contactPhotos: true });
+    } catch (e) {
+      notifyError(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <CheckboxField
+      label={
+        <>
+          Show contact photos
+          {busy && <Loader2 className="ml-1.5 inline size-3.5 animate-spin text-muted-foreground" />}
+        </>
+      }
+      hint={
+        busy
+          ? "Loading… If your browser opens, allow access there and come back."
+          : "Photos of people in your Google contacts and people you've emailed, instead of initials. The first time, Google asks you to let Uvro Mail read your contacts. Photos come from Google, never from the sender."
+      }
+      checked={contactPhotos}
+      disabled={busy}
+      onChange={change}
+    />
+  );
+}
 
 function AccentPicker({ value, onChange }: { value: Accent; onChange: (a: Accent) => void }) {
   const id = useId();

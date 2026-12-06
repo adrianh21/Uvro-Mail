@@ -19,6 +19,7 @@ import (
 	"golang.org/x/oauth2"
 	"google.golang.org/api/gmail/v1"
 	"google.golang.org/api/option"
+	"google.golang.org/api/people/v1"
 )
 
 const (
@@ -90,6 +91,7 @@ type InboxPage struct {
 type MailService struct {
 	mu       sync.Mutex
 	gm       *gmail.Service
+	pp       *people.Service // contacts, for their photos
 	email    string
 	store    *Store
 	syncer   *syncer
@@ -116,9 +118,12 @@ type MailService struct {
 
 	// envelopes keeps recently opened messages for attachment previews.
 	envelopes envelopeCache
+
+	contactPhotos atomic.Bool   // show contact photos (a preference)
+	photoPoke     chan struct{} // wakes the contact photos loop
 }
 
-func NewService() *MailService { return &MailService{} }
+func NewService() *MailService { return &MailService{photoPoke: make(chan struct{}, 1)} }
 
 // ServiceStartup opens the cache and restores a saved session, if any.
 // Failures to restore are non-fatal: the UI shows the sign-in screen.
@@ -199,21 +204,29 @@ func (m *MailService) OpenConfigFolder() error {
 
 // SignIn opens the system browser for Google sign-in and waits for consent.
 func (m *MailService) SignIn(ctx context.Context) (Status, error) {
-	cfg, err := loadOAuthConfig()
+	var extra []string
+	if m.contactPhotos.Load() {
+		extra = contactScopes // signing in again mustn't drop them
+	}
+	err := m.signIn(ctx, extra...)
+	return m.GetStatus(), err
+}
+
+// signIn runs the Google sign-in, asking for the Gmail access plus extra
+// scopes, and starts using the new sign-in.
+func (m *MailService) signIn(ctx context.Context, extra ...string) error {
+	cfg, err := loadOAuthConfig(extra...)
 	if err != nil {
-		return m.GetStatus(), err
+		return err
 	}
 	tok, err := runLoopbackFlow(ctx, cfg, application.Get().Browser.OpenURL)
 	if err != nil {
-		return m.GetStatus(), err
+		return err
 	}
 	if err := saveToken(tok); err != nil {
-		return m.GetStatus(), fmt.Errorf("save token to credential store: %w", err)
+		return fmt.Errorf("save token to credential store: %w", err)
 	}
-	if err := m.connect(ctx, cfg, tok); err != nil {
-		return m.GetStatus(), err
-	}
-	return m.GetStatus(), nil
+	return m.connect(ctx, cfg, tok)
 }
 
 // SignOut sends what's still queued, stops syncing, deletes the local mail cache and forgets the token.
@@ -225,7 +238,7 @@ func (m *MailService) SignOut() error {
 	clearScheduleFailures()
 	m.envelopes.forget()
 	m.mu.Lock()
-	m.gm, m.email, m.syncer = nil, "", nil
+	m.gm, m.pp, m.email, m.syncer = nil, nil, "", nil
 	m.mu.Unlock()
 	if err := m.store.Reset(); err != nil {
 		return err
@@ -271,6 +284,10 @@ func (m *MailService) connect(ctx context.Context, cfg *oauth2.Config, tok *oaut
 	if err != nil {
 		return err
 	}
+	pp, err := newPeople(ctx, httpClient)
+	if err != nil {
+		return err
+	}
 	profile, err := gm.Users.GetProfile("me").Context(ctx).Do()
 	if err != nil {
 		return fmt.Errorf("fetch Gmail profile: %w", err)
@@ -297,11 +314,11 @@ func (m *MailService) connect(ctx context.Context, cfg *oauth2.Config, tok *oaut
 	trigger := make(chan struct{}, 1)
 
 	m.mu.Lock()
-	m.gm, m.email, m.syncer = gm, profile.EmailAddress, s
+	m.gm, m.pp, m.email, m.syncer = gm, pp, profile.EmailAddress, s
 	m.syncCtx, m.stopSync, m.syncDone, m.trigger = loopCtx, cancel, done, trigger
 	m.mu.Unlock()
 
-	m.bg.Add(5)
+	m.bg.Add(6)
 	go func() {
 		defer m.bg.Done()
 		defer close(done)
@@ -311,6 +328,7 @@ func (m *MailService) connect(ctx context.Context, cfg *oauth2.Config, tok *oaut
 	go func() { defer m.bg.Done(); m.runScheduled(loopCtx) }()
 	go func() { defer m.bg.Done(); m.refreshAccountName(loopCtx) }()
 	go func() { defer m.bg.Done(); s.flagAttachments(loopCtx) }()
+	go func() { defer m.bg.Done(); m.runContactPhotos(loopCtx) }()
 	return nil
 }
 

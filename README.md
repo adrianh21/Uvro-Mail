@@ -30,8 +30,11 @@ with Wails v3.
   previews in spam or suspected scams.
 - **Print or save as PDF** a message or a whole conversation (Ctrl+P).
 - **Look and layout:** light or dark theme, six accent colors, the reading pane to the right of the list, below
-  it or off, comfortable or compact density, and senders shown with colored initials (nothing is loaded from the
-  internet for them).
+  it or off, comfortable or compact density, and senders shown with colored initials.
+- **Contact photos (optional):** turn on **Settings → Show contact photos** to see the photos of people in your
+  Google contacts and people you've emailed (their Google profile photo) instead of initials. It needs read access
+  to your contacts, asked for the first time you turn it on. Photos come from Google's servers through the app,
+  never from the sender, so nobody learns you opened their mail.
 - **Security checks:** incoming mail is checked for failed sender verification, look-alike and made-up addresses,
   senders using your name, account threats from new senders, misleading links and risky attachments. Suspicious
   messages get a warning in the list and over the message.
@@ -70,6 +73,11 @@ delete, which emptying Trash and Spam needs. If your consent screen lists scopes
 It also requests `https://www.googleapis.com/auth/gmail.settings.basic` to create and delete Gmail filters for
 rules; add it too. Sign-ins from older versions lack one or both; the first time you need them (emptying Trash or
 Spam, or making a rule) the app asks you to sign in again (your mail cache is kept).
+
+Contact photos are optional. To use them, also enable the **People API** in the same project; turning them on
+asks for `https://www.googleapis.com/auth/contacts.readonly` and
+`https://www.googleapis.com/auth/contacts.other.readonly` (read only; add them under **Data access** if your
+consent screen lists scopes).
 
 ## Security
 
@@ -137,6 +145,7 @@ and can be edited on GitHub afterwards.
 | `internal/mail/message.go` | Fetch + parse a full message (`enmime`), inline `cid:` images, body cache |
 | `internal/mail/details.go` | Message details: headers, authentication results, original `.eml` download |
 | `internal/mail/attachments.go` | Save attachments via the native Save dialog (sanitized file names; files are never opened or run) |
+| `internal/mail/contact_photos.go` | Optional contact photos: People API (contacts and other contacts), photos downloaded when first shown and cached |
 | `internal/mail/previews.go` | Attachment previews: image thumbnails and image/PDF preview, type sniffed from the bytes (never SVG) |
 | `internal/mail/compose.go` | Send (HTML + text, attachments up to 25 MB, media upload), Gmail drafts (save/open/send/discard), reply/reply-all/forward with threading headers |
 | `internal/mail/outbox.go` | Undo send: messages wait out the undo window before they go |
@@ -164,6 +173,7 @@ and can be edited on GitHub afterwards.
 | `frontend/src/components/settings-dialog.tsx` | Settings: appearance, window, notifications, writing, saved replies, rules, images, updates, AI |
 | `frontend/src/lib/prefs.ts` | Preferences saved on this computer (including saved replies, accent color and reading pane position) |
 | `frontend/src/lib/panes.ts` | Pane sizes and the reading pane position (right, below or off) |
+| `frontend/src/lib/contact-photos.ts` | Contact photos asked for in batches as avatars appear |
 | `frontend/src/lib/reply-dock.ts` | Where the open conversation lets a reply dock |
 | `frontend/src/lib/trackers.ts` | Recognizes tracking pixels |
 | `frontend/src/lib/print.ts` | Print / save as PDF from a sandboxed frame |

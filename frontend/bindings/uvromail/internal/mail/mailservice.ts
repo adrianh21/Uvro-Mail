@@ -124,6 +124,14 @@ export function ComposeAI(req: $models.ComposeAIRequest): $CancellablePromise<$m
 }
 
 /**
+ * ContactPhotos returns the photos there are for emails, downloading the
+ * ones not shown before.
+ */
+export function ContactPhotos(emails: string[] | null): $CancellablePromise<$models.ContactPhoto[] | null> {
+    return $Call.ByID(1358447115, emails);
+}
+
+/**
  * CreateLabel creates a Gmail label. "Parent/Child" nests it, as in Gmail.
  */
 export function CreateLabel(name: string): $CancellablePromise<$models.Label> {
@@ -181,6 +189,14 @@ export function DismissNudge(id: string): $CancellablePromise<void> {
  */
 export function EmptyMailbox(label: string): $CancellablePromise<number> {
     return $Call.ByID(458974417, label);
+}
+
+/**
+ * EnableContactPhotos turns contact photos on, asking Google for access to
+ * your contacts first if this sign-in doesn't have it.
+ */
+export function EnableContactPhotos(): $CancellablePromise<void> {
+    return $Call.ByID(3421444910);
 }
 
 /**
@@ -483,6 +499,14 @@ export function SetAIModel(id: string): $CancellablePromise<void> {
  */
 export function SetAutoSecurityAI(on: boolean, newSenders: boolean): $CancellablePromise<void> {
     return $Call.ByID(3720329781, on, newSenders);
+}
+
+/**
+ * SetContactPhotos turns contact photos on or off (the setting lives with
+ * the app's preferences). Turning them off forgets the photos.
+ */
+export function SetContactPhotos(on: boolean): $CancellablePromise<void> {
+    return $Call.ByID(1177575627, on);
 }
 
 /**
