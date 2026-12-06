@@ -17,6 +17,7 @@ export type {
     ComposeAIRequest,
     ComposeAIResult,
     Contact,
+    ContactPhoto,
     Draft,
     DraftAttachment,
     Header,

@@ -6,6 +6,7 @@ import { CredentialsSetup, SignInScreen } from "@/components/setup-screens";
 import { Inbox } from "@/components/inbox";
 import { TitleBar } from "@/components/title-bar";
 import { AppDialogs, confirmDialog } from "@/components/app-dialogs";
+import { forgetContactPhotos } from "@/lib/contact-photos";
 import { notifyError } from "@/lib/notify";
 import { useComposing, usePrefs } from "@/lib/prefs";
 import { watchUpdates } from "@/lib/updates";
@@ -16,7 +17,7 @@ import type { Status } from "../bindings/uvromail/internal/mail/models";
 export default function App() {
   const [status, setStatus] = useState<Status | null>(null);
   const composing = useComposing();
-  const { closeToTray, autoAICheck, aiCheckNewSenders } = usePrefs();
+  const { closeToTray, autoAICheck, aiCheckNewSenders, contactPhotos } = usePrefs();
 
   // The setting lives with the other preferences; the window's close
   // button is handled in Go, so it's told whenever it changes.
@@ -28,6 +29,13 @@ export default function App() {
   useEffect(() => {
     MailService.SetAutoSecurityAI(autoAICheck, aiCheckNewSenders).catch(() => {});
   }, [autoAICheck, aiCheckNewSenders]);
+
+  // Contact photos are loaded in Go; once it knows, ask for them afresh.
+  useEffect(() => {
+    MailService.SetContactPhotos(contactPhotos)
+      .catch(() => {})
+      .finally(forgetContactPhotos);
+  }, [contactPhotos]);
 
   // Downloaded updates are announced with a toast wherever the user is.
   useEffect(watchUpdates, []);

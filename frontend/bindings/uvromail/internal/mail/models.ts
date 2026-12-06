@@ -152,6 +152,15 @@ export interface Contact {
 }
 
 /**
+ * ContactPhoto is a photo for an address.
+ */
+export interface ContactPhoto {
+    "email": string;
+    "contentType": string;
+    "data": string | null;
+}
+
+/**
  * Draft is a message being composed in the UI.
  */
 export interface Draft {

@@ -21,7 +21,8 @@ const schemaVersion = 6
 // Every statement is idempotent, so applying the schema also migrates
 // older caches (v2 added the labels table, v3 the AI results cache, v4 the
 // recipients of sent mail, v5 the set-aside marks of a resync, v6 the
-// indexes the recipient search groups by).
+// indexes the recipient search groups by). Contact photos need no new
+// version: an older app leaves their table alone.
 const schema = `
 CREATE TABLE IF NOT EXISTS labels (
 	id         TEXT PRIMARY KEY,
@@ -38,6 +39,15 @@ CREATE TABLE IF NOT EXISTS ai_results (
 	created_at INTEGER NOT NULL,
 	PRIMARY KEY (message_id, kind)
 ) WITHOUT ROWID;
+
+-- Contact photos by address; data is NULL until downloaded, empty if it
+-- couldn't be.
+CREATE TABLE IF NOT EXISTS contact_photos (
+	email        TEXT PRIMARY KEY,
+	url          TEXT NOT NULL,
+	content_type TEXT NOT NULL DEFAULT '',
+	data         BLOB
+);
 
 CREATE TABLE IF NOT EXISTS meta (
 	key   TEXT PRIMARY KEY,
@@ -283,8 +293,13 @@ func (s *Store) reset(keepLocal bool) error {
 			metaAccount, metaSendAt+"%"); err != nil {
 			return err
 		}
-	} else if _, err := tx.Exec(`DELETE FROM meta`); err != nil {
-		return err
+	} else {
+		// Another account (or signing out): its contacts go too.
+		for _, q := range []string{`DELETE FROM meta`, `DELETE FROM contact_photos`} {
+			if _, err := tx.Exec(q); err != nil {
+				return err
+			}
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return err

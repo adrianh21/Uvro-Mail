@@ -1,4 +1,5 @@
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { useContactPhoto } from "@/lib/contact-photos";
 import { initials } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -26,8 +27,9 @@ function colorOf(key: string) {
 }
 
 /**
- * A sender's initials in their own color. Nothing is loaded from the
- * internet, so it can't tell anyone you looked.
+ * A sender's photo from your Google contacts (with contact photos on), or
+ * their initials in their own color. Photos come from Google through the
+ * app, never from the sender, so it can't tell anyone you looked.
  */
 export function SenderAvatar({ name, email, size, className }: {
   name: string;
@@ -36,8 +38,10 @@ export function SenderAvatar({ name, email, size, className }: {
   className?: string;
 }) {
   const label = name || email || "?";
+  const photo = useContactPhoto(email);
   return (
     <Avatar size={size} className={className} aria-hidden>
+      {photo && <AvatarImage src={photo} alt="" />}
       <AvatarFallback className={cn("font-medium", colorOf((email || name).toLowerCase()))}>
         {initials(label.includes("@") ? label.slice(0, label.indexOf("@")).replace(/[._+-]+/g, " ") : label)}
       </AvatarFallback>
