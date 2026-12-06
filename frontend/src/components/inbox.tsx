@@ -2905,8 +2905,16 @@ type RowApi = {
 
 const NO_CHIPS: Label[] = [];
 
-/** "Jordan Vale" from "Jordan Vale <jv@x.com>, pat@y.com". */
-const firstRecipient = (to: string) => to.split(/[,;]/)[0].replace(/<[^>]*>/, "").replace(/"/g, "").trim();
+/** The first recipient's name and address: "Jordan Vale <jv@x.com>, pat@y.com" gives Jordan Vale, jv@x.com. */
+function firstRecipient(to: string) {
+  const first = to.split(/[,;]/)[0].trim();
+  const open = first.indexOf("<");
+  const close = first.indexOf(">", open);
+  if (open >= 0 && close > open) {
+    return { name: first.slice(0, open).replace(/"/g, "").trim(), email: first.slice(open + 1, close).trim() };
+  }
+  return { name: "", email: first };
+}
 
 function MessageRowImpl({
   index, measureRef, top, msg, note, selected, checked, group, compact, sentView, chips, terms, api,
@@ -2996,8 +3004,7 @@ function MessageRowImpl({
             />
             {!compact && (
               <SenderAvatar
-                name={sent && msg.to ? firstRecipient(msg.to) : msg.fromName}
-                email={sent && msg.to ? firstRecipient(msg.to) : msg.fromEmail}
+                {...(sent && msg.to ? firstRecipient(msg.to) : { name: msg.fromName, email: msg.fromEmail })}
                 className="mt-3"
               />
             )}
