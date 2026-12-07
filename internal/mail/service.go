@@ -17,6 +17,7 @@ import (
 	aopt "github.com/anthropics/anthropic-sdk-go/v2/option"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"golang.org/x/oauth2"
+	"google.golang.org/api/calendar/v3"
 	"google.golang.org/api/gmail/v1"
 	"google.golang.org/api/option"
 	"google.golang.org/api/people/v1"
@@ -91,7 +92,8 @@ type InboxPage struct {
 type MailService struct {
 	mu       sync.Mutex
 	gm       *gmail.Service
-	pp       *people.Service // contacts, for their photos
+	pp       *people.Service   // contacts, for their photos
+	cal      *calendar.Service // Google Calendar
 	email    string
 	store    *Store
 	syncer   *syncer
@@ -120,6 +122,7 @@ type MailService struct {
 	envelopes envelopeCache
 
 	contactPhotos atomic.Bool   // show contact photos (a preference)
+	calendarOn    atomic.Bool   // the calendar is turned on (a preference)
 	photoPoke     chan struct{} // wakes the contact photos loop
 }
 
@@ -204,18 +207,22 @@ func (m *MailService) OpenConfigFolder() error {
 
 // SignIn opens the system browser for Google sign-in and waits for consent.
 func (m *MailService) SignIn(ctx context.Context) (Status, error) {
-	var extra []string
-	if m.contactPhotos.Load() {
-		extra = contactScopes // signing in again mustn't drop them
-	}
-	err := m.signIn(ctx, extra...)
+	err := m.signIn(ctx)
 	return m.GetStatus(), err
 }
 
-// signIn runs the Google sign-in, asking for the Gmail access plus extra
+// signIn runs the Google sign-in, asking for the Gmail access, what the
+// features turned on need (signing in again mustn't drop it) and extra
 // scopes, and starts using the new sign-in.
 func (m *MailService) signIn(ctx context.Context, extra ...string) error {
-	cfg, err := loadOAuthConfig(extra...)
+	if m.contactPhotos.Load() {
+		extra = append(extra, contactScopes...)
+	}
+	if m.calendarOn.Load() {
+		extra = append(extra, calendarScopes...)
+	}
+	slices.Sort(extra)
+	cfg, err := loadOAuthConfig(slices.Compact(extra)...)
 	if err != nil {
 		return err
 	}
@@ -238,7 +245,7 @@ func (m *MailService) SignOut() error {
 	clearScheduleFailures()
 	m.envelopes.forget()
 	m.mu.Lock()
-	m.gm, m.pp, m.email, m.syncer = nil, nil, "", nil
+	m.gm, m.pp, m.cal, m.email, m.syncer = nil, nil, nil, "", nil
 	m.mu.Unlock()
 	if err := m.store.Reset(); err != nil {
 		return err
@@ -288,6 +295,10 @@ func (m *MailService) connect(ctx context.Context, cfg *oauth2.Config, tok *oaut
 	if err != nil {
 		return err
 	}
+	cal, err := calendar.NewService(ctx, option.WithHTTPClient(httpClient))
+	if err != nil {
+		return err
+	}
 	profile, err := gm.Users.GetProfile("me").Context(ctx).Do()
 	if err != nil {
 		return fmt.Errorf("fetch Gmail profile: %w", err)
@@ -314,7 +325,7 @@ func (m *MailService) connect(ctx context.Context, cfg *oauth2.Config, tok *oaut
 	trigger := make(chan struct{}, 1)
 
 	m.mu.Lock()
-	m.gm, m.pp, m.email, m.syncer = gm, pp, profile.EmailAddress, s
+	m.gm, m.pp, m.cal, m.email, m.syncer = gm, pp, cal, profile.EmailAddress, s
 	m.syncCtx, m.stopSync, m.syncDone, m.trigger = loopCtx, cancel, done, trigger
 	m.mu.Unlock()
 

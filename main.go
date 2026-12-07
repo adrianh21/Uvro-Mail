@@ -25,11 +25,13 @@ var version = "dev"
 func main() {
 	tray := desktop.NewTrayService(trayIcon)
 	updates := desktop.NewUpdateService(version, tray)
+	mailService := mail.NewService()
 	app := application.New(application.Options{
 		Name:        "Uvro Mail",
 		Description: "Personal Gmail client",
 		Services: []application.Service{
-			application.NewService(mail.NewService()),
+			application.NewService(mailService),
+			application.NewService(mail.NewCalendarService(mailService)),
 			application.NewService(tray),
 			application.NewService(updates),
 		},

@@ -1,6 +1,6 @@
 # Uvro Mail
 
-A personal Gmail desktop client for Windows. Go backend + React/TypeScript frontend (shadcn/ui, Tailwind v4), built
+A personal Gmail and Google Calendar desktop client for Windows. Go backend + React/TypeScript frontend (shadcn/ui, Tailwind v4), built
 with Wails v3.
 
 ## Features
@@ -35,6 +35,12 @@ with Wails v3.
   Google contacts and people you've emailed (their Google profile photo) instead of initials. It needs read access
   to your contacts, asked for the first time you turn it on. Photos come from Google's servers through the app,
   never from the sender, so nobody learns you opened their mail.
+- **Calendar (optional):** Mail and Calendar side by side in one app, switched from the bar on the left (Ctrl+1,
+  Ctrl+2). Connect your Google Calendar to see your calendars by day, work week, week, month or as an agenda, show
+  or hide each calendar, create, change and delete events (all day, repeating, with guests, a place and a Google
+  Meet call), and answer invitations. For a repeating event you choose this event or the whole series. Calendar
+  has its own keyboard shortcuts (`t` today, `j`/`k` next and previous, `d` `x` `w` `m` `a` for the views,
+  `c` new event).
 - **Security checks:** incoming mail is checked for failed sender verification, look-alike and made-up addresses,
   senders using your name, account threats from new senders, misleading links and risky attachments. Suspicious
   messages get a warning in the list and over the message.
@@ -78,6 +84,12 @@ Contact photos are optional. To use them, also enable the **People API** in the 
 asks for `https://www.googleapis.com/auth/contacts.readonly` and
 `https://www.googleapis.com/auth/contacts.other.readonly` (read only; add them under **Data access** if your
 consent screen lists scopes).
+
+Calendar is optional too. To use it, enable the **Google Calendar API** in the same project; connecting it asks
+for `https://www.googleapis.com/auth/calendar.events` (see and change events),
+`https://www.googleapis.com/auth/calendar.calendarlist.readonly` (the list of your calendars) and
+`https://www.googleapis.com/auth/calendar.settings.readonly` (your time zone, first day of the week and time
+format). The app can't delete or share calendars. Add them under **Data access** if your consent screen lists scopes.
 
 ## Security
 
@@ -146,6 +158,7 @@ and can be edited on GitHub afterwards.
 | `internal/mail/details.go` | Message details: headers, authentication results, original `.eml` download |
 | `internal/mail/attachments.go` | Save attachments via the native Save dialog (sanitized file names; files are never opened or run) |
 | `internal/mail/contact_photos.go` | Optional contact photos: People API (contacts and other contacts), photos downloaded when first shown and cached |
+| `internal/mail/calendar.go` | Optional Google Calendar: calendars and settings, events in a range, create/change/delete (one event or a whole series), answering invitations |
 | `internal/mail/previews.go` | Attachment previews: image thumbnails and image/PDF preview, type sniffed from the bytes (never SVG) |
 | `internal/mail/compose.go` | Send (HTML + text, attachments up to 25 MB, media upload), Gmail drafts (save/open/send/discard), reply/reply-all/forward with threading headers |
 | `internal/mail/outbox.go` | Undo send: messages wait out the undo window before they go |
@@ -156,7 +169,15 @@ and can be edited on GitHub afterwards.
 | `internal/mail/ai.go` | AI with your Anthropic API key and chosen Claude model: summaries, reply drafts, writing help in compose (write / rewrite / proofread), inbox triage, natural-language search; results cached in SQLite |
 | `internal/desktop/update.go` | Automatic updates from GitHub releases, verified with `SHA256SUMS` |
 | `internal/desktop/tray.go` | Keep running in the notification area when the window is closed |
-| `frontend/src/App.tsx` | Picks screen: credentials setup → sign in → inbox |
+| `frontend/src/App.tsx` | Picks screen: credentials setup → sign in → Mail or Calendar (both stay loaded) |
+| `frontend/src/components/app-rail.tsx` | The bar on the left that switches between Mail and Calendar |
+| `frontend/src/components/calendar/calendar-app.tsx` | Calendar: connect screen, sidebar (mini month, calendars), views, shortcuts, delete/answer flows |
+| `frontend/src/components/calendar/time-grid.tsx` | Day, work week and week: all-day row, side-by-side overlapping events, the current time |
+| `frontend/src/components/calendar/month-view.tsx` | Month: as many events as fit in a day, then "+N more" |
+| `frontend/src/components/calendar/agenda-view.tsx` | The next four weeks as a list |
+| `frontend/src/components/calendar/event-peek.tsx` | An event's details (description shown as plain text), join call, answer an invitation |
+| `frontend/src/components/calendar/event-editor.tsx` | Create or change an event |
+| `frontend/src/components/calendar/mini-month.tsx` | The small month in the Calendar sidebar |
 | `frontend/src/components/inbox.tsx` | Sidebar, virtualized message list (loads more as you scroll) with sort/filter, multi-select + bulk actions, reading pane, keyboard shortcuts |
 | `frontend/src/components/message-view.tsx` | Reading pane: messages of a conversation, security banner, actions |
 | `frontend/src/components/email-frame.tsx` | Safe email renderer: DOMPurify + sandboxed iframe + CSP, remote images opt-in, link address tooltips |
@@ -173,6 +194,8 @@ and can be edited on GitHub afterwards.
 | `frontend/src/components/settings-dialog.tsx` | Settings: appearance, window, notifications, writing, saved replies, rules, images, updates, AI |
 | `frontend/src/lib/prefs.ts` | Preferences saved on this computer (including saved replies, accent color and reading pane position) |
 | `frontend/src/lib/panes.ts` | Pane sizes and the reading pane position (right, below or off) |
+| `frontend/src/lib/calendar.ts` | Calendar dates, view ranges, event layout, repeat rules, event loading |
+| `frontend/src/lib/app-module.ts` | Which part of the app is shown (Mail or Calendar) |
 | `frontend/src/lib/contact-photos.ts` | Contact photos asked for in batches as avatars appear |
 | `frontend/src/lib/reply-dock.ts` | Where the open conversation lets a reply dock |
 | `frontend/src/lib/trackers.ts` | Recognizes tracking pixels |
@@ -192,4 +215,8 @@ and can be edited on GitHub afterwards.
 9. ~~Sorting and filtering~~
 10. ~~Unsubscribe, schedule send, mute, print, saved replies, follow-ups, rules, drag to label, tracker notice~~
 11. ~~Reply in place, attachment previews, sender avatars, reading pane position, accent colors~~
-12. Multiple accounts
+12. ~~Calendar: views, events, invitations~~
+13. Calendar: drag to move or resize, "this and following" for repeating events, reminders, offline copy
+14. Meeting invitations in mail answered in place, today's agenda next to the inbox
+15. People: contact cards and contacts from Google
+16. Multiple accounts

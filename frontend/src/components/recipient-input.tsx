@@ -25,8 +25,10 @@ const SUGGEST_DELAY_MS = 120;
  * suggestions. `value` (the chips) is a plain address list; `text` is whatever
  * hasn't become an address yet.
  */
-export function RecipientInput({ label, value, text, onValue, onText, exclude, inputRef }: {
+export function RecipientInput({ label, value, text, onValue, onText, exclude, inputRef, placeholder }: {
   label: string;
+  /** Shown while there are no addresses (the "To" field has its own). */
+  placeholder?: string;
   value: string;
   text: string;
   onValue: (value: string) => void;
@@ -224,7 +226,7 @@ export function RecipientInput({ label, value, text, onValue, onText, exclude, i
             setTouched(parseAddresses(text).rest !== "");
             close();
           }}
-          placeholder={chips.length === 0 && label === "To" ? "Name or email address" : undefined}
+          placeholder={chips.length === 0 ? (placeholder ?? (label === "To" ? "Name or email address" : undefined)) : undefined}
           className="min-w-32 flex-1 px-1"
           autoComplete="off"
           spellCheck={false}

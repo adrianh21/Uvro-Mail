@@ -110,6 +110,7 @@ import { notifyError } from "@/lib/notify";
 import { LIST, LIST_HEIGHT, RAIL_WIDTH, SIDEBAR, usePanes } from "@/lib/panes";
 import { getPrefs, setPrefs, usePrefs, type ListSort } from "@/lib/prefs";
 import { overlayOpen, useShortcuts, type ShortcutMap } from "@/lib/shortcuts";
+import { appActions } from "@/lib/app-module";
 import { membersOf, newestOf, replyTarget, setMembers, threadOf, toRows } from "@/lib/threads";
 import { MessageView, type MessageActions, type MessageViewHandle } from "@/components/message-view";
 import {
@@ -194,7 +195,12 @@ const listPage = (view: string, cursor: string, limit: number, filters: string[]
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const isDraft = (m: MessageSummary) => !!m.labels?.includes("DRAFT") && !m.labels?.includes("SENT");
 
-export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => void }) {
+export function Inbox({ email, onSignOut, active = true }: {
+  email: string;
+  onSignOut: () => void;
+  /** Mail is the part of the app showing (its keys only work then). */
+  active?: boolean;
+}) {
   const [view, setView] = useState("INBOX");
   const [labels, setLabels] = useState<Label[]>([]);
   const [messages, setMessages] = useState<MessageSummary[]>([]);
@@ -1448,11 +1454,19 @@ export function Inbox({ email, onSignOut }: { email: string; onSignOut: () => vo
     "g d": () => switchView("DRAFT"),
     "g a": () => switchView("ALL"),
   };
-  useShortcuts(shortcuts);
+  useShortcuts(shortcuts, active);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+
+  // Other parts of the app open the settings through here.
+  useEffect(() => {
+    appActions.openSettings = () => setSettingsOpen(true);
+  }, []);
 
   // Works while typing too, unlike the other shortcuts.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (!activeRef.current) return;
       if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "k" || e.defaultPrevented) return;
       e.preventDefault();
       if (!overlayOpen()) setPaletteOpen(true);
