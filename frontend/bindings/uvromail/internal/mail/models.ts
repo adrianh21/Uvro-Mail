@@ -87,6 +87,27 @@ export interface AttachmentPreview {
 }
 
 /**
+ * Attendee is a guest of an event.
+ */
+export interface Attendee {
+    "email": string;
+    "name": string;
+
+    /**
+     * needsAction, accepted, tentative, declined
+     */
+    "response": string;
+    "self": boolean;
+    "organizer": boolean;
+    "optional": boolean;
+
+    /**
+     * a room
+     */
+    "resource": boolean;
+}
+
+/**
  * AuthCheck is one result from the Authentication-Results header Gmail
  * adds when it receives a message, e.g. spf=pass.
  */
@@ -106,6 +127,113 @@ export interface AuthCheck {
      * SPF, the signing domain for DKIM, the From domain for DMARC.
      */
     "domain"?: string;
+}
+
+/**
+ * CalEvent is an event, or one occurrence of a repeating one.
+ */
+export interface CalEvent {
+    "id": string;
+    "calendarId": string;
+    "title": string;
+
+    /**
+     * Start and End are RFC 3339 times, or dates (YYYY-MM-DD) for all-day
+     * events, whose End is the day after the last one.
+     */
+    "start": string;
+    "end": string;
+    "allDay": boolean;
+    "timeZone": string;
+    "location": string;
+
+    /**
+     * may be HTML
+     */
+    "description": string;
+
+    /**
+     * in Google Calendar
+     */
+    "link": string;
+
+    /**
+     * video call
+     */
+    "meet": string;
+
+    /**
+     * name or address
+     */
+    "organizer": string;
+    "attendees": Attendee[] | null;
+
+    /**
+     * confirmed, tentative
+     */
+    "status": string;
+
+    /**
+     * MyResponse is your answer when you're a guest, "" otherwise.
+     */
+    "myResponse": string;
+
+    /**
+     * RecurringEventID is the series an occurrence belongs to.
+     */
+    "recurringEventId": string;
+
+    /**
+     * the series' rules (RRULE…)
+     */
+    "recurrence": string[] | null;
+
+    /**
+     * the event's own color, "" for the calendar's
+     */
+    "color": string;
+    "canEdit": boolean;
+    "busy": boolean;
+
+    /**
+     * default, outOfOffice, focusTime, birthday…
+     */
+    "kind": string;
+}
+
+/**
+ * Calendar is one of your calendars.
+ */
+export interface Calendar {
+    "id": string;
+    "name": string;
+    "color": string;
+    "textColor": string;
+    "primary": boolean;
+
+    /**
+     * CanWrite tells whether events can be added to it.
+     */
+    "canWrite": boolean;
+
+    /**
+     * Selected is whether Google Calendar shows it.
+     */
+    "selected": boolean;
+    "timeZone": string;
+}
+
+/**
+ * CalendarSettings are the Google Calendar settings the views follow.
+ */
+export interface CalendarSettings {
+    "timeZone": string;
+
+    /**
+     * 0 Sunday, 1 Monday, 6 Saturday
+     */
+    "weekStart": number;
+    "use24h": boolean;
 }
 
 /**
@@ -213,6 +341,60 @@ export interface DraftAttachment {
     "filename": string;
     "contentType": string;
     "data": string;
+}
+
+/**
+ * EventInput is an event to create or change.
+ */
+export interface EventInput {
+    "calendarId": string;
+
+    /**
+     * "" makes a new event
+     */
+    "id": string;
+    "title": string;
+    "allDay": boolean;
+
+    /**
+     * as in CalEvent
+     */
+    "start": string;
+    "end": string;
+    "timeZone": string;
+    "location": string;
+
+    /**
+     * Description is left alone when nil, so editing an event whose
+     * description is HTML doesn't flatten it.
+     */
+    "description": string | null;
+
+    /**
+     * addresses
+     */
+    "attendees": string[] | null;
+
+    /**
+     * add a Google Meet call
+     */
+    "meet": boolean;
+
+    /**
+     * Recurrence replaces the series' rules when not nil (empty: no longer
+     * repeats). Only for new events and whole series.
+     */
+    "recurrence": string[] | null;
+
+    /**
+     * Series applies a change to an occurrence to the whole series.
+     */
+    "series": boolean;
+
+    /**
+     * Notify emails the guests about the change.
+     */
+    "notify": boolean;
 }
 
 /**

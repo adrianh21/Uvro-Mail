@@ -6,18 +6,30 @@ import { CredentialsSetup, SignInScreen } from "@/components/setup-screens";
 import { Inbox } from "@/components/inbox";
 import { TitleBar } from "@/components/title-bar";
 import { AppDialogs, confirmDialog } from "@/components/app-dialogs";
+import { AppRail } from "@/components/app-rail";
+import { CalendarApp } from "@/components/calendar/calendar-app";
+import { setAppModule, useAppModule } from "@/lib/app-module";
 import { forgetContactPhotos } from "@/lib/contact-photos";
+import { overlayOpen } from "@/lib/shortcuts";
+import { cn } from "@/lib/utils";
 import { notifyError } from "@/lib/notify";
 import { useComposing, usePrefs } from "@/lib/prefs";
 import { watchUpdates } from "@/lib/updates";
 import { TrayService } from "../bindings/uvromail/internal/desktop";
-import { MailService } from "../bindings/uvromail/internal/mail";
+import { CalendarService, MailService } from "../bindings/uvromail/internal/mail";
 import type { Status } from "../bindings/uvromail/internal/mail/models";
+
+/** The part of the app not shown: see-through, unclickable and left out by keyboard and screen readers. */
+const HIDDEN = "pointer-events-none opacity-0";
 
 export default function App() {
   const [status, setStatus] = useState<Status | null>(null);
   const composing = useComposing();
-  const { closeToTray, autoAICheck, aiCheckNewSenders, contactPhotos } = usePrefs();
+  const { closeToTray, autoAICheck, aiCheckNewSenders, contactPhotos, calendar } = usePrefs();
+  const module = useAppModule();
+  // Calendar loads the first time it's opened, then stays like Mail does.
+  const [calendarOpened, setCalendarOpened] = useState(false);
+  if (module === "calendar" && !calendarOpened) setCalendarOpened(true);
 
   // The setting lives with the other preferences; the window's close
   // button is handled in Go, so it's told whenever it changes.
@@ -36,6 +48,24 @@ export default function App() {
       .catch(() => {})
       .finally(forgetContactPhotos);
   }, [contactPhotos]);
+
+  // Signing in again must keep the calendar access while it's on.
+  useEffect(() => {
+    CalendarService.SetCalendar(calendar).catch(() => {});
+  }, [calendar]);
+
+  // Ctrl+1 and Ctrl+2 switch between Mail and Calendar, as in Outlook.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.defaultPrevented) return;
+      const to = ({ "1": "mail", "2": "calendar" } as const)[e.key as "1" | "2"];
+      if (!to || overlayOpen()) return;
+      e.preventDefault();
+      setAppModule(to);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // Downloaded updates are announced with a toast wherever the user is.
   useEffect(watchUpdates, []);
@@ -77,7 +107,23 @@ export default function App() {
   } else if (!status.signedIn) {
     screen = <SignInScreen onSignedIn={setStatus} />;
   } else {
-    screen = <Inbox email={status.email} onSignOut={signOut} />;
+    screen = (
+      <div className="flex h-full">
+        <AppRail />
+        {/* Hidden parts stay loaded and keep their size (display: none would make the mail
+            list measure its rows as empty and lose its place), so switching back loses nothing. */}
+        <div className="relative min-w-0 flex-1">
+          <div className={cn("absolute inset-0", module !== "mail" && HIDDEN)} inert={module !== "mail"}>
+            <Inbox email={status.email} onSignOut={signOut} active={module === "mail"} />
+          </div>
+          {calendarOpened && (
+            <div className={cn("absolute inset-0", module !== "calendar" && HIDDEN)} inert={module !== "calendar"}>
+              <CalendarApp active={module === "calendar"} />
+            </div>
+          )}
+        </div>
+      </div>
+    );
   }
 
   return (

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { CALENDAR_VIEWS, type CalendarView } from "@/lib/calendar";
 import type { ReadingPane } from "@/lib/panes";
 
 export type EmailColors = "original" | "theme" | "dark";
@@ -36,6 +37,11 @@ export type Prefs = {
   accent: Accent;
   /** Photos from your Google contacts instead of initials. */
   contactPhotos: boolean;
+  /** Google Calendar is connected. */
+  calendar: boolean;
+  calendarView: CalendarView;
+  /** Calendars shown or hidden here (others follow Google Calendar). */
+  calendarVisibility: Record<string, boolean>;
 };
 
 const STORAGE_KEY = "uvro-prefs";
@@ -59,6 +65,9 @@ const DEFAULTS: Prefs = {
   readingPane: "right",
   accent: "violet",
   contactPhotos: false,
+  calendar: false,
+  calendarView: "week",
+  calendarVisibility: {},
 };
 
 function load(): Prefs {
@@ -88,6 +97,9 @@ function load(): Prefs {
     readingPane: READING_PANES.includes(raw.readingPane as ReadingPane) ? raw.readingPane! : DEFAULTS.readingPane,
     accent: ACCENTS.includes(raw.accent as Accent) ? raw.accent! : DEFAULTS.accent,
     contactPhotos: bool(raw.contactPhotos, DEFAULTS.contactPhotos),
+    calendar: bool(raw.calendar, DEFAULTS.calendar),
+    calendarView: CALENDAR_VIEWS.includes(raw.calendarView as CalendarView) ? raw.calendarView! : DEFAULTS.calendarView,
+    calendarVisibility: visibility(raw.calendarVisibility),
   };
 }
 
@@ -95,6 +107,11 @@ function load(): Prefs {
 function applyAccent(a: Accent) {
   if (a === "violet") delete document.documentElement.dataset.accent;
   else document.documentElement.dataset.accent = a;
+}
+
+function visibility(v: unknown): Record<string, boolean> {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+  return Object.fromEntries(Object.entries(v).filter(([, on]) => typeof on === "boolean"));
 }
 
 function templates(v: unknown): Template[] {

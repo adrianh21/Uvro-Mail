@@ -220,7 +220,7 @@ func (m *MailService) refreshPhotos(ctx context.Context) error {
 			Pages(ctx, func(r *people.ListOtherContactsResponse) error { add(r.OtherContacts); return nil })
 	}
 	if err != nil {
-		if peopleAPIOff(err) {
+		if apiDisabled(err) {
 			return ErrPeopleAPIOff
 		}
 		if insufficientScope(err) {
@@ -296,9 +296,9 @@ func downloadPhoto(ctx context.Context, u string) ([]byte, string, error) {
 	}
 }
 
-// peopleAPIOff tells whether the People API is turned off in the Cloud
-// project.
-func peopleAPIOff(err error) bool {
+// apiDisabled tells whether the Google API called is turned off in the
+// Cloud project.
+func apiDisabled(err error) bool {
 	var gerr *googleapi.Error
 	if !errors.As(err, &gerr) || gerr.Code != http.StatusForbidden {
 		return false
@@ -310,7 +310,7 @@ func peopleAPIOff(err error) bool {
 	}
 	msg := strings.ToLower(gerr.Message)
 	return strings.Contains(msg, "has not been used in project") || strings.Contains(msg, "service_disabled") ||
-		(strings.Contains(msg, "people api") && strings.Contains(msg, "disabled"))
+		(strings.Contains(msg, " api ") && strings.Contains(msg, "disabled"))
 }
 
 // newPeople makes the People API client for a sign-in.
