@@ -42,6 +42,8 @@ export type Prefs = {
   calendarView: CalendarView;
   /** Calendars shown or hidden here (others follow Google Calendar). */
   calendarVisibility: Record<string, boolean>;
+  /** Event reminders pop up as notifications. */
+  calendarReminders: boolean;
 };
 
 const STORAGE_KEY = "uvro-prefs";
@@ -68,6 +70,7 @@ const DEFAULTS: Prefs = {
   calendar: false,
   calendarView: "week",
   calendarVisibility: {},
+  calendarReminders: true,
 };
 
 function load(): Prefs {
@@ -100,6 +103,7 @@ function load(): Prefs {
     calendar: bool(raw.calendar, DEFAULTS.calendar),
     calendarView: CALENDAR_VIEWS.includes(raw.calendarView as CalendarView) ? raw.calendarView! : DEFAULTS.calendarView,
     calendarVisibility: visibility(raw.calendarVisibility),
+    calendarReminders: bool(raw.calendarReminders, DEFAULTS.calendarReminders),
   };
 }
 

@@ -16,18 +16,27 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as $models from "./models.js";
 
 /**
- * Calendars returns your calendars, your own first.
+ * CachedEvents returns the events saved on this computer of calendars
+ * between from and to, to show while Google is asked.
+ */
+export function CachedEvents(calendarIDs: string[] | null, $from: number, to: number): $CancellablePromise<$models.CalEvent[] | null> {
+    return $Call.ByID(2942833048, calendarIDs, $from, to);
+}
+
+/**
+ * Calendars returns your calendars, your own first; the copy on this
+ * computer when Google can't be reached.
  */
 export function Calendars(): $CancellablePromise<$models.Calendar[] | null> {
     return $Call.ByID(2816095598);
 }
 
 /**
- * DeleteEvent deletes an event, an occurrence of a repeating one, or (with
- * series) the whole series.
+ * DeleteEvent deletes an event or, for an occurrence of a repeating one,
+ * the events scope says (ScopeOne, ScopeFollowing or ScopeAll).
  */
-export function DeleteEvent(calendarID: string, eventID: string, series: boolean, notify: boolean): $CancellablePromise<void> {
-    return $Call.ByID(1234940064, calendarID, eventID, series, notify);
+export function DeleteEvent(calendarID: string, eventID: string, scope: string, notify: boolean): $CancellablePromise<void> {
+    return $Call.ByID(1234940064, calendarID, eventID, scope, notify);
 }
 
 /**
@@ -47,10 +56,20 @@ export function Event(calendarID: string, eventID: string): $CancellablePromise<
 
 /**
  * Events returns the events of calendars between from and to (Unix
- * milliseconds), repeating ones as their occurrences.
+ * milliseconds), repeating ones as their occurrences, and keeps them on this
+ * computer. When Google can't be reached it returns ErrCalendarOffline; the
+ * saved ones come from CachedEvents.
  */
 export function Events(calendarIDs: string[] | null, $from: number, to: number): $CancellablePromise<$models.CalEvent[] | null> {
     return $Call.ByID(2354141310, calendarIDs, $from, to);
+}
+
+/**
+ * MoveEvent moves or resizes an event: the occurrence, the whole series or
+ * the series from the occurrence on (Scope), keeping everything else.
+ */
+export function MoveEvent($in: $models.MoveInput): $CancellablePromise<$models.CalEvent> {
+    return $Call.ByID(2299872110, $in);
 }
 
 /**
@@ -70,14 +89,32 @@ export function SaveEvent($in: $models.EventInput): $CancellablePromise<$models.
 
 /**
  * SetCalendar turns the calendar on or off (the setting lives with the
- * app's preferences).
+ * app's preferences). Turning it off forgets the events saved on this
+ * computer.
  */
 export function SetCalendar(on: boolean): $CancellablePromise<void> {
     return $Call.ByID(1260620515, on);
 }
 
 /**
- * Settings returns the Google Calendar settings the views follow.
+ * SetReminders turns event reminders on or off.
+ */
+export function SetReminders(on: boolean): $CancellablePromise<void> {
+    return $Call.ByID(1928089096, on);
+}
+
+/**
+ * SetVisibility tells which calendars the app shows or hides (those not in
+ * it follow Google Calendar). Their events are kept on this computer and
+ * remind you.
+ */
+export function SetVisibility(shown: { [_ in string]?: boolean } | null): $CancellablePromise<void> {
+    return $Call.ByID(2282904641, shown);
+}
+
+/**
+ * Settings returns the Google Calendar settings the views follow; the copy
+ * on this computer when Google can't be reached.
  */
 export function Settings(): $CancellablePromise<$models.CalendarSettings> {
     return $Call.ByID(724296374);

@@ -13,13 +13,17 @@ import { Textarea } from "@/components/ui/textarea";
 import { parseAddresses } from "@/lib/addresses";
 import {
   addDays,
+  ALL_DAY_REMINDERS,
   dateKey,
   localTimeZone,
   parseDateKey,
   type Repeat,
+  reminderText,
   repeatLabel,
   repeatOf,
   repeatRules,
+  type Scope,
+  TIMED_REMINDERS,
   toRFC3339,
 } from "@/lib/calendar";
 import { errorMessage } from "@/lib/format";
@@ -30,8 +34,8 @@ import type { CalEvent, Calendar } from "../../../bindings/uvromail/internal/mai
 export type EventDraft = {
   /** The event changed, or null for a new one. */
   event: CalEvent | null;
-  /** A change to an occurrence goes to its whole series. */
-  series: boolean;
+  /** Which events of a series a change to an occurrence is for. */
+  scope: Scope;
   calendarId: string;
   allDay: boolean;
   start: Date;
@@ -51,9 +55,10 @@ function combine(date: string, time: string) {
 }
 
 /** Creating or changing an event. */
-export function EventEditor({ draft, calendars, onClose, onSaved }: {
+export function EventEditor({ draft, calendars, use24h, onClose, onSaved }: {
   draft: EventDraft | null;
   calendars: Calendar[];
+  use24h: boolean;
   onClose: () => void;
   onSaved: (e: CalEvent) => void;
 }) {
@@ -74,6 +79,9 @@ export function EventEditor({ draft, calendars, onClose, onSaved }: {
   const [description, setDescription] = useState("");
   const [descriptionTouched, setDescriptionTouched] = useState(false);
   const [notify, setNotify] = useState(true);
+  // "default", "none", minutes before, or "custom" (several, left as they are).
+  const [reminder, setReminder] = useState("default");
+  const [reminderTouched, setReminderTouched] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -101,11 +109,23 @@ export function EventEditor({ draft, calendars, onClose, onSaved }: {
     setDescription(e?.description ? descriptionText(e.description) : "");
     setDescriptionTouched(false);
     setNotify(true);
+    setReminder(
+      !e || e.reminderDefault
+        ? "default"
+        : (e.reminders ?? []).length === 0
+          ? "none"
+          : (e.reminders ?? []).length === 1
+            ? String(e.reminders![0])
+            : "custom",
+    );
+    setReminderTouched(false);
     setError(null);
   }, [draft]);
 
   const isNew = !draft?.event;
-  const canRepeat = isNew || !!draft?.series || !draft?.event?.recurringEventId;
+  const scope = draft?.scope ?? "one";
+  const canRepeat = isNew || scope !== "one" || !draft?.event?.recurringEventId;
+  const calendar = calendars.find((c) => c.id === calendarId);
   const guestList = parseAddresses([guests, guestText].filter(Boolean).join(", ")).contacts.map((c) => c.email);
   const startDay = startDate ? parseDateKey(startDate) : new Date();
 
@@ -130,6 +150,11 @@ export function EventEditor({ draft, calendars, onClose, onSaved }: {
     const start = allDay ? startDate : toRFC3339(combine(startDate, startTime));
     const end = allDay ? dateKey(addDays(parseDateKey(endDate), 1)) : toRFC3339(combine(endDate, endTime));
     const rules = canRepeat ? repeatRules(repeat, startDay) : null;
+    const reminders = !reminderTouched || reminder === "custom"
+      ? null
+      : reminder === "default"
+        ? { default: true, minutes: [] }
+        : { default: false, minutes: reminder === "none" ? [] : [Number(reminder)] };
     setSaving(true);
     try {
       const saved = await CalendarService.SaveEvent({
@@ -146,7 +171,8 @@ export function EventEditor({ draft, calendars, onClose, onSaved }: {
         meet,
         // A series keeps its rules unless they were changed here.
         recurrence: isNew ? rules : rules && repeatOf(draft.recurrence, draft.start) !== repeat ? rules : null,
-        series: draft.series,
+        reminders,
+        scope,
         notify: notify && guestList.length > 0,
       });
       onSaved(saved);
@@ -160,11 +186,32 @@ export function EventEditor({ draft, calendars, onClose, onSaved }: {
   const repeatChoices: Repeat[] = ["none", "daily", "weekdays", "weekly", "monthly", "yearly"];
   if (repeat === "custom") repeatChoices.push("custom");
 
+  const reminderMinutes = allDay ? ALL_DAY_REMINDERS : TIMED_REMINDERS;
+  const reminderChoices = ["default", "none", ...reminderMinutes.map(String)];
+  if (!reminderChoices.includes(reminder)) reminderChoices.push(reminder);
+  const defaults = calendar?.defaultReminders ?? [];
+  const reminderName = (r: string) =>
+    r === "default"
+      ? `Calendar's default (${defaults.length ? defaults.map((m) => reminderText(m, allDay, use24h).toLowerCase()).join(", ") : "none"})`
+      : r === "none"
+        ? "No reminder"
+        : r === "custom"
+          ? draft?.event?.reminders?.map((m) => reminderText(m, allDay, use24h)).join(", ") ?? "Several"
+          : reminderText(Number(r), allDay, use24h);
+
   return (
     <Dialog open={!!draft} onOpenChange={(o) => !o && !saving && onClose()}>
       <DialogContent className="flex max-h-[92vh] flex-col gap-4 sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>{isNew ? "New event" : draft?.series ? "Edit all events in the series" : "Edit event"}</DialogTitle>
+          <DialogTitle>
+            {isNew
+              ? "New event"
+              : scope === "all"
+                ? "Edit all events in the series"
+                : scope === "following"
+                  ? "Edit this and the following events"
+                  : "Edit event"}
+          </DialogTitle>
           <DialogDescription className="sr-only">The event's details</DialogDescription>
         </DialogHeader>
         <form
@@ -199,7 +246,17 @@ export function EventEditor({ draft, calendars, onClose, onSaved }: {
               </Select>
             </Field>
           )}
-          <CheckboxField label="All day" checked={allDay} onChange={setAllDay} />
+          <CheckboxField
+            label="All day"
+            checked={allDay}
+            onChange={(on) => {
+              setAllDay(on);
+              // Reminders mean other times for all-day events.
+              if (reminder !== "default" && reminder !== "none" && reminder !== "custom") {
+                setReminder("default");
+              }
+            }}
+          />
           <div className="grid grid-cols-[auto_1fr_auto] items-center gap-x-2 gap-y-2">
             <Label htmlFor={`${id}-sd`} className="text-muted-foreground">Starts</Label>
             <Input id={`${id}-sd`} type="date" value={startDate} required onChange={(e) => moveStart(e.target.value, startTime)} />
@@ -232,6 +289,26 @@ export function EventEditor({ draft, calendars, onClose, onSaved }: {
               </Select>
             </Field>
           )}
+          <Field label="Reminder" htmlFor={`${id}-rem`}>
+            <Select
+              value={reminder}
+              onValueChange={(v) => {
+                setReminder(v);
+                setReminderTouched(true);
+              }}
+            >
+              <SelectTrigger id={`${id}-rem`} className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {reminderChoices.map((r) => (
+                  <SelectItem key={r} value={r}>
+                    {reminderName(r)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
           <Field label="Location" htmlFor={`${id}-loc`}>
             <Input id={`${id}-loc`} value={location} placeholder="Add a place or address" onChange={(e) => setLocation(e.target.value)} />
           </Field>

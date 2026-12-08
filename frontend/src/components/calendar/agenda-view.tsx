@@ -1,5 +1,5 @@
 import { CalendarX2, Video } from "lucide-react";
-import { titleOf } from "@/components/calendar/event-chip";
+import { eventKey, titleOf } from "@/components/calendar/event-chip";
 import { useNow } from "@/components/calendar/time-grid";
 import { eventColor, eventTimes, fmtTime, overlapsDay, sameDay } from "@/lib/calendar";
 import { cn } from "@/lib/utils";
@@ -51,6 +51,7 @@ export function AgendaView({ days, events, calendars, use24h, loading, onEvent }
                     <li key={e.id}>
                       <button
                         type="button"
+                        data-event-key={eventKey(e)}
                         onClick={(ev) => onEvent(e, ev.currentTarget)}
                         className={cn(
                           "flex w-full items-center gap-3 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent",

@@ -21,8 +21,9 @@ const schemaVersion = 6
 // Every statement is idempotent, so applying the schema also migrates
 // older caches (v2 added the labels table, v3 the AI results cache, v4 the
 // recipients of sent mail, v5 the set-aside marks of a resync, v6 the
-// indexes the recipient search groups by). Contact photos need no new
-// version: an older app leaves their table alone.
+// indexes the recipient search groups by). Contact photos and the
+// calendar's events need no new version: an older app leaves their tables
+// alone.
 const schema = `
 CREATE TABLE IF NOT EXISTS labels (
 	id         TEXT PRIMARY KEY,
@@ -48,6 +49,18 @@ CREATE TABLE IF NOT EXISTS contact_photos (
 	content_type TEXT NOT NULL DEFAULT '',
 	data         BLOB
 );
+
+-- The calendar's events (occurrences of repeating ones), as JSON, by when
+-- they start and end (Unix milliseconds).
+CREATE TABLE IF NOT EXISTS cal_events (
+	calendar_id TEXT NOT NULL,
+	id          TEXT NOT NULL,
+	start_ms    INTEGER NOT NULL,
+	end_ms      INTEGER NOT NULL,
+	data        TEXT NOT NULL,
+	PRIMARY KEY (calendar_id, id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS cal_events_start ON cal_events(start_ms);
 
 CREATE TABLE IF NOT EXISTS meta (
 	key   TEXT PRIMARY KEY,
@@ -295,7 +308,7 @@ func (s *Store) reset(keepLocal bool) error {
 		}
 	} else {
 		// Another account (or signing out): its contacts go too.
-		for _, q := range []string{`DELETE FROM meta`, `DELETE FROM contact_photos`} {
+		for _, q := range []string{`DELETE FROM meta`, `DELETE FROM contact_photos`, `DELETE FROM cal_events`} {
 			if _, err := tx.Exec(q); err != nil {
 				return err
 			}

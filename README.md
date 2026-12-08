@@ -38,8 +38,11 @@ with Wails v3.
 - **Calendar (optional):** Mail and Calendar side by side in one app, switched from the bar on the left (Ctrl+1,
   Ctrl+2). Connect your Google Calendar to see your calendars by day, work week, week, month or as an agenda, show
   or hide each calendar, create, change and delete events (all day, repeating, with guests, a place and a Google
-  Meet call), and answer invitations. For a repeating event you choose this event or the whole series. Calendar
-  has its own keyboard shortcuts (`t` today, `j`/`k` next and previous, `d` `x` `w` `m` `a` for the views,
+  Meet call), and answer invitations. Drag an event to another time or day, or drag its bottom edge to change
+  when it ends. For a repeating event you choose this event, this and the following events, or all of them.
+  Set each event's reminders; they pop up as Windows notifications even when Calendar isn't open, and clicking
+  one opens the event. The weeks around today are kept on this computer, so Calendar opens instantly and still
+  shows your events when you're offline. Calendar has its own keyboard shortcuts (`t` today, `j`/`k` next and previous, `d` `x` `w` `m` `a` for the views,
   `c` new event).
 - **Security checks:** incoming mail is checked for failed sender verification, look-alike and made-up addresses,
   senders using your name, account threats from new senders, misleading links and risky attachments. Suspicious
@@ -158,11 +161,14 @@ and can be edited on GitHub afterwards.
 | `internal/mail/details.go` | Message details: headers, authentication results, original `.eml` download |
 | `internal/mail/attachments.go` | Save attachments via the native Save dialog (sanitized file names; files are never opened or run) |
 | `internal/mail/contact_photos.go` | Optional contact photos: People API (contacts and other contacts), photos downloaded when first shown and cached |
-| `internal/mail/calendar.go` | Optional Google Calendar: calendars and settings, events in a range, create/change/delete (one event or a whole series), answering invitations |
+| `internal/mail/calendar.go` | Optional Google Calendar: calendars and settings, events in a range, create/change/move/delete (this event, this and following, or all), reminders, answering invitations |
+| `internal/mail/calendar_rules.go` | Repeat rules: ending a series before a date, carrying the count over, moving weekdays and month days with the event |
+| `internal/mail/calendar_store.go` | The copy of events kept on this computer (SQLite), used offline and for reminders |
+| `internal/mail/calendar_sync.go` | Background: keeps the weeks around today saved and shows event reminders as notifications |
 | `internal/mail/previews.go` | Attachment previews: image thumbnails and image/PDF preview, type sniffed from the bytes (never SVG) |
 | `internal/mail/compose.go` | Send (HTML + text, attachments up to 25 MB, media upload), Gmail drafts (save/open/send/discard), reply/reply-all/forward with threading headers |
 | `internal/mail/outbox.go` | Undo send: messages wait out the undo window before they go |
-| `internal/mail/notify.go` | New-mail notifications |
+| `internal/mail/notify.go` | Notifications: new mail, and opening an event from a clicked reminder |
 | `internal/mail/security.go` | Local security checks: sender verification, look-alike addresses, misleading links, risky attachments |
 | `internal/mail/security_ai.go` | Claude's second opinion on a message, given the local checks' findings |
 | `internal/mail/security_scan.go` | Background checks of new inbox mail, list flags, optional automatic AI check |
@@ -172,11 +178,12 @@ and can be edited on GitHub afterwards.
 | `frontend/src/App.tsx` | Picks screen: credentials setup → sign in → Mail or Calendar (both stay loaded) |
 | `frontend/src/components/app-rail.tsx` | The bar on the left that switches between Mail and Calendar |
 | `frontend/src/components/calendar/calendar-app.tsx` | Calendar: connect screen, sidebar (mini month, calendars), views, shortcuts, delete/answer flows |
-| `frontend/src/components/calendar/time-grid.tsx` | Day, work week and week: all-day row, side-by-side overlapping events, the current time |
-| `frontend/src/components/calendar/month-view.tsx` | Month: as many events as fit in a day, then "+N more" |
+| `frontend/src/components/calendar/time-grid.tsx` | Day, work week and week: all-day row, side-by-side overlapping events, the current time, dragging to move or resize |
+| `frontend/src/components/calendar/drag.ts` | Dragging events: click vs. drag, Escape to cancel, dropping on another day |
+| `frontend/src/components/calendar/month-view.tsx` | Month: as many events as fit in a day, then "+N more"; drag events to another day |
 | `frontend/src/components/calendar/agenda-view.tsx` | The next four weeks as a list |
 | `frontend/src/components/calendar/event-peek.tsx` | An event's details (description shown as plain text), join call, answer an invitation |
-| `frontend/src/components/calendar/event-editor.tsx` | Create or change an event |
+| `frontend/src/components/calendar/event-editor.tsx` | Create or change an event, including its reminder |
 | `frontend/src/components/calendar/mini-month.tsx` | The small month in the Calendar sidebar |
 | `frontend/src/components/inbox.tsx` | Sidebar, virtualized message list (loads more as you scroll) with sort/filter, multi-select + bulk actions, reading pane, keyboard shortcuts |
 | `frontend/src/components/message-view.tsx` | Reading pane: messages of a conversation, security banner, actions |
@@ -216,7 +223,7 @@ and can be edited on GitHub afterwards.
 10. ~~Unsubscribe, schedule send, mute, print, saved replies, follow-ups, rules, drag to label, tracker notice~~
 11. ~~Reply in place, attachment previews, sender avatars, reading pane position, accent colors~~
 12. ~~Calendar: views, events, invitations~~
-13. Calendar: drag to move or resize, "this and following" for repeating events, reminders, offline copy
+13. ~~Calendar: drag to move or resize, "this and following" for repeating events, reminders, offline copy~~
 14. Meeting invitations in mail answered in place, today's agenda next to the inbox
 15. People: contact cards and contacts from Google
 16. Multiple accounts

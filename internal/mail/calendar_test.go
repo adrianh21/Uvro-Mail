@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/api/calendar/v3"
 	"google.golang.org/api/option"
@@ -64,6 +65,18 @@ func (f *fakeCalendar) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(calendar.Settings{Items: []*calendar.Setting{
 			{Id: "weekStart", Value: "1"}, {Id: "format24HourTime", Value: "true"}, {Id: "timezone", Value: "Europe/Amsterdam"},
 		}})
+	case len(parts) == 5 && parts[0] == "calendars" && parts[4] == "instances":
+		// A series' occurrences (with cancelled ones) before timeMax.
+		max, _ := time.Parse(time.RFC3339, r.URL.Query().Get("timeMax"))
+		var items []*calendar.Event
+		for _, e := range f.events[parts[1]] {
+			if e.RecurringEventId == parts[3] {
+				if at, err := whenOf(e.OriginalStartTime); err == nil && at.Before(max) {
+					items = append(items, e)
+				}
+			}
+		}
+		json.NewEncoder(w).Encode(calendar.Events{Items: items})
 	case len(parts) == 3 && parts[0] == "calendars" && parts[2] == "events" && r.Method == http.MethodGet:
 		f.listedIDs = append(f.listedIDs, parts[1])
 		if r.URL.Query().Get("singleEvents") != "true" || r.URL.Query().Get("timeMin") == "" {
@@ -124,6 +137,12 @@ func (f *fakeCalendar) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if _, ok := body["attendees"]; ok {
 				e.Attendees = p.Attendees
 			}
+			if _, ok := body["recurrence"]; ok {
+				e.Recurrence = p.Recurrence
+			}
+			if p.Reminders != nil {
+				e.Reminders = p.Reminders
+			}
 			json.NewEncoder(w).Encode(e)
 		}
 	default:
@@ -139,6 +158,13 @@ func readJSON(r *http.Request, into *map[string]any) []byte {
 }
 
 func newCalendarService(t *testing.T, f *fakeCalendar) *CalendarService {
+	c, _ := newCalendarServer(t, f)
+	return c
+}
+
+// newCalendarServer is newCalendarService with its server, to take Google
+// away, and a cache.
+func newCalendarServer(t *testing.T, f *fakeCalendar) (*CalendarService, *httptest.Server) {
 	t.Helper()
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
@@ -146,7 +172,7 @@ func newCalendarService(t *testing.T, f *fakeCalendar) *CalendarService {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return NewCalendarService(&MailService{cal: cal})
+	return NewCalendarService(&MailService{cal: cal, store: newTestStore(t)}), srv
 }
 
 func seedCalendars(f *fakeCalendar) {
@@ -283,7 +309,7 @@ func TestSaveOccurrenceAsSeries(t *testing.T) {
 
 	// One hour later and 30 minutes longer, for every occurrence.
 	if _, err := c.SaveEvent(context.Background(), EventInput{CalendarID: "me", ID: "series_20261207", Title: "Weekly sync",
-		Start: "2026-12-07T11:00:00Z", End: "2026-12-07T12:30:00Z", Series: true}); err != nil {
+		Start: "2026-12-07T11:00:00Z", End: "2026-12-07T12:30:00Z", Scope: ScopeAll}); err != nil {
 		t.Fatal(err)
 	}
 	s := f.events["me"]["series"]
@@ -320,13 +346,13 @@ func TestRespondAndDelete(t *testing.T) {
 
 	f.add("me", &calendar.Event{Id: "s", Recurrence: []string{"RRULE:FREQ=DAILY"}})
 	f.add("me", &calendar.Event{Id: "s_1", RecurringEventId: "s"})
-	if err := c.DeleteEvent(ctx, "me", "s_1", true, false); err != nil {
+	if err := c.DeleteEvent(ctx, "me", "s_1", ScopeAll, false); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.deleted) != 1 || f.deleted[0] != "s" {
 		t.Fatalf("deleted %v", f.deleted)
 	}
-	if err := c.DeleteEvent(ctx, "me", "already-gone", false, false); err != nil {
+	if err := c.DeleteEvent(ctx, "me", "already-gone", ScopeOne, false); err != nil {
 		t.Fatalf("deleting a deleted event: %v", err)
 	}
 }
