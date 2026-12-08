@@ -21,3 +21,6 @@ export function eventClasses(e: CalEvent) {
 
 /** "(No title)" for events without one. */
 export const titleOf = (e: CalEvent) => e.title.trim() || "(No title)";
+
+/** Tells events apart across calendars (the same invitation can be in two). */
+export const eventKey = (e: CalEvent) => `${e.calendarId}:${e.id}`;

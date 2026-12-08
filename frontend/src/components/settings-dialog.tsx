@@ -114,6 +114,14 @@ export function SettingsDialog({ open, onOpenChange, email, aiConfigured, onAISe
               checked={prefs.notifications}
               onChange={(notifications) => setPrefs({ notifications })}
             />
+            {prefs.calendar && (
+              <CheckboxField
+                label="Remind me of calendar events"
+                hint="Shows each event's reminders from Google Calendar, even when Calendar isn't open. Clicking one opens the event."
+                checked={prefs.calendarReminders}
+                onChange={(calendarReminders) => setPrefs({ calendarReminders })}
+              />
+            )}
             <Button
               variant="outline"
               size="sm"

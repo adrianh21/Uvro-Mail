@@ -240,7 +240,43 @@ export function eventColor(e: CalEvent, calendars: Map<string, Calendar>) {
   return e.color || calendars.get(e.calendarId)?.color || "var(--primary)";
 }
 
+// --- reminders ---
+
+/** "1 hour 30 minutes", "2 days", "1 week". */
+export function amountText(minutes: number) {
+  const unit = (n: number, one: string) => (n === 1 ? `1 ${one}` : `${n} ${one}s`);
+  if (minutes < 60) return unit(minutes, "minute");
+  if (minutes < 24 * 60) {
+    const h = Math.floor(minutes / 60);
+    const m = minutes % 60;
+    return m ? `${unit(h, "hour")} ${unit(m, "minute")}` : unit(h, "hour");
+  }
+  if (minutes % (7 * 24 * 60) === 0) return unit(minutes / (7 * 24 * 60), "week");
+  return unit(Math.round(minutes / (24 * 60)), "day");
+}
+
+/**
+ * When a reminder comes: minutes before a timed event's start, or before
+ * midnight starting an all-day one ("The day before at 5 PM").
+ */
+export function reminderText(minutes: number, allDay: boolean, use24h: boolean) {
+  if (!allDay) return minutes === 0 ? "At the start" : `${amountText(minutes)} before`;
+  const days = Math.ceil(minutes / (24 * 60));
+  const at = fmtTime(new Date(2000, 0, 1, 0, days * 24 * 60 - minutes), use24h);
+  if (days === 0) return "At the start of the day";
+  if (days === 1) return `The day before at ${at}`;
+  return `${days % 7 === 0 ? amountText(days * 24 * 60) : `${days} days`} before at ${at}`;
+}
+
+/** Reminders to pick from, in minutes. */
+export const TIMED_REMINDERS = [0, 5, 10, 15, 30, 60, 120, 24 * 60, 2 * 24 * 60, 7 * 24 * 60];
+/** The day before at 5 PM or 9 AM, 2 days or a week before at 9 AM. */
+export const ALL_DAY_REMINDERS = [420, 900, 2340, 10980];
+
 // --- repeating ---
+
+/** Which events of a series a change is for. */
+export type Scope = "one" | "following" | "all";
 
 export type Repeat = "none" | "daily" | "weekdays" | "weekly" | "monthly" | "yearly" | "custom";
 const BYDAY = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
@@ -312,6 +348,9 @@ const useVersion = () =>
     () => version,
   );
 
+/** The error Google Calendar gives when it can't be reached. */
+export const isOfflineError = (message: string) => message.toLowerCase().includes("can't reach google calendar");
+
 export type CalendarData = {
   calendars: Calendar[];
   settings: CalendarSettings;
@@ -341,11 +380,15 @@ export function useCalendarData(enabled: boolean) {
 
 const REFRESH_EVERY = 5 * 60_000;
 
-/** The events of calendars in [start, end), kept while the next ones load. */
+/**
+ * The events of calendars in [start, end): the ones saved on this computer
+ * at once, then Google's. offline is set while Google can't be reached.
+ */
 export function useEvents(calendarIds: string[], start: Date, end: Date) {
   const [events, setEvents] = useState<CalEvent[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [offline, setOffline] = useState(false);
   const [tick, setTick] = useState(0);
   const v = useVersion();
   const key = `${calendarIds.join(",")}|${start.getTime()}|${end.getTime()}`;
@@ -369,15 +412,45 @@ export function useEvents(calendarIds: string[], start: Date, end: Date) {
       return;
     }
     let cancelled = false;
+    let live = false;
     setLoading(true);
+    if (shown.current !== key) {
+      CalendarService.CachedEvents(calendarIds, start.getTime(), end.getTime())
+        .then((list) => {
+          if (cancelled || live || !list?.length) return;
+          setEvents(list);
+          shown.current = key;
+        })
+        .catch(() => {}); // Google's come anyway
+    }
     CalendarService.Events(calendarIds, start.getTime(), end.getTime())
       .then((list) => {
+        live = true;
         if (cancelled) return;
         setEvents(list ?? []);
         shown.current = key;
         setError(null);
+        setOffline(false);
       })
-      .catch((e) => !cancelled && setError(errorMessage(e)))
+      .catch((e) => {
+        live = true;
+        if (cancelled) return;
+        const message = errorMessage(e);
+        if (isOfflineError(message)) {
+          setOffline(true);
+          setError(null);
+          // What's saved, or nothing: the view shows this range either way.
+          if (shown.current !== key) {
+            setEvents([]);
+            shown.current = key;
+            CalendarService.CachedEvents(calendarIds, start.getTime(), end.getTime())
+              .then((list) => !cancelled && setEvents(list ?? []))
+              .catch(() => {});
+          }
+        } else {
+          setError(message);
+        }
+      })
       .finally(() => !cancelled && setLoading(false));
     return () => {
       cancelled = true;
@@ -386,5 +459,6 @@ export function useEvents(calendarIds: string[], start: Date, end: Date) {
   }, [key, v, tick]);
 
   // Events of another range aren't shown while this one loads.
-  return { events: shown.current === key ? events : [], loading, error };
+  const ready = shown.current === key;
+  return { events: ready ? events : [], loading, error, offline, ready };
 }

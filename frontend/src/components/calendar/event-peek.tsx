@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { Browser } from "@wailsio/runtime";
-import { CalendarDays, Check, Clock, ExternalLink, HelpCircle, Loader2, MapPin, Pencil, Repeat, Trash2, Users, Video, X } from "lucide-react";
+import { Bell, CalendarDays, Check, Clock, ExternalLink, HelpCircle, Loader2, MapPin, Pencil, Repeat, Trash2, Users, Video, X } from "lucide-react";
 import { titleOf } from "@/components/calendar/event-chip";
 import { IconButton } from "@/components/tip";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
-import { whenText } from "@/lib/calendar";
+import { reminderText, whenText } from "@/lib/calendar";
 import { cn } from "@/lib/utils";
 import type { CalEvent, Calendar } from "../../../bindings/uvromail/internal/mail/models";
 
@@ -151,6 +151,9 @@ export function EventPeek({ event, anchor, calendar, color, use24h, onClose, onE
             {e.organizer && guests.length === 0 && e.myResponse && <Row icon={Users}>Organized by {e.organizer}</Row>}
             {description && (
               <p className="max-h-60 overflow-y-auto text-sm wrap-break-word whitespace-pre-wrap">{description}</p>
+            )}
+            {(e.reminders ?? []).length > 0 && (
+              <Row icon={Bell}>{(e.reminders ?? []).map((m) => reminderText(m, e.allDay, use24h)).join(", ")}</Row>
             )}
             {calendar && (
               <Row icon={CalendarDays}>

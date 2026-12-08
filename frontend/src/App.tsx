@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
+import { Events } from "@wailsio/runtime";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Toaster } from "@/components/ui/sonner";
 import { CredentialsSetup, SignInScreen } from "@/components/setup-screens";
@@ -8,7 +9,7 @@ import { TitleBar } from "@/components/title-bar";
 import { AppDialogs, confirmDialog } from "@/components/app-dialogs";
 import { AppRail } from "@/components/app-rail";
 import { CalendarApp } from "@/components/calendar/calendar-app";
-import { setAppModule, useAppModule } from "@/lib/app-module";
+import { openCalendarEvent, setAppModule, useAppModule } from "@/lib/app-module";
 import { forgetContactPhotos } from "@/lib/contact-photos";
 import { overlayOpen } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
@@ -25,7 +26,7 @@ const HIDDEN = "pointer-events-none opacity-0";
 export default function App() {
   const [status, setStatus] = useState<Status | null>(null);
   const composing = useComposing();
-  const { closeToTray, autoAICheck, aiCheckNewSenders, contactPhotos, calendar } = usePrefs();
+  const { closeToTray, autoAICheck, aiCheckNewSenders, contactPhotos, calendar, calendarReminders, calendarVisibility } = usePrefs();
   const module = useAppModule();
   // Calendar loads the first time it's opened, then stays like Mail does.
   const [calendarOpened, setCalendarOpened] = useState(false);
@@ -53,6 +54,22 @@ export default function App() {
   useEffect(() => {
     CalendarService.SetCalendar(calendar).catch(() => {});
   }, [calendar]);
+
+  // Reminders come from Go, for the calendars shown here, whether Calendar
+  // is open or not; a clicked one opens its event.
+  useEffect(() => {
+    CalendarService.SetReminders(calendarReminders).catch(() => {});
+  }, [calendarReminders]);
+  useEffect(() => {
+    CalendarService.SetVisibility(calendarVisibility).catch(() => {});
+  }, [calendarVisibility]);
+  useEffect(
+    () =>
+      Events.On("calendar:open", (ev) => {
+        if (ev.data?.eventId) openCalendarEvent(ev.data);
+      }),
+    [],
+  );
 
   // Ctrl+1 and Ctrl+2 switch between Mail and Calendar, as in Outlook.
   useEffect(() => {

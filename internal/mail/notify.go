@@ -61,7 +61,6 @@ func (m *MailService) startNotifications(ctx context.Context, opts application.S
 			}
 			return
 		}
-		id, _ := r.Response.UserInfo["messageId"].(string)
 		if app := application.Get(); app != nil {
 			if w := app.Window.Current(); w != nil {
 				w.UnMinimise()
@@ -69,6 +68,14 @@ func (m *MailService) startNotifications(ctx context.Context, opts application.S
 				w.Focus()
 			}
 		}
+		// A calendar reminder opens its event.
+		if eventID, _ := r.Response.UserInfo["eventId"].(string); eventID != "" {
+			calendarID, _ := r.Response.UserInfo["calendarId"].(string)
+			start, _ := r.Response.UserInfo["start"].(string)
+			emit[CalendarOpen](EventCalendarOpen)(CalendarOpen{CalendarID: calendarID, EventID: eventID, Start: start})
+			return
+		}
+		id, _ := r.Response.UserInfo["messageId"].(string)
 		emit[string](EventNotificationOpen)(id)
 	})
 	m.notifier, m.stopNotifier = ns, ns.ServiceShutdown

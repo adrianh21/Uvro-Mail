@@ -1,14 +1,15 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { eventClasses, eventStyle, titleOf } from "@/components/calendar/event-chip";
+import { justDragged, useDayDrag } from "@/components/calendar/drag";
+import { eventClasses, eventKey, eventStyle, titleOf } from "@/components/calendar/event-chip";
 import { useNow } from "@/components/calendar/time-grid";
-import { eventColor, eventTimes, fmtTime, isAllDayRow, overlapsDay, sameDay } from "@/lib/calendar";
+import { dateKey, eventColor, eventTimes, fmtTime, isAllDayRow, overlapsDay, sameDay } from "@/lib/calendar";
 import { cn } from "@/lib/utils";
 import type { CalEvent, Calendar } from "../../../bindings/uvromail/internal/mail/models";
 
 const CHIP_PX = 22;
 
 /** The month as weeks of days, each with as many events as fit. */
-export function MonthView({ days, month, events, calendars, use24h, onEvent, onSlot, onDay }: {
+export function MonthView({ days, month, events, calendars, use24h, onEvent, onSlot, onMove, onDay }: {
   days: Date[];
   month: number;
   events: CalEvent[];
@@ -16,6 +17,8 @@ export function MonthView({ days, month, events, calendars, use24h, onEvent, onS
   use24h: boolean;
   onEvent: (e: CalEvent, el: HTMLElement) => void;
   onSlot: (start: Date, allDay: boolean) => void;
+  /** An event dragged to another day. */
+  onMove: (e: CalEvent, start: Date, end: Date) => void;
   /** "+3 more": open that day. */
   onDay: (d: Date) => void;
 }) {
@@ -23,6 +26,7 @@ export function MonthView({ days, month, events, calendars, use24h, onEvent, onS
   const weeks = days.length / 7;
   const grid = useRef<HTMLDivElement>(null);
   const [fit, setFit] = useState(3);
+  const { drag, begin } = useDayDrag(onMove);
 
   // As many events per day as the cells have room for.
   useLayoutEffect(() => {
@@ -55,12 +59,18 @@ export function MonthView({ days, month, events, calendars, use24h, onEvent, onS
           const shown = list.length > fit ? list.slice(0, fit - 1) : list;
           const more = list.length - shown.length;
           const today = sameDay(d, now);
+          const key = dateKey(d);
           return (
             <div
               key={d.getTime()}
-              className={cn("flex min-h-0 flex-col gap-px overflow-hidden border-b p-1", i % 7 !== 0 && "border-l")}
+              data-day={key}
+              className={cn(
+                "flex min-h-0 flex-col gap-px overflow-hidden border-b p-1",
+                i % 7 !== 0 && "border-l",
+                drag?.over === key && "bg-primary/10 ring-2 ring-primary/40 ring-inset",
+              )}
               onClick={(ev) => {
-                if (ev.target !== ev.currentTarget) return;
+                if (ev.target !== ev.currentTarget || justDragged()) return;
                 const start = new Date(d);
                 start.setHours(9);
                 onSlot(start, false);
@@ -85,9 +95,12 @@ export function MonthView({ days, month, events, calendars, use24h, onEvent, onS
                   <button
                     key={e.id}
                     type="button"
-                    onClick={(ev) => onEvent(e, ev.currentTarget)}
+                    data-event-key={eventKey(e)}
+                    onPointerDown={(ev) => begin(ev, e, d)}
+                    onClick={(ev) => !justDragged() && onEvent(e, ev.currentTarget)}
                     className={cn(
                       "flex h-5 shrink-0 items-center gap-1.5 truncate rounded px-1.5 text-left text-xs",
+                      drag && eventKey(drag.event) === eventKey(e) && "opacity-40",
                       band ? "font-medium" : "hover:bg-accent",
                       band && eventClasses(e),
                       !band && e.myResponse === "declined" && "line-through opacity-60",

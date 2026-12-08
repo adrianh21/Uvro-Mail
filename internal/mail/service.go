@@ -124,6 +124,9 @@ type MailService struct {
 	contactPhotos atomic.Bool   // show contact photos (a preference)
 	calendarOn    atomic.Bool   // the calendar is turned on (a preference)
 	photoPoke     chan struct{} // wakes the contact photos loop
+	// calendarLoop keeps the calendar's copy and reminders going while
+	// signed in (set by the CalendarService).
+	calendarLoop func(context.Context)
 }
 
 func NewService() *MailService { return &MailService{photoPoke: make(chan struct{}, 1)} }
@@ -329,7 +332,7 @@ func (m *MailService) connect(ctx context.Context, cfg *oauth2.Config, tok *oaut
 	m.syncCtx, m.stopSync, m.syncDone, m.trigger = loopCtx, cancel, done, trigger
 	m.mu.Unlock()
 
-	m.bg.Add(6)
+	m.bg.Add(7)
 	go func() {
 		defer m.bg.Done()
 		defer close(done)
@@ -340,6 +343,12 @@ func (m *MailService) connect(ctx context.Context, cfg *oauth2.Config, tok *oaut
 	go func() { defer m.bg.Done(); m.refreshAccountName(loopCtx) }()
 	go func() { defer m.bg.Done(); s.flagAttachments(loopCtx) }()
 	go func() { defer m.bg.Done(); m.runContactPhotos(loopCtx) }()
+	go func() {
+		defer m.bg.Done()
+		if m.calendarLoop != nil {
+			m.calendarLoop(loopCtx)
+		}
+	}()
 	return nil
 }
 

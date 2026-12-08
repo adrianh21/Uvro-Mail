@@ -16,6 +16,7 @@ declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
             "account:name": string;
+            "calendar:open": mail$0.CalendarOpen;
             "contact:photos": number;
             "mail:changed": number;
             "mail:new": mail$0.MessageSummary[] | null;

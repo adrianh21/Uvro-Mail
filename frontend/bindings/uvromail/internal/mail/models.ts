@@ -199,6 +199,13 @@ export interface CalEvent {
      * default, outOfOffice, focusTime, birthday…
      */
     "kind": string;
+
+    /**
+     * Reminders are the minutes before the start a popup reminds you: the
+     * calendar's default ones when ReminderDefault.
+     */
+    "reminders": number[] | null;
+    "reminderDefault": boolean;
 }
 
 /**
@@ -221,6 +228,21 @@ export interface Calendar {
      */
     "selected": boolean;
     "timeZone": string;
+
+    /**
+     * DefaultReminders are the minutes before an event its events remind
+     * you, unless they have their own.
+     */
+    "defaultReminders": number[] | null;
+}
+
+/**
+ * CalendarOpen is the event a clicked reminder is about.
+ */
+export interface CalendarOpen {
+    "calendarId": string;
+    "eventId": string;
+    "start": string;
 }
 
 /**
@@ -382,14 +404,20 @@ export interface EventInput {
 
     /**
      * Recurrence replaces the series' rules when not nil (empty: no longer
-     * repeats). Only for new events and whole series.
+     * repeats). Not for a single occurrence.
      */
     "recurrence": string[] | null;
 
     /**
-     * Series applies a change to an occurrence to the whole series.
+     * Reminders replaces the event's popup reminders when not nil.
      */
-    "series": boolean;
+    "reminders": ReminderInput | null;
+
+    /**
+     * Scope says which events of a series a change to an occurrence is for:
+     * ScopeOne (the default), ScopeFollowing or ScopeAll.
+     */
+    "scope": string;
 
     /**
      * Notify emails the guests about the change.
@@ -614,6 +642,20 @@ export interface MessageSummary {
 }
 
 /**
+ * MoveInput moves or resizes an event: only its times change.
+ */
+export interface MoveInput {
+    "calendarId": string;
+    "id": string;
+    "allDay": boolean;
+    "start": string;
+    "end": string;
+    "timeZone": string;
+    "scope": string;
+    "notify": boolean;
+}
+
+/**
  * QueuedSend identifies a message waiting to be sent.
  */
 export interface QueuedSend {
@@ -623,6 +665,21 @@ export interface QueuedSend {
      * Gmail draft holding a copy until it's sent
      */
     "draftId": string;
+}
+
+/**
+ * ReminderInput is how an event reminds you.
+ */
+export interface ReminderInput {
+    /**
+     * the calendar's default reminders
+     */
+    "default": boolean;
+
+    /**
+     * before the start, when not Default
+     */
+    "minutes": number[] | null;
 }
 
 /**

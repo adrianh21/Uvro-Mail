@@ -1,28 +1,34 @@
-import { useMemo, useRef, useState } from "react";
-import { CalendarDays, ChevronLeft, ChevronRight, Loader2, Plus, RefreshCw } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { CalendarDays, ChevronLeft, ChevronRight, CloudOff, Loader2, Plus, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { AgendaView } from "@/components/calendar/agenda-view";
-import { titleOf } from "@/components/calendar/event-chip";
+import { eventKey, titleOf } from "@/components/calendar/event-chip";
 import { type EventDraft, EventEditor } from "@/components/calendar/event-editor";
 import { EventPeek } from "@/components/calendar/event-peek";
 import { MiniMonth } from "@/components/calendar/mini-month";
 import { MonthView } from "@/components/calendar/month-view";
 import { TimeGrid } from "@/components/calendar/time-grid";
 import { confirmDialog } from "@/components/app-dialogs";
+import { CheckboxField } from "@/components/checkbox-field";
 import { ErrorBox } from "@/components/error-box";
-import { IconButton } from "@/components/tip";
+import { IconButton, Tip } from "@/components/tip";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { appActions } from "@/lib/app-module";
+import { appActions, useEventRequest } from "@/lib/app-module";
 import {
   addDays,
   CALENDAR_VIEWS,
   type CalendarView,
+  dateKey,
   eventColor,
   eventTimes,
+  localTimeZone,
+  parseDateKey,
   rangeTitle,
   refreshEvents,
+  type Scope,
   stepAnchor,
+  toRFC3339,
   useCalendarData,
   useEvents,
   VIEW_NAMES,
@@ -81,7 +87,23 @@ function ConnectCalendar() {
 }
 
 type Peek = { event: CalEvent; rect: DOMRect };
-type ScopeAsk = { title: string; action: string; resolve: (series: boolean | null) => void };
+type Change = { scope: Scope; notify: boolean };
+type ChangeAsk = {
+  title: string;
+  description?: string;
+  action: string;
+  /** The events of a series it can be for; none: no choice. */
+  scopes: Scope[];
+  /** Offer to email the guests. */
+  guests: boolean;
+  destructive?: boolean;
+  resolve: (c: Change | null) => void;
+};
+
+const ALL_SCOPES: Scope[] = ["one", "following", "all"];
+
+/** You organize it, and there are guests to tell about changes. */
+const hasGuests = (e: CalEvent) => !e.myResponse && (e.attendees ?? []).some((a) => !a.self && !a.resource);
 
 function CalendarMain({ active }: { active: boolean }) {
   const prefs = usePrefs();
@@ -89,8 +111,11 @@ function CalendarMain({ active }: { active: boolean }) {
   const [anchor, setAnchor] = useState(() => new Date());
   const [peek, setPeek] = useState<Peek | null>(null);
   const [draft, setDraft] = useState<EventDraft | null>(null);
-  const [scopeAsk, setScopeAsk] = useState<ScopeAsk | null>(null);
+  const [changeAsk, setChangeAsk] = useState<ChangeAsk | null>(null);
+  // Events dragged to new times, shown there until Google has them.
+  const [moved, setMoved] = useState<Map<string, CalEvent>>(() => new Map());
   const { data, error: dataError } = useCalendarData(true);
+  const mainRef = useRef<HTMLElement>(null);
 
   const settings = data?.settings;
   const weekStart = settings?.weekStart ?? 0;
@@ -100,23 +125,59 @@ function CalendarMain({ active }: { active: boolean }) {
   const visible = (c: Calendar) => prefs.calendarVisibility[c.id] ?? (c.selected || c.primary);
   const visibleIds = calendars.filter(visible).map((c) => c.id);
   const range = viewRange(view, anchor, weekStart);
-  const { events, loading, error } = useEvents(visibleIds, range.start, range.end);
+  const { events: loaded, loading, error, offline, ready } = useEvents(visibleIds, range.start, range.end);
+  const events = useMemo(
+    () => (moved.size ? loaded.map((e) => moved.get(eventKey(e)) ?? e) : loaded),
+    [loaded, moved],
+  );
+  // Google's events have the moves once they're loaded again.
+  useEffect(() => setMoved((m) => (m.size ? new Map() : m)), [loaded]);
   const defaultCalendar = calendars.find((c) => c.primary && c.canWrite) ?? calendars.find((c) => c.canWrite);
-  const lastPeekEl = useRef<HTMLElement | null>(null);
 
   const setView = (v: CalendarView) => setPrefs({ calendarView: v });
   const today = () => setAnchor(new Date());
   const step = (dir: 1 | -1) => setAnchor((a) => stepAnchor(view, a, dir));
 
-  function openEvent(e: CalEvent, el: HTMLElement) {
-    lastPeekEl.current = el;
-    setPeek({ event: e, rect: el.getBoundingClientRect() });
+  function openEvent(e: CalEvent, el: HTMLElement | null) {
+    let rect = el?.getBoundingClientRect();
+    if (!rect) {
+      // Not on screen: by the top of the view.
+      const m = mainRef.current?.getBoundingClientRect();
+      rect = new DOMRect((m?.left ?? 0) + (m?.width ?? 0) / 2 - 192, (m?.top ?? 0) + 56, 1, 1);
+    }
+    setPeek({ event: e, rect });
   }
 
-  /** "This event" (false) or "all events" (true); null if cancelled. Asked only for repeating events. */
-  function askScope(e: CalEvent, title: string, action: string): Promise<boolean | null> {
-    if (!e.recurringEventId) return Promise.resolve(false);
-    return new Promise((resolve) => setScopeAsk({ title, action, resolve }));
+  // A clicked reminder: go to its day and show it.
+  const [request, requestDone] = useEventRequest();
+  useEffect(() => {
+    if (!request) return;
+    const start = request.start.length === 10 ? parseDateKey(request.start) : new Date(request.start);
+    if (!Number.isNaN(start.getTime())) setAnchor(start);
+  }, [request]);
+  useEffect(() => {
+    if (!request || !active || !ready) return;
+    const start = request.start.length === 10 ? parseDateKey(request.start) : new Date(request.start);
+    if (start < range.start || start >= range.end) return; // not there yet
+    const e = events.find((x) => x.id === request.eventId && x.calendarId === request.calendarId);
+    if (e) {
+      requestDone();
+      // Once its chip is drawn.
+      requestAnimationFrame(() =>
+        openEvent(e, document.querySelector<HTMLElement>(`[data-event-key="${CSS.escape(eventKey(e))}"]`)),
+      );
+    } else if (!loading) {
+      requestDone();
+      CalendarService.Event(request.calendarId, request.eventId)
+        .then((ev) => openEvent(ev, null))
+        .catch(notifyError);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs as the events come in
+  }, [request, active, ready, loading, events]);
+
+  /** Asks which events a change is for and whether to tell the guests. */
+  function askChange(ask: Omit<ChangeAsk, "resolve">): Promise<Change | null> {
+    return new Promise((resolve) => setChangeAsk({ ...ask, resolve }));
   }
 
   function newEvent(start: Date, allDay: boolean) {
@@ -127,7 +188,7 @@ function CalendarMain({ active }: { active: boolean }) {
     setPeek(null);
     setDraft({
       event: null,
-      series: false,
+      scope: "one",
       calendarId: defaultCalendar.id,
       allDay,
       start,
@@ -145,11 +206,15 @@ function CalendarMain({ active }: { active: boolean }) {
   }
 
   async function editEvent(e: CalEvent) {
-    const series = await askScope(e, "Edit a repeating event", "Edit");
-    if (series === null) return;
+    let scope: Scope = "one";
+    if (e.recurringEventId) {
+      const c = await askChange({ title: "Edit a repeating event", action: "Edit", scopes: ALL_SCOPES, guests: false });
+      if (!c) return;
+      scope = c.scope;
+    }
     setPeek(null);
     let recurrence: string[] | null = e.recurrence ?? null;
-    if (series) {
+    if (scope !== "one") {
       try {
         recurrence = (await CalendarService.Event(e.calendarId, e.recurringEventId)).recurrence ?? null;
       } catch (err) {
@@ -160,7 +225,7 @@ function CalendarMain({ active }: { active: boolean }) {
     const { start, end } = eventTimes(e);
     setDraft({
       event: e,
-      series,
+      scope,
       calendarId: e.calendarId,
       allDay: e.allDay,
       start,
@@ -170,25 +235,32 @@ function CalendarMain({ active }: { active: boolean }) {
   }
 
   async function deleteEvent(e: CalEvent) {
-    let series = false;
+    const guests = hasGuests(e);
+    let change: Change | null;
     if (e.recurringEventId) {
-      const choice = await askScope(e, "Delete a repeating event", "Delete");
-      if (choice === null) return;
-      series = choice;
+      change = await askChange({
+        title: "Delete a repeating event",
+        action: "Delete",
+        scopes: ALL_SCOPES,
+        guests,
+        destructive: true,
+      });
     } else {
-      const guests = (e.attendees ?? []).some((a) => !a.self && !a.resource);
       const ok = await confirmDialog({
         title: `Delete “${titleOf(e)}”?`,
-        description: guests && !e.myResponse ? "The guests will be emailed that it's cancelled." : "It's removed from your calendar.",
+        description: guests ? "The guests will be emailed that it's cancelled." : "It's removed from your calendar.",
         confirmLabel: "Delete",
         destructive: true,
       });
-      if (!ok) return;
+      change = ok ? { scope: "one", notify: guests } : null;
     }
+    if (!change) return;
     setPeek(null);
     try {
-      await CalendarService.DeleteEvent(e.calendarId, e.id, series, !e.myResponse);
-      toast(series ? "Series deleted" : "Event deleted");
+      await CalendarService.DeleteEvent(e.calendarId, e.id, change.scope, change.notify);
+      toast(
+        { one: "Event deleted", following: "This and the following events deleted", all: "Series deleted" }[change.scope],
+      );
       refreshEvents();
     } catch (err) {
       notifyError(err);
@@ -196,14 +268,65 @@ function CalendarMain({ active }: { active: boolean }) {
   }
 
   async function respond(e: CalEvent, answer: string) {
-    const series = await askScope(e, "Answer a repeating event", "Answer");
-    if (series === null) return;
+    let series = false;
+    if (e.recurringEventId) {
+      const c = await askChange({ title: "Answer a repeating event", action: "Answer", scopes: ["one", "all"], guests: false });
+      if (!c) return;
+      series = c.scope === "all";
+    }
     try {
       const saved = await CalendarService.Respond(e.calendarId, e.id, answer, series);
       setPeek((p) => (p && p.event.id === e.id ? { ...p, event: saved } : p));
       refreshEvents();
     } catch (err) {
       notifyError(err);
+    }
+  }
+
+  /** An event dragged to new times (all-day ones: new days, end exclusive). */
+  async function moveEvent(e: CalEvent, start: Date, end: Date) {
+    const guests = hasGuests(e);
+    let change: Change = { scope: "one", notify: false };
+    if (e.recurringEventId || guests) {
+      // Same start: the end was dragged.
+      const resized = eventTimes(e).start.getTime() === start.getTime();
+      const c = await askChange({
+        title: resized
+          ? e.recurringEventId
+            ? "Change a repeating event"
+            : `Change when “${titleOf(e)}” ends?`
+          : e.recurringEventId
+            ? "Move a repeating event"
+            : `Move “${titleOf(e)}”?`,
+        action: resized ? "Change" : "Move",
+        scopes: e.recurringEventId ? ALL_SCOPES : [],
+        guests,
+      });
+      if (!c) return;
+      change = c;
+    }
+    const fmt = (d: Date) => (e.allDay ? dateKey(d) : toRFC3339(d));
+    const key = eventKey(e);
+    setMoved((m) => new Map(m).set(key, { ...e, start: fmt(start), end: fmt(end) }));
+    try {
+      await CalendarService.MoveEvent({
+        calendarId: e.calendarId,
+        id: e.id,
+        allDay: e.allDay,
+        start: fmt(start),
+        end: fmt(end),
+        timeZone: e.timeZone || localTimeZone(),
+        scope: change.scope,
+        notify: change.notify,
+      });
+      refreshEvents();
+    } catch (err) {
+      notifyError(err);
+      setMoved((m) => {
+        const next = new Map(m);
+        next.delete(key);
+        return next;
+      });
     }
   }
 
@@ -252,7 +375,7 @@ function CalendarMain({ active }: { active: boolean }) {
         {others.length > 0 && <CalendarList title="Other calendars" list={others} visible={visible} />}
       </aside>
 
-      <main className="flex min-w-0 flex-1 flex-col">
+      <main ref={mainRef} className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-12 shrink-0 items-center gap-1 border-b px-3">
           <Button variant="outline" size="sm" onClick={today} className="mr-1">
             Today
@@ -265,6 +388,13 @@ function CalendarMain({ active }: { active: boolean }) {
           </IconButton>
           <h1 className="ml-2 min-w-0 truncate text-base font-semibold">{rangeTitle(view, range.days)}</h1>
           {loading && <Loader2 className="ml-1 size-4 shrink-0 animate-spin text-muted-foreground" aria-label="Loading" />}
+          {offline && !loading && (
+            <Tip label="Google Calendar can't be reached. These are the events saved on this computer; changes wait until you're back online.">
+              <span className="ml-2 flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-xs text-muted-foreground">
+                <CloudOff className="size-3.5" /> Offline
+              </span>
+            </Tip>
+          )}
           <div className="ml-auto flex shrink-0 items-center gap-1">
             <div role="radiogroup" aria-label="View" className="flex rounded-lg border p-0.5">
               {CALENDAR_VIEWS.map((v) => (
@@ -298,6 +428,7 @@ function CalendarMain({ active }: { active: boolean }) {
             use24h={use24h}
             onEvent={openEvent}
             onSlot={newEvent}
+            onMove={moveEvent}
             onDay={(d) => {
               setAnchor(d);
               setView("day");
@@ -306,7 +437,15 @@ function CalendarMain({ active }: { active: boolean }) {
         ) : view === "agenda" ? (
           <AgendaView days={range.days} events={events} calendars={byId} use24h={use24h} loading={loading} onEvent={openEvent} />
         ) : (
-          <TimeGrid days={range.days} events={events} calendars={byId} use24h={use24h} onEvent={openEvent} onSlot={newEvent} />
+          <TimeGrid
+            days={range.days}
+            events={events}
+            calendars={byId}
+            use24h={use24h}
+            onEvent={openEvent}
+            onSlot={newEvent}
+            onMove={moveEvent}
+          />
         )}
       </main>
 
@@ -324,6 +463,7 @@ function CalendarMain({ active }: { active: boolean }) {
       <EventEditor
         draft={draft}
         calendars={calendars}
+        use24h={use24h}
         onClose={() => setDraft(null)}
         onSaved={(e) => {
           setDraft(null);
@@ -331,7 +471,7 @@ function CalendarMain({ active }: { active: boolean }) {
           refreshEvents();
         }}
       />
-      <ScopeDialog ask={scopeAsk} onDone={() => setScopeAsk(null)} />
+      <ChangeDialog ask={changeAsk} onDone={() => setChangeAsk(null)} />
     </div>
   );
 }
@@ -375,30 +515,72 @@ function CalendarList({ title, list, visible }: { title: string; list: Calendar[
   );
 }
 
-/** Asks whether a change is for this occurrence or the whole series. */
-function ScopeDialog({ ask, onDone }: { ask: ScopeAsk | null; onDone: () => void }) {
-  const answer = (series: boolean | null) => {
-    ask?.resolve(series);
+const SCOPE_NAMES: Record<Scope, string> = {
+  one: "This event",
+  following: "This and following events",
+  all: "All events",
+};
+
+/** Asks which events of a series a change is for, and whether to email the guests. */
+function ChangeDialog({ ask, onDone }: { ask: ChangeAsk | null; onDone: () => void }) {
+  const id = useId();
+  const [scope, setScope] = useState<Scope>("one");
+  const [notify, setNotify] = useState(true);
+  useEffect(() => {
+    if (!ask) return;
+    setScope("one");
+    setNotify(true);
+  }, [ask]);
+
+  const answer = (ok: boolean) => {
+    ask?.resolve(ok ? { scope: ask.scopes.length > 0 ? scope : "one", notify: !!ask.guests && notify } : null);
     onDone();
   };
+
   return (
-    <Dialog open={!!ask} onOpenChange={(o) => !o && answer(null)}>
+    <Dialog open={!!ask} onOpenChange={(o) => !o && answer(false)}>
       <DialogContent className="sm:max-w-sm">
         <DialogHeader>
           <DialogTitle>{ask?.title}</DialogTitle>
-          <DialogDescription>Only this one, or every event in the series?</DialogDescription>
+          <DialogDescription className={cn(!ask?.description && "sr-only")}>
+            {ask?.description ?? "Which events, and whether to tell the guests"}
+          </DialogDescription>
         </DialogHeader>
-        <DialogFooter className="gap-2 sm:justify-between">
-          <Button variant="outline" onClick={() => answer(null)}>
-            Cancel
-          </Button>
-          <div className="flex gap-2">
-            <Button variant="outline" onClick={() => answer(false)}>
-              {ask?.action} this event
+        <form
+          className="space-y-4"
+          onSubmit={(ev) => {
+            ev.preventDefault();
+            answer(true);
+          }}
+        >
+          {ask && ask.scopes.length > 0 && (
+            <fieldset className="space-y-2">
+              <legend className="sr-only">Which events</legend>
+              {ask.scopes.map((s) => (
+                <label key={s} htmlFor={`${id}-${s}`} className="flex cursor-pointer items-center gap-2.5 text-sm">
+                  <input
+                    id={`${id}-${s}`}
+                    type="radio"
+                    name={`${id}-scope`}
+                    className="size-4 accent-primary"
+                    checked={scope === s}
+                    onChange={() => setScope(s)}
+                  />
+                  {SCOPE_NAMES[s]}
+                </label>
+              ))}
+            </fieldset>
+          )}
+          {ask?.guests && <CheckboxField label="Email the guests about it" checked={notify} onChange={setNotify} />}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => answer(false)}>
+              Cancel
             </Button>
-            <Button onClick={() => answer(true)}>{ask?.action} all events</Button>
-          </div>
-        </DialogFooter>
+            <Button type="submit" variant={ask?.destructive ? "destructive" : "default"} autoFocus>
+              {ask?.action}
+            </Button>
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   );
