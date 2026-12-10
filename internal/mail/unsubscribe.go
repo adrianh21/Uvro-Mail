@@ -87,7 +87,7 @@ func angleBracketed(header string) []string {
 
 // listUnsubscribe fills in Unsubscribe for a body cached before the app
 // read it (once per message).
-func (m *MailService) listUnsubscribe(ctx context.Context, d *MessageDetail) {
+func (m *account) listUnsubscribe(ctx context.Context, d *MessageDetail) {
 	gm, err := m.client()
 	if err != nil {
 		return
@@ -104,7 +104,7 @@ func (m *MailService) listUnsubscribe(ctx context.Context, d *MessageDetail) {
 }
 
 // Unsubscribe leaves the mailing list a message came from.
-func (m *MailService) Unsubscribe(ctx context.Context, id string) (UnsubscribeResult, error) {
+func (m *account) Unsubscribe(ctx context.Context, id string) (UnsubscribeResult, error) {
 	if m.store == nil {
 		return UnsubscribeResult{}, errNotSignedIn
 	}
@@ -145,7 +145,7 @@ func (m *MailService) Unsubscribe(ctx context.Context, id string) (UnsubscribeRe
 }
 
 // looksLikeScam is whether the checks (or Claude) think a message is a scam.
-func (m *MailService) looksLikeScam(id string) bool {
+func (m *account) looksLikeScam(id string) bool {
 	if msgs, err := m.store.Summaries([]string{id}); err == nil && len(msgs) > 0 && msgs[0].Security == SeverityDanger {
 		return true
 	}

@@ -107,7 +107,7 @@ var (
 // --- key management ---
 
 // GetAIStatus reports whether an Anthropic API key is saved.
-func (m *MailService) GetAIStatus() AIStatus {
+func (m *account) GetAIStatus() AIStatus {
 	_, err := keyring.Get(keyringService, aiKeyringUser)
 	return AIStatus{Configured: err == nil, Model: currentAIModel().ID, Models: aiModels}
 }
@@ -125,7 +125,7 @@ func currentAIModel() AIModel {
 
 // SetAIModel chooses the Claude model AI features use. When a key is saved,
 // it's checked to have access to that model first.
-func (m *MailService) SetAIModel(ctx context.Context, id string) error {
+func (m *account) SetAIModel(ctx context.Context, id string) error {
 	model, ok := findAIModel(id)
 	if !ok {
 		return fmt.Errorf("unknown model %q", id)
@@ -144,7 +144,7 @@ func (m *MailService) SetAIModel(ctx context.Context, id string) error {
 }
 
 // SetAIKey checks an Anthropic API key against the API and saves it.
-func (m *MailService) SetAIKey(ctx context.Context, key string) error {
+func (m *account) SetAIKey(ctx context.Context, key string) error {
 	key = strings.TrimSpace(key)
 	if key == "" {
 		return errors.New("enter an API key")
@@ -157,7 +157,7 @@ func (m *MailService) SetAIKey(ctx context.Context, key string) error {
 }
 
 // ClearAIKey removes the saved key, turning AI features off.
-func (m *MailService) ClearAIKey() error {
+func (m *account) ClearAIKey() error {
 	err := keyring.Delete(keyringService, aiKeyringUser)
 	if errors.Is(err, keyring.ErrNotFound) {
 		return nil
@@ -169,7 +169,7 @@ func (m *MailService) ClearAIKey() error {
 // a call hang for many minutes with the spinner up and nobody waiting on it.
 const aiRequestTimeout = 2 * time.Minute
 
-func (m *MailService) aiClient(key string) anthropic.Client {
+func (m *account) aiClient(key string) anthropic.Client {
 	// Ignore ANTHROPIC_* env vars and CLI login profiles on this machine:
 	// only the key saved in Uvro Mail is used, against the official endpoint.
 	opts := append([]aopt.RequestOption{
@@ -180,7 +180,7 @@ func (m *MailService) aiClient(key string) anthropic.Client {
 	return anthropic.NewClient(opts...)
 }
 
-func (m *MailService) savedAIClient() (anthropic.Client, error) {
+func (m *account) savedAIClient() (anthropic.Client, error) {
 	key, err := keyring.Get(keyringService, aiKeyringUser)
 	if errors.Is(err, keyring.ErrNotFound) {
 		return anthropic.Client{}, errNoAIKey
@@ -196,7 +196,7 @@ func (m *MailService) savedAIClient() (anthropic.Client, error) {
 // askJSON sends one request with a JSON-schema constrained answer and
 // decodes it into out. Policy refusals are re-served by a fallback model
 // (server-side fallbacks); if that also declines, an error is returned.
-func (m *MailService) askJSON(ctx context.Context, effort anthropic.BetaOutputConfigEffort, system, prompt string, schema map[string]any, maxTokens int64, out any) error {
+func (m *account) askJSON(ctx context.Context, effort anthropic.BetaOutputConfigEffort, system, prompt string, schema map[string]any, maxTokens int64, out any) error {
 	c, err := m.savedAIClient()
 	if err != nil {
 		return err
@@ -280,7 +280,7 @@ func enum(values []string) map[string]any { return map[string]any{"type": "strin
 // --- summaries ---
 
 // Summarize returns a short AI summary of a message, cached after the first call.
-func (m *MailService) Summarize(ctx context.Context, id string, refresh bool) (Summary, error) {
+func (m *account) Summarize(ctx context.Context, id string, refresh bool) (Summary, error) {
 	if _, err := m.savedAIClient(); err != nil {
 		return Summary{}, err
 	}
@@ -322,7 +322,7 @@ func (m *MailService) Summarize(ctx context.Context, id string, refresh bool) (S
 // AIReplyDraft prepares a reply like ReplyDraft, with a body written by
 // Claude from the user's instructions. It is only a draft: the compose
 // window opens with it so the user can edit before sending.
-func (m *MailService) AIReplyDraft(ctx context.Context, id string, replyAll bool, instructions string) (Draft, error) {
+func (m *account) AIReplyDraft(ctx context.Context, id string, replyAll bool, instructions string) (Draft, error) {
 	if _, err := m.savedAIClient(); err != nil {
 		return Draft{}, err
 	}
@@ -369,7 +369,7 @@ func (m *MailService) AIReplyDraft(ctx context.Context, id string, replyAll bool
 
 // Triage sorts recent inbox messages into categories and suggests an action
 // for each. Results are cached per message, so only new mail is sent.
-func (m *MailService) Triage(ctx context.Context) ([]TriageItem, error) {
+func (m *account) Triage(ctx context.Context) ([]TriageItem, error) {
 	if m.store == nil {
 		return nil, errNotSignedIn
 	}
@@ -460,7 +460,7 @@ func (m *MailService) Triage(ctx context.Context) ([]TriageItem, error) {
 // AISearch answers a natural-language question about the mailbox: Claude
 // turns it into keyword searches over the local cache, then ranks the
 // candidates by relevance. Only subjects, senders and previews are sent.
-func (m *MailService) AISearch(ctx context.Context, question string) ([]SearchResult, error) {
+func (m *account) AISearch(ctx context.Context, question string) ([]SearchResult, error) {
 	if m.store == nil {
 		return nil, errNotSignedIn
 	}
@@ -540,7 +540,7 @@ func (m *MailService) AISearch(ctx context.Context, question string) ([]SearchRe
 
 // --- helpers ---
 
-func (m *MailService) cachedAI(kind, id string) (string, error) {
+func (m *account) cachedAI(kind, id string) (string, error) {
 	if m.store == nil {
 		return "", errNotSignedIn
 	}
@@ -548,7 +548,7 @@ func (m *MailService) cachedAI(kind, id string) (string, error) {
 	return got[id], err
 }
 
-func (m *MailService) cacheAI(kind, id string, v any) {
+func (m *account) cacheAI(kind, id string, v any) {
 	if m.store == nil {
 		return
 	}
@@ -633,7 +633,7 @@ var rewriteGoals = map[string]string{
 
 // ComposeAI writes or rewrites email text. The result only replaces text in
 // the editor; the user reviews it (and can undo) before anything is sent.
-func (m *MailService) ComposeAI(ctx context.Context, req ComposeAIRequest) (ComposeAIResult, error) {
+func (m *account) ComposeAI(ctx context.Context, req ComposeAIRequest) (ComposeAIResult, error) {
 	if _, err := m.savedAIClient(); err != nil {
 		return ComposeAIResult{}, err
 	}

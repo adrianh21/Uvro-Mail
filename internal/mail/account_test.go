@@ -16,24 +16,24 @@ func TestAccountName(t *testing.T) {
 	m, _ := newTestService(t, f)
 	ctx := context.Background()
 
-	name, err := m.AccountName(ctx)
+	name, err := m.accountName(ctx)
 	if err != nil || name != "Pat Doe" {
 		t.Fatalf("name = %q, %v", name, err)
 	}
 	// Cached: answered without Gmail until the next refresh.
 	f.sendAs[1].DisplayName = "Patricia Doe"
-	if name, _ := m.AccountName(ctx); name != "Pat Doe" {
+	if name, _ := m.accountName(ctx); name != "Pat Doe" {
 		t.Errorf("cached name = %q", name)
 	}
 	m.refreshAccountName(ctx)
-	if name, _ := m.AccountName(ctx); name != "Patricia Doe" {
+	if name, _ := m.accountName(ctx); name != "Patricia Doe" {
 		t.Errorf("refreshed name = %q", name)
 	}
 
 	// No display name in Gmail: the name on mail you sent.
 	f.sendAs = []*gmail.SendAs{{SendAsEmail: "me@example.com", IsPrimary: true}}
 	m.refreshAccountName(ctx)
-	if name, _ := m.AccountName(ctx); name != "" {
+	if name, _ := m.accountName(ctx); name != "" {
 		t.Errorf("name with nothing known = %q", name)
 	}
 	old := msg("s1", 1000, "old", "x", "SENT")
@@ -45,7 +45,7 @@ func TestAccountName(t *testing.T) {
 	other := msg("r1", 4000, "received", "Someone Else", "INBOX")
 	mustUpsert(t, m.store, old, bare, newer, other)
 	m.refreshAccountName(ctx)
-	if name, _ := m.AccountName(ctx); name != "Pat Doe" {
+	if name, _ := m.accountName(ctx); name != "Pat Doe" {
 		t.Errorf("name from sent mail = %q", name)
 	}
 }

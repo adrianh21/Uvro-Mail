@@ -86,6 +86,8 @@ import { notifyError } from "@/lib/notify";
 import { getPrefs, setPrefs, usePrefs } from "@/lib/prefs";
 import { setMembers, threadOf } from "@/lib/threads";
 import { clearReplyDock, setReplyDock } from "@/lib/reply-dock";
+import { accountLabel, accountOf, useAccounts } from "@/lib/accounts";
+import { AccountDot } from "@/components/account-dot";
 import { MailService } from "../../bindings/uvromail/internal/mail";
 import type { Label, MessageDetail, MessageSummary } from "../../bindings/uvromail/internal/mail/models";
 
@@ -154,6 +156,7 @@ const isDraftMessage = (m: MessageSummary) => has(m, "DRAFT") && !has(m, "SENT")
 
 /** Stands in for a message that isn't in the local copy. */
 const stub = (id: string): MessageSummary => ({
+  account: accountOf(id),
   id,
   threadId: "",
   fromName: "",
@@ -189,6 +192,7 @@ export function MessageView({ id, openIds, userLabels, actions, handle, onBack }
   onBack?: () => void;
 }) {
   const [thread] = useState(() => threadOf(id));
+  const several = useAccounts().length > 1;
   const [items, setItems] = useState<MessageSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0); // bumped by Retry
@@ -604,6 +608,12 @@ export function MessageView({ id, openIds, userLabels, actions, handle, onBack }
                 </span>
               )}
             </h1>
+            {several && (
+              <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <AccountDot account={accountOf(id)} className="size-2" />
+                {accountLabel(accountOf(id))}
+              </p>
+            )}
             {(applied.length > 0 || muted) && (
               <div className="flex flex-wrap items-center gap-1">
                 {muted && (

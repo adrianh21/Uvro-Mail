@@ -9,7 +9,7 @@ import (
 	"google.golang.org/api/gmail/v1"
 )
 
-func labelByID(t *testing.T, m *MailService, id string) *Label {
+func labelByID(t *testing.T, m *account, id string) *Label {
 	t.Helper()
 	labels, err := m.ListLabels()
 	if err != nil {

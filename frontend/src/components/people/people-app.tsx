@@ -46,6 +46,8 @@ import {
 import { setPrefs, usePrefs } from "@/lib/prefs";
 import { useShortcuts } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
+import { accountLabel, useAccounts } from "@/lib/accounts";
+import { AccountDot } from "@/components/account-dot";
 import { PeopleService } from "../../../bindings/uvromail/internal/mail";
 import type { CalEvent, Person, PersonActivity } from "../../../bindings/uvromail/internal/mail/models";
 
@@ -379,6 +381,7 @@ function PersonDetail({ person: p, onEdit, onDelete }: { person: Person; onEdit:
   const first = p.emails?.[0]?.value ?? "";
   const role = [p.jobTitle, p.company].filter(Boolean).join(" · ");
   const write = (email: string) => appActions.writeTo({ name: p.name, email });
+  const several = useAccounts().length > 1;
   return (
     <div className="mx-auto max-w-2xl space-y-6 p-6">
       <div className="flex items-center gap-4">
@@ -387,6 +390,12 @@ function PersonDetail({ person: p, onEdit, onDelete }: { person: Person; onEdit:
           <h2 className="truncate text-xl font-semibold">{name}</h2>
           {role && <p className="truncate text-sm text-muted-foreground">{role}</p>}
           {p.other && <p className="text-xs text-muted-foreground">You've emailed them. They aren't in your contacts.</p>}
+          {several && (
+            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <AccountDot account={p.account} className="size-2" />
+              {p.other ? "Emailed from" : "In the contacts of"} {accountLabel(p.account)}
+            </p>
+          )}
         </div>
       </div>
       <div className="flex flex-wrap gap-2">

@@ -82,7 +82,15 @@ func loadOAuthConfig(extra ...string) (*oauth2.Config, error) {
 
 // runLoopbackFlow performs the OAuth "installed app" flow: PKCE + a one-shot
 // HTTP server on 127.0.0.1 that receives the authorization code.
-func runLoopbackFlow(ctx context.Context, cfg *oauth2.Config, openBrowser func(string) error) (*oauth2.Token, error) {
+// signInFor says whose sign-in it is: hint preselects that address in
+// Google's sign-in, choose shows the account chooser (adding an account
+// while the browser is signed in to another).
+type signInFor struct {
+	hint   string
+	choose bool
+}
+
+func runLoopbackFlow(ctx context.Context, cfg *oauth2.Config, who signInFor, openBrowser func(string) error) (*oauth2.Token, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("start loopback listener: %w", err)
@@ -97,11 +105,19 @@ func runLoopbackFlow(ctx context.Context, cfg *oauth2.Config, openBrowser func(s
 		return nil, err
 	}
 	verifier := oauth2.GenerateVerifier()
-	authURL := c.AuthCodeURL(state,
+	prompt := "consent"
+	if who.choose {
+		prompt = "select_account consent"
+	}
+	opts := []oauth2.AuthCodeOption{
 		oauth2.AccessTypeOffline,
 		oauth2.S256ChallengeOption(verifier),
-		oauth2.SetAuthURLParam("prompt", "consent"),
-	)
+		oauth2.SetAuthURLParam("prompt", prompt),
+	}
+	if who.hint != "" {
+		opts = append(opts, oauth2.SetAuthURLParam("login_hint", who.hint))
+	}
+	authURL := c.AuthCodeURL(state, opts...)
 
 	type result struct {
 		code string
@@ -178,8 +194,17 @@ func randomString(n int) (string, error) {
 
 // --- Token storage (Windows Credential Manager / macOS Keychain / Secret Service) ---
 
-func loadToken() (*oauth2.Token, error) {
-	s, err := keyring.Get(keyringService, keyringUser)
+// Each account's sign-in is kept under its own name; the first account's is
+// the one from before there were several.
+func tokenName(key string) string {
+	if key == firstAccountKey {
+		return keyringUser
+	}
+	return keyringUser + ":" + key
+}
+
+func loadToken(key string) (*oauth2.Token, error) {
+	s, err := keyring.Get(keyringService, tokenName(key))
 	if err != nil {
 		return nil, err
 	}
@@ -190,16 +215,16 @@ func loadToken() (*oauth2.Token, error) {
 	return &tok, nil
 }
 
-func saveToken(tok *oauth2.Token) error {
+func saveToken(key string, tok *oauth2.Token) error {
 	b, err := json.Marshal(tok)
 	if err != nil {
 		return err
 	}
-	return keyring.Set(keyringService, keyringUser, string(b))
+	return keyring.Set(keyringService, tokenName(key), string(b))
 }
 
-func deleteToken() error {
-	err := keyring.Delete(keyringService, keyringUser)
+func deleteToken(key string) error {
+	err := keyring.Delete(keyringService, tokenName(key))
 	if errors.Is(err, keyring.ErrNotFound) {
 		return nil
 	}
@@ -209,17 +234,19 @@ func deleteToken() error {
 // persistingSource writes refreshed tokens back to the keyring so the newest
 // access token survives restarts.
 type persistingSource struct {
+	key  string // the account
 	base oauth2.TokenSource
 	mu   sync.Mutex
 	last string
 }
 
-func newPersistingSource(cfg *oauth2.Config, tok *oauth2.Token) oauth2.TokenSource {
+func newPersistingSource(key string, cfg *oauth2.Config, tok *oauth2.Token) oauth2.TokenSource {
 	// Give the refresh request a deadline of its own. It isn't tied to the
 	// caller's context, so without one a network path that blackholes packets
 	// would leave every Gmail call waiting for ever.
 	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, &http.Client{Timeout: 30 * time.Second})
 	return &persistingSource{
+		key:  key,
 		base: cfg.TokenSource(ctx, tok),
 		last: tok.AccessToken,
 	}
@@ -234,7 +261,7 @@ func (p *persistingSource) Token() (*oauth2.Token, error) {
 	defer p.mu.Unlock()
 	if tok.AccessToken != p.last {
 		p.last = tok.AccessToken
-		_ = saveToken(tok) // best effort; the refresh token is what matters
+		_ = saveToken(p.key, tok) // best effort; the refresh token is what matters
 	}
 	return tok, nil
 }

@@ -103,7 +103,7 @@ function load(): Prefs {
     undoSeconds: UNDO_CHOICES.includes(raw.undoSeconds as number) ? raw.undoSeconds! : DEFAULTS.undoSeconds,
     signature: typeof raw.signature === "string" ? raw.signature : "",
     imageSenders: strings(raw.imageSenders),
-    collapsedLabels: strings(raw.collapsedLabels),
+    collapsedLabels: strings(raw.collapsedLabels).map(firstAccount),
     templates: templates(raw.templates),
     nudges: bool(raw.nudges, DEFAULTS.nudges),
     readingPane: READING_PANES.includes(raw.readingPane as ReadingPane) ? raw.readingPane! : DEFAULTS.readingPane,
@@ -127,7 +127,17 @@ function applyAccent(a: Accent) {
 
 function visibility(v: unknown): Record<string, boolean> {
   if (!v || typeof v !== "object" || Array.isArray(v)) return {};
-  return Object.fromEntries(Object.entries(v).filter(([, on]) => typeof on === "boolean"));
+  return Object.fromEntries(
+    Object.entries(v)
+      .filter(([, on]) => typeof on === "boolean")
+      .map(([id, on]) => [firstAccount(id), on]),
+  );
+}
+
+/** Saved before there were several accounts, an ID or label path was the
+ * first account's; now they say whose they are ("1:…"). */
+function firstAccount(id: string): string {
+  return /^\d+:/.test(id) ? id : `1:${id}`;
 }
 
 function templates(v: unknown): Template[] {

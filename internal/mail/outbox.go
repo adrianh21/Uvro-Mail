@@ -53,7 +53,7 @@ type outboxItem struct {
 // QueueSend checks a message, makes sure Gmail has a draft copy, and sends it
 // after delaySeconds unless CancelSend is called first. The draft means the
 // message is never lost, whatever happens before it's sent.
-func (m *MailService) QueueSend(ctx context.Context, d Draft, delaySeconds int) (QueuedSend, error) {
+func (m *account) QueueSend(ctx context.Context, d Draft, delaySeconds int) (QueuedSend, error) {
 	_, from, err := m.clientAndEmail()
 	if err != nil {
 		return QueuedSend{}, err
@@ -86,7 +86,7 @@ func (m *MailService) QueueSend(ctx context.Context, d Draft, delaySeconds int) 
 
 // CancelSend stops a queued message. It fails if the message is already on
 // its way. The draft stays in Gmail.
-func (m *MailService) CancelSend(id string) error {
+func (m *account) CancelSend(id string) error {
 	o := &m.outbox
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -100,13 +100,13 @@ func (m *MailService) CancelSend(id string) error {
 }
 
 // SendQueuedNow skips the rest of a message's undo window.
-func (m *MailService) SendQueuedNow(id string) {
+func (m *account) SendQueuedNow(id string) {
 	go m.sendQueued(id)
 }
 
 // sendQueued sends a waiting message. Whoever removes it from the waiting set
 // owns it, so it can't be sent twice or both sent and cancelled.
-func (m *MailService) sendQueued(id string) {
+func (m *account) sendQueued(id string) {
 	o := &m.outbox
 	o.mu.Lock()
 	it, ok := o.waiting[id]
@@ -136,13 +136,14 @@ func (m *MailService) sendQueued(id string) {
 		if err != nil {
 			res.Error = err.Error()
 		}
+		res.ID = m.q(id)
 		emit[SendResult](EventSendDone)(res)
 	}
 	close(done)
 }
 
 // flushOutbox sends everything still waiting and waits for it to finish.
-func (m *MailService) flushOutbox() error {
+func (m *account) flushOutbox() error {
 	o := &m.outbox
 	o.mu.Lock()
 	failedBefore := o.failed

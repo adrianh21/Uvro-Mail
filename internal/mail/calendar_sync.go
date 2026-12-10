@@ -28,7 +28,7 @@ const (
 )
 
 // run keeps the calendar's copy fresh and shows reminders until ctx ends.
-func (c *CalendarService) run(ctx context.Context) {
+func (c *calAccount) run(ctx context.Context) {
 	syncTick := time.NewTicker(calendarSyncEvery)
 	defer syncTick.Stop()
 	remindTick := time.NewTicker(reminderCheck)
@@ -49,7 +49,7 @@ func (c *CalendarService) run(ctx context.Context) {
 }
 
 // syncCalendar saves the shown calendars' events of the weeks around today.
-func (c *CalendarService) syncCalendar(ctx context.Context) {
+func (c *calAccount) syncCalendar(ctx context.Context) {
 	if !c.m.calendarOn.Load() || c.m.store == nil {
 		return
 	}
@@ -73,7 +73,7 @@ func startOfLocalDay(t time.Time) time.Time {
 
 // shownCalendars are the calendars the app shows: as set in the app, else
 // as in Google Calendar.
-func (c *CalendarService) shownCalendars(ctx context.Context) ([]string, error) {
+func (c *calAccount) shownCalendars(ctx context.Context) ([]string, error) {
 	list, err := c.Calendars(ctx)
 	if err != nil {
 		return nil, err
@@ -96,7 +96,7 @@ func (c *CalendarService) shownCalendars(ctx context.Context) ([]string, error) 
 
 // savedShownCalendars is shownCalendars from the copy on this computer, for
 // the reminders, which must not wait for Google.
-func (c *CalendarService) savedShownCalendars() []string {
+func (c *calAccount) savedShownCalendars() []string {
 	var list []Calendar
 	if c.m.store == nil || !c.m.store.loadJSON(metaCalendars, &list) {
 		return nil
@@ -123,7 +123,7 @@ type reminder struct {
 
 // dueReminders are the reminders of events due at now: those whose time
 // came in the last reminderGrace, not shown yet.
-func (c *CalendarService) dueReminders(now time.Time) []reminder {
+func (c *calAccount) dueReminders(now time.Time) []reminder {
 	ids := c.savedShownCalendars()
 	if len(ids) == 0 {
 		return nil
@@ -173,7 +173,7 @@ func (c *CalendarService) dueReminders(now time.Time) []reminder {
 }
 
 // remind shows the reminders due at now.
-func (c *CalendarService) remind(now time.Time) {
+func (c *calAccount) remind(now time.Time) {
 	if !c.m.calendarOn.Load() || !c.reminders.Load() || c.m.notifier == nil || c.m.store == nil {
 		return
 	}
@@ -182,10 +182,10 @@ func (c *CalendarService) remind(now time.Time) {
 	for _, r := range c.dueReminders(now) {
 		e := r.event
 		err := c.m.notifier.SendNotification(notifications.NotificationOptions{
-			ID:    "event-" + e.CalendarID + "-" + e.ID,
+			ID:    "event-" + c.m.q(e.CalendarID) + "-" + e.ID,
 			Title: notificationText(e.Title, "(No title)"),
 			Body:  notificationText(reminderText(r, now, settings.Use24h), ""),
-			Data:  map[string]interface{}{"calendarId": e.CalendarID, "eventId": e.ID, "start": e.Start},
+			Data:  map[string]interface{}{"calendarId": c.m.q(e.CalendarID), "eventId": c.m.q(e.ID), "start": e.Start},
 		})
 		if err != nil {
 			log.Printf("calendar: reminder: %v", err)

@@ -28,7 +28,7 @@ func alertFromLevel(level string) string {
 }
 
 // setAlert stores a message's list alert and reports whether it changed.
-func (m *MailService) setAlert(id, alert string) bool {
+func (m *account) setAlert(id, alert string) bool {
 	if m.store == nil {
 		return false
 	}
@@ -45,7 +45,7 @@ func (m *MailService) setAlert(id, alert string) bool {
 
 // noteLocalAlert records the local checks' level, unless Claude has
 // already given a verdict (which is better informed).
-func (m *MailService) noteLocalAlert(id, level string) {
+func (m *account) noteLocalAlert(id, level string) {
 	if ai, err := m.CachedSecurityAI(id); err != nil || ai != nil {
 		return
 	}
@@ -57,7 +57,7 @@ func (m *MailService) noteLocalAlert(id, level string) {
 // SetAutoSecurityAI turns on or off asking Claude about new mail the local
 // checks find suspicious, and with newSenders, all new mail from people you
 // haven't had mail from. It's off until the app says otherwise.
-func (m *MailService) SetAutoSecurityAI(on, newSenders bool) {
+func (m *account) SetAutoSecurityAI(on, newSenders bool) {
 	m.autoSecurityAI.Store(on)
 	m.aiNewSenders.Store(on && newSenders)
 }
@@ -66,7 +66,7 @@ func (m *MailService) SetAutoSecurityAI(on, newSenders bool) {
 // list can flag it before it's opened. With automatic AI checks on, Claude
 // also reviews whatever the local checks found suspicious. Scans run one at
 // a time; failures are only logged.
-func (m *MailService) scanNewMail(ctx context.Context, msgs []MessageSummary) {
+func (m *account) scanNewMail(ctx context.Context, msgs []MessageSummary) {
 	m.scanMu.Lock()
 	defer m.scanMu.Unlock()
 	if len(msgs) > maxScan {

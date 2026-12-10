@@ -20,6 +20,8 @@ import {
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useAccounts } from "@/lib/accounts";
 import { ItemButton } from "@/components/ui/item-button";
 import { Chip } from "@/components/chip";
 import { ErrorBox } from "@/components/error-box";
@@ -80,6 +82,7 @@ export type ComposeHandle = {
 };
 
 export const EMPTY_DRAFT: EditDraft = {
+  account: "", // the first account
   draftId: "",
   to: "",
   cc: "",
@@ -155,6 +158,8 @@ export function ComposeWindow({ mode, draft, anchor, onClose, onQueued, aiReady,
   const [wasScheduled, setWasScheduled] = useState(0);
   const [poppedOut, setPoppedOut] = useState(false);
   const prefs = usePrefs();
+  // With several accounts, a From picker; changing it moves the draft there.
+  const senders = useAccounts().filter((a) => a.signedIn);
   const initialText = useRef(""); // body text before any edits (e.g. a signature)
   const open = draft !== null;
 
@@ -321,7 +326,7 @@ export function ComposeWindow({ mode, draft, anchor, onClose, onQueued, aiReady,
     timer.current = setTimeout(() => save().catch(() => {}), AUTOSAVE_DELAY_MS);
   }
 
-  function setField(field: RecipientField | "subject", value: string) {
+  function setField(field: RecipientField | "subject" | "account", value: string) {
     dRef.current = { ...dRef.current, [field]: value }; // sending may follow before the next render
     setD((prev) => ({ ...prev, [field]: value }));
     changed();
@@ -686,6 +691,22 @@ export function ComposeWindow({ mode, draft, anchor, onClose, onQueued, aiReady,
       {/* Kept mounted while minimized, so nothing typed is lost. */}
       <div className={cn("flex min-h-0 flex-1 flex-col gap-3 p-4", minimized && "hidden")}>
         <div className="space-y-2">
+          {senders.length > 1 && (
+            <Field label="From">
+              <Select value={d.account || senders[0].key} onValueChange={(v) => setField("account", v)}>
+                <SelectTrigger aria-label="From" className="w-full min-w-0">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {senders.map((a) => (
+                    <SelectItem key={a.key} value={a.key}>
+                      {a.name ? `${a.name} <${a.email}>` : a.email}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
           <Field label="To">
             <RecipientInput key={`to-${session}`} inputRef={toRef} {...recipientProps("to")} />
             {!showCcBcc && (

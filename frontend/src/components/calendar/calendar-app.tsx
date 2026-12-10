@@ -39,6 +39,7 @@ import { notifyError } from "@/lib/notify";
 import { setPrefs, usePrefs } from "@/lib/prefs";
 import { useShortcuts } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
+import { useAccounts } from "@/lib/accounts";
 import { CalendarService } from "../../../bindings/uvromail/internal/mail";
 import type { CalEvent, Calendar } from "../../../bindings/uvromail/internal/mail/models";
 
@@ -118,6 +119,8 @@ const hasGuests = (e: CalEvent) => !e.myResponse && (e.attendees ?? []).some((a)
 
 function CalendarMain({ active }: { active: boolean }) {
   const prefs = usePrefs();
+  // With several accounts, each one's calendars are listed under it.
+  const signedIn = useAccounts().filter((a) => a.signedIn);
   const view = prefs.calendarView;
   const [anchor, setAnchor] = useState(() => new Date());
   const [peek, setPeek] = useState<Peek | null>(null);
@@ -382,7 +385,15 @@ function CalendarMain({ active }: { active: boolean }) {
           <Plus /> New event
         </Button>
         <MiniMonth anchor={anchor} weekStart={weekStart} shown={range.days} onPick={setAnchor} />
-        <CalendarList title="My calendars" list={mine} visible={visible} />
+        {signedIn.length > 1 ? (
+          // Each account's own calendars under its address.
+          signedIn.map((a) => {
+            const list = mine.filter((c) => c.account === a.key);
+            return list.length > 0 && <CalendarList key={a.key} title={a.email} list={list} visible={visible} />;
+          })
+        ) : (
+          <CalendarList title="My calendars" list={mine} visible={visible} />
+        )}
         {others.length > 0 && <CalendarList title="Other calendars" list={others} visible={visible} />}
       </aside>
 

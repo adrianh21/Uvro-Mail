@@ -21,7 +21,7 @@ const (
 var noReplyRE = regexp.MustCompile(`(?i)^(no-?reply|do-?not-?reply|notifications?|mailer-daemon|bounce)`)
 
 // ListNudges returns sent messages that may need a follow-up, newest first.
-func (m *MailService) ListNudges() ([]MessageSummary, error) {
+func (m *account) ListNudges() ([]MessageSummary, error) {
 	if m.store == nil {
 		return nil, errNotSignedIn
 	}
@@ -32,7 +32,7 @@ func (m *MailService) ListNudges() ([]MessageSummary, error) {
 }
 
 // DismissNudge stops suggesting a follow-up for a sent message.
-func (m *MailService) DismissNudge(id string) error {
+func (m *account) DismissNudge(id string) error {
 	if m.store == nil {
 		return errNotSignedIn
 	}

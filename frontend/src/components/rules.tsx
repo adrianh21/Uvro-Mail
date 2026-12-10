@@ -19,7 +19,8 @@ import { Label as FieldLabel } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { errorMessage } from "@/lib/format";
 import { notifyError } from "@/lib/notify";
-import { signInAgain } from "@/lib/reauth";
+import { accountInError, signInAgain } from "@/lib/reauth";
+import { accountLabel, useAccounts } from "@/lib/accounts";
 import { MailService } from "../../bindings/uvromail/internal/mail";
 import type { Label, Rule } from "../../bindings/uvromail/internal/mail/models";
 
@@ -29,13 +30,13 @@ const NO_LABEL = "-";
 const needsAccess = (e: unknown) => errorMessage(e).includes("manage your Gmail filters");
 
 /** Runs a rules call, asking to sign in again if the permission is missing. */
-export async function withRulesAccess<T>(email: string, run: () => Promise<T>): Promise<T | undefined> {
+export async function withRulesAccess<T>(account: string, run: () => Promise<T>): Promise<T | undefined> {
   try {
     return await run();
   } catch (e) {
     if (!needsAccess(e)) throw e;
     const again = await signInAgain(
-      email,
+      accountInError(e, account),
       "Allow Uvro Mail to manage filters?",
       "Rules are Gmail filters, so they work on the web and your phone too. Your current sign-in doesn't include permission to manage them.",
     );
@@ -44,15 +45,16 @@ export async function withRulesAccess<T>(email: string, run: () => Promise<T>): 
 }
 
 /** Makes a Gmail filter for mail from one sender (or everyone at a domain). */
-export function RuleDialog({ from, email, userLabels, onClose }: {
+export function RuleDialog({ from, account, userLabels, onClose }: {
   /** The sender's address; null when closed. */
   from: string | null;
-  /** The signed-in account. */
-  email: string;
+  /** The account the rule is for: the message's. */
+  account: string;
   userLabels: Label[];
   onClose: () => void;
 }) {
   const open = from !== null;
+  const labels = userLabels.filter((l) => l.account === account);
   const [address, setAddress] = useState("");
   const [archive, setArchive] = useState(false);
   const [markRead, setMarkRead] = useState(false);
@@ -87,6 +89,7 @@ export function RuleDialog({ from, email, userLabels, onClose }: {
     setSaving(true);
     setError(null);
     const rule: Rule = {
+      account,
       id: "",
       from: address.trim(),
       query: "",
@@ -99,7 +102,7 @@ export function RuleDialog({ from, email, userLabels, onClose }: {
       forward: "",
     };
     try {
-      const done = await withRulesAccess(email, () => MailService.CreateRule(rule, existing).then(() => true));
+      const done = await withRulesAccess(account, () => MailService.CreateRule(rule, existing).then(() => true));
       if (!done) {
         setSaving(false);
         return;
@@ -160,7 +163,7 @@ export function RuleDialog({ from, email, userLabels, onClose }: {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value={NO_LABEL}>No label</SelectItem>
-                  {userLabels.map((l) => (
+                  {labels.map((l) => (
                     <SelectItem key={l.id} value={l.id}>
                       <LabelDot label={l} /> {l.name}
                     </SelectItem>
@@ -212,11 +215,13 @@ export function describeRule(r: Rule, labels: Label[]) {
 }
 
 /** Settings: your Gmail filters, with a way to delete them. */
-export function RulesSection({ email, open }: { email: string; open: boolean }) {
+export function RulesSection({ open }: { open: boolean }) {
   const [rules, setRules] = useState<Rule[] | null>(null);
   const [labels, setLabels] = useState<Label[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [needsSignIn, setNeedsSignIn] = useState(false);
+  // The account whose sign-in can't manage filters, "" when none.
+  const [needsSignIn, setNeedsSignIn] = useState<string | null>(null);
+  const several = useAccounts().length > 1;
 
   async function load() {
     setError(null);
@@ -224,9 +229,9 @@ export function RulesSection({ email, open }: { email: string; open: boolean }) 
       const [r, l] = await Promise.all([MailService.ListRules(), MailService.ListLabels()]);
       setRules(r ?? []);
       setLabels(l ?? []);
-      setNeedsSignIn(false);
+      setNeedsSignIn(null);
     } catch (e) {
-      if (needsAccess(e)) setNeedsSignIn(true);
+      if (needsAccess(e)) setNeedsSignIn(accountInError(e));
       else setError(errorMessage(e));
     }
   }
@@ -245,17 +250,18 @@ export function RulesSection({ email, open }: { email: string; open: boolean }) 
     }
   }
 
-  if (needsSignIn) {
+  if (needsSignIn !== null) {
     return (
       <div className="space-y-2">
         <p className="text-xs text-muted-foreground">
-          Rules are your Gmail filters. Showing them needs permission your current sign-in doesn't include.
+          Rules are your Gmail filters. Showing them needs permission{" "}
+          {needsSignIn && several ? `your sign-in to ${accountLabel(needsSignIn)}` : "your current sign-in"} doesn't include.
         </p>
         <Button
           variant="outline"
           size="sm"
           onClick={async () => {
-            if (await signInAgain(email, "Allow Uvro Mail to manage filters?", "Rules are Gmail filters.")) void load();
+            if (await signInAgain(needsSignIn, "Allow Uvro Mail to manage filters?", "Rules are Gmail filters.")) void load();
           }}
         >
           Sign in again
@@ -288,7 +294,10 @@ export function RulesSection({ email, open }: { email: string; open: boolean }) 
           <li key={r.id} className="flex items-center gap-2 py-1.5 pr-1 pl-3">
             <span className="min-w-0 flex-1">
               <span className="block truncate">{[r.from && `From ${r.from}`, r.query].filter(Boolean).join(" · ")}</span>
-              <span className="block truncate text-xs text-muted-foreground">{describeRule(r, labels)}</span>
+              <span className="block truncate text-xs text-muted-foreground">
+                {several && `${accountLabel(r.account)} · `}
+                {describeRule(r, labels)}
+              </span>
             </span>
             <IconButton label={`Delete the rule for ${r.from || r.query}`} tip="Delete rule" onClick={() => void remove(r)}>
               <Trash2 />

@@ -56,19 +56,19 @@ func init() {
 	application.RegisterEvent[int64](EventPeopleChanged)
 }
 
-// PeopleService is the People part of the app. It shares the Google sign-in
-// with MailService.
-type PeopleService struct {
-	m   *MailService
-	cal *CalendarService // for the events you share with someone
+// peopleAccount is the People part of the app. It shares the Google sign-in
+// with account.
+type peopleAccount struct {
+	m   *account
+	cal *calAccount // for the events you share with someone
 
 	refresh   sync.Mutex // one refresh at a time
 	mu        sync.Mutex
 	refreshed time.Time // the last refresh from Google
 }
 
-func NewPeopleService(m *MailService, cal *CalendarService) *PeopleService {
-	return &PeopleService{m: m, cal: cal}
+func newPeopleAccount(m *account, cal *calAccount) *peopleAccount {
+	return &peopleAccount{m: m, cal: cal}
 }
 
 // Labeled is an address, phone number or website, with what kind it is
@@ -80,6 +80,7 @@ type Labeled struct {
 
 // Person is a contact.
 type Person struct {
+	Account string `json:"account"` // whose contact it is
 	// ResourceName is Google's name for the contact: people/… for your
 	// contacts, otherContacts/… for the others.
 	ResourceName string `json:"resourceName"`
@@ -103,6 +104,8 @@ type Person struct {
 
 // PersonInput is a contact as the editor sends it.
 type PersonInput struct {
+	// Account is where a new contact goes ("" for the first account).
+	Account string `json:"account"`
 	// ResourceName is "" for a new contact.
 	ResourceName string    `json:"resourceName"`
 	GivenName    string    `json:"givenName"`
@@ -124,7 +127,7 @@ type PersonActivity struct {
 
 // SetPeople turns People on or off (the setting lives with the app's
 // preferences). Turning it off forgets the contacts saved here.
-func (p *PeopleService) SetPeople(on bool) {
+func (p *peopleAccount) SetPeople(on bool) {
 	was := p.m.peopleOn.Swap(on)
 	switch {
 	case on && !was:
@@ -152,7 +155,7 @@ func (p *PeopleService) SetPeople(on bool) {
 // Enable turns People on, asking Google for access to your contacts first if
 // this sign-in doesn't have it. (One made for contact photos can read them
 // but not change them.)
-func (p *PeopleService) Enable(ctx context.Context) error {
+func (p *peopleAccount) Enable(ctx context.Context) error {
 	err := p.load(ctx)
 	if err == nil && !p.canEdit(ctx) {
 		err = errCantEditContacts
@@ -176,7 +179,7 @@ var tokenInfoURL = "https://oauth2.googleapis.com/tokeninfo"
 
 // canEdit tells whether the sign-in may change your contacts. When Google
 // can't be asked, it's taken to: saving then explains what's wrong.
-func (p *PeopleService) canEdit(ctx context.Context) bool {
+func (p *peopleAccount) canEdit(ctx context.Context) bool {
 	p.m.mu.Lock()
 	tokens := p.m.tokens
 	p.m.mu.Unlock()
@@ -209,7 +212,7 @@ func (p *PeopleService) canEdit(ctx context.Context) bool {
 
 var tokenInfoClient = &http.Client{Timeout: 15 * time.Second}
 
-func (p *PeopleService) client() (*people.Service, error) {
+func (p *peopleAccount) client() (*people.Service, error) {
 	p.m.mu.Lock()
 	defer p.m.mu.Unlock()
 	if p.m.pp == nil || p.m.store == nil {
@@ -219,7 +222,7 @@ func (p *PeopleService) client() (*people.Service, error) {
 }
 
 // explain turns API errors into ones the app explains.
-func (p *PeopleService) explain(err error) error {
+func (p *peopleAccount) explain(err error) error {
 	switch {
 	case err == nil:
 		return nil
@@ -235,7 +238,7 @@ func (p *PeopleService) explain(err error) error {
 
 // Contacts are the contacts saved on this computer: yours by name, then the
 // people you've emailed.
-func (p *PeopleService) Contacts() ([]Person, error) {
+func (p *peopleAccount) Contacts() ([]Person, error) {
 	if p.m.store == nil {
 		return nil, errNotSignedIn
 	}
@@ -243,7 +246,7 @@ func (p *PeopleService) Contacts() ([]Person, error) {
 }
 
 // Refresh loads your contacts from Google again, unless that was just done.
-func (p *PeopleService) Refresh(ctx context.Context) error {
+func (p *peopleAccount) Refresh(ctx context.Context) error {
 	if !p.m.peopleOn.Load() {
 		return nil
 	}
@@ -257,7 +260,7 @@ func (p *PeopleService) Refresh(ctx context.Context) error {
 }
 
 // load reads every contact from Google and saves them here.
-func (p *PeopleService) load(ctx context.Context) error {
+func (p *peopleAccount) load(ctx context.Context) error {
 	p.refresh.Lock()
 	defer p.refresh.Unlock()
 	pp, err := p.client()
@@ -312,7 +315,7 @@ func (p *PeopleService) load(ctx context.Context) error {
 
 // stale tells whether the saved contacts are old enough to refresh in the
 // background.
-func (p *PeopleService) stale() bool {
+func (p *peopleAccount) stale() bool {
 	s := p.m.store
 	if s == nil {
 		return false
@@ -327,7 +330,7 @@ func (p *PeopleService) stale() bool {
 
 // ContactFor is the saved contact with an address: one of yours rather than
 // someone you've emailed. Nil when there's none.
-func (p *PeopleService) ContactFor(email string) (*Person, error) {
+func (p *peopleAccount) ContactFor(email string) (*Person, error) {
 	if p.m.store == nil || !p.m.peopleOn.Load() {
 		return nil, nil
 	}
@@ -336,7 +339,7 @@ func (p *PeopleService) ContactFor(email string) (*Person, error) {
 
 // Activity is recent mail with someone's addresses (sent by them, or by you
 // to them) and your coming events they're a guest of.
-func (p *PeopleService) Activity(emails []string) (PersonActivity, error) {
+func (p *peopleAccount) Activity(emails []string) (PersonActivity, error) {
 	out := PersonActivity{Messages: []MessageSummary{}, Events: []CalEvent{}}
 	s := p.m.store
 	if s == nil {
@@ -382,7 +385,7 @@ var (
 
 // SaveContact adds a contact, or changes one of yours (only the fields the
 // editor has; the others stay).
-func (p *PeopleService) SaveContact(ctx context.Context, in PersonInput) (Person, error) {
+func (p *peopleAccount) SaveContact(ctx context.Context, in PersonInput) (Person, error) {
 	if strings.HasPrefix(in.ResourceName, "otherContacts/") {
 		return Person{}, errors.New("add this person to your contacts first")
 	}
@@ -420,7 +423,7 @@ func (p *PeopleService) SaveContact(ctx context.Context, in PersonInput) (Person
 }
 
 // DeleteContact deletes one of your contacts from Google.
-func (p *PeopleService) DeleteContact(ctx context.Context, resourceName string) error {
+func (p *peopleAccount) DeleteContact(ctx context.Context, resourceName string) error {
 	if !strings.HasPrefix(resourceName, "people/") {
 		return errors.New("only your own contacts can be deleted")
 	}

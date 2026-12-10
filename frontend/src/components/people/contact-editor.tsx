@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { errorMessage } from "@/lib/format";
+import { useAccounts } from "@/lib/accounts";
 import { EMAIL_TYPES, MONTHS, PHONE_TYPES, typeLabel } from "@/lib/people";
 import { PeopleService } from "../../../bindings/uvromail/internal/mail";
 import type { Labeled, Person, PersonInput } from "../../../bindings/uvromail/internal/mail/models";
@@ -46,6 +47,9 @@ export function ContactEditor({
   const [jobTitle, setJobTitle] = useState("");
   const [bday, setBday] = useState({ year: "", month: "", day: "" });
   const [notes, setNotes] = useState("");
+  // Where a new contact goes, with several accounts.
+  const accounts = useAccounts().filter((a) => a.signedIn);
+  const [account, setAccount] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -63,6 +67,7 @@ export function ContactEditor({
     setJobTitle(draft.jobTitle ?? "");
     setBday(birthdayParts(draft.birthday));
     setNotes(draft.notes ?? "");
+    setAccount(draft.account ?? "");
     setError(null);
   }, [draft]);
 
@@ -81,6 +86,7 @@ export function ContactEditor({
       birthday = `${bday.year || "-"}-${mm}-${dd}`;
     }
     const input: PersonInput = {
+      account,
       resourceName: draft?.resourceName ?? "",
       givenName: given,
       familyName: family,
@@ -107,7 +113,9 @@ export function ContactEditor({
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{isNew ? "New contact" : "Edit contact"}</DialogTitle>
-          <DialogDescription>Saved to your Google contacts.</DialogDescription>
+          <DialogDescription>
+            {isNew && accounts.length > 1 ? "Saved to the Google contacts of:" : "Saved to your Google contacts."}
+          </DialogDescription>
         </DialogHeader>
         <form
           id={`${id}-form`}
@@ -117,6 +125,20 @@ export function ContactEditor({
             void save();
           }}
         >
+          {isNew && accounts.length > 1 && (
+            <Select value={account || accounts[0].key} onValueChange={setAccount}>
+              <SelectTrigger aria-label="Account" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {accounts.map((a) => (
+                  <SelectItem key={a.key} value={a.key}>
+                    {a.email}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <Field id={`${id}-given`} label="First name">
               <Input id={`${id}-given`} value={given} onChange={(e) => setGiven(e.target.value)} autoFocus />

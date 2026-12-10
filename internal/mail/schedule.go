@@ -60,7 +60,7 @@ func clearScheduleFailures() {
 
 // ScheduleSend saves a message as a draft and sends it at `at` (unix ms).
 // It returns the draft's message id, for CancelSchedule.
-func (m *MailService) ScheduleSend(ctx context.Context, d Draft, at int64) (string, error) {
+func (m *account) ScheduleSend(ctx context.Context, d Draft, at int64) (string, error) {
 	_, from, err := m.clientAndEmail()
 	if err != nil {
 		return "", err
@@ -87,7 +87,7 @@ func (m *MailService) ScheduleSend(ctx context.Context, d Draft, at int64) (stri
 }
 
 // CancelSchedule keeps drafts in Drafts but doesn't send them.
-func (m *MailService) CancelSchedule(messageIDs []string) error {
+func (m *account) CancelSchedule(messageIDs []string) error {
 	if m.store == nil {
 		return errNotSignedIn
 	}
@@ -101,7 +101,7 @@ func (m *MailService) CancelSchedule(messageIDs []string) error {
 }
 
 // runScheduled sends scheduled drafts when they're due, until ctx ends.
-func (m *MailService) runScheduled(ctx context.Context) {
+func (m *account) runScheduled(ctx context.Context) {
 	t := time.NewTicker(scheduleCheck)
 	defer t.Stop()
 	for {
@@ -117,7 +117,7 @@ func (m *MailService) runScheduled(ctx context.Context) {
 }
 
 // sendDue sends the drafts due by now.
-func (m *MailService) sendDue(ctx context.Context, now time.Time) error {
+func (m *account) sendDue(ctx context.Context, now time.Time) error {
 	due, err := m.store.dueScheduled(now.UnixMilli())
 	if err != nil || len(due) == 0 {
 		return err

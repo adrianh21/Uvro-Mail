@@ -35,13 +35,13 @@ type notifier interface {
 	SendNotificationWithActions(notifications.NotificationOptions) error
 }
 
-// startNotifications prepares desktop notifications. A failure only turns
-// them off: mail must still work.
-func (m *MailService) startNotifications(ctx context.Context, opts application.ServiceOptions) {
+// startNotifications prepares desktop notifications, for all the accounts.
+// A failure only turns them off (nil): mail must still work.
+func startNotifications(ctx context.Context, opts application.ServiceOptions) (notifier, func() error) {
 	ns := notifications.New()
 	if err := ns.ServiceStartup(ctx, opts); err != nil {
 		log.Printf("notifications unavailable: %v", err)
-		return
+		return nil, nil
 	}
 	if err := ns.RegisterNotificationCategory(notifications.NotificationCategory{
 		ID:      codeCategory,
@@ -78,23 +78,23 @@ func (m *MailService) startNotifications(ctx context.Context, opts application.S
 		id, _ := r.Response.UserInfo["messageId"].(string)
 		emit[string](EventNotificationOpen)(id)
 	})
-	m.notifier, m.stopNotifier = ns, ns.ServiceShutdown
+	return ns, ns.ServiceShutdown
 }
 
 // ShowNotification shows a desktop notification. Clicking it brings the app
 // to the front and opens messageID (if any). If that message has a one-time
 // code, the notification shows it with a Copy code button.
-func (m *MailService) ShowNotification(title, body, messageID string) error {
+func (m *account) ShowNotification(title, body, messageID string) error {
 	if m.notifier == nil {
 		return errors.New("notifications aren't available on this computer")
 	}
 	opts := notifications.NotificationOptions{
-		ID:    "mail-" + messageID,
+		ID:    "mail-" + m.q(messageID),
 		Title: notificationText(title, "New mail"),
 		Body:  notificationText(body, ""),
 	}
 	if messageID != "" {
-		opts.Data = map[string]interface{}{"messageId": messageID}
+		opts.Data = map[string]interface{}{"messageId": m.q(messageID)}
 		if code := m.notificationCode(messageID); code != "" {
 			opts.CategoryID = codeCategory
 			opts.Data["code"] = code
@@ -108,7 +108,7 @@ func (m *MailService) ShowNotification(title, body, messageID string) error {
 // notificationCode is the one-time code in a new message, or "" if there's
 // none, it can't be fetched in time, or the security checks find the
 // message dangerous.
-func (m *MailService) notificationCode(id string) string {
+func (m *account) notificationCode(id string) string {
 	if m.store == nil {
 		return ""
 	}

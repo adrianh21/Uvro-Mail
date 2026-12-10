@@ -70,7 +70,7 @@ var photoClient = &http.Client{Timeout: photoClientTimeout}
 
 // SetContactPhotos turns contact photos on or off (the setting lives with
 // the app's preferences). Turning them off forgets the photos.
-func (m *MailService) SetContactPhotos(on bool) error {
+func (m *account) SetContactPhotos(on bool) error {
 	was := m.contactPhotos.Swap(on)
 	if !on {
 		if was && m.store != nil {
@@ -84,7 +84,7 @@ func (m *MailService) SetContactPhotos(on bool) error {
 
 // EnableContactPhotos turns contact photos on, asking Google for access to
 // your contacts first if this sign-in doesn't have it.
-func (m *MailService) EnableContactPhotos(ctx context.Context) error {
+func (m *account) EnableContactPhotos(ctx context.Context) error {
 	err := m.refreshPhotos(ctx)
 	if insufficientScope(err) {
 		if err = m.signIn(ctx, contactScopes...); err == nil {
@@ -100,7 +100,7 @@ func (m *MailService) EnableContactPhotos(ctx context.Context) error {
 
 // ContactPhotos returns the photos there are for emails, downloading the
 // ones not shown before.
-func (m *MailService) ContactPhotos(ctx context.Context, emails []string) ([]ContactPhoto, error) {
+func (m *account) ContactPhotos(ctx context.Context, emails []string) ([]ContactPhoto, error) {
 	if !m.contactPhotos.Load() || m.store == nil {
 		return []ContactPhoto{}, nil
 	}
@@ -152,7 +152,7 @@ func (m *MailService) ContactPhotos(ctx context.Context, emails []string) ([]Con
 }
 
 // pokePhotos asks the background loop to check whether a refresh is due.
-func (m *MailService) pokePhotos() {
+func (m *account) pokePhotos() {
 	select {
 	case m.photoPoke <- struct{}{}:
 	default:
@@ -161,7 +161,7 @@ func (m *MailService) pokePhotos() {
 
 // runContactPhotos refreshes which addresses have photos once a day while
 // contact photos are on.
-func (m *MailService) runContactPhotos(ctx context.Context) {
+func (m *account) runContactPhotos(ctx context.Context) {
 	tick := time.NewTicker(time.Hour)
 	defer tick.Stop()
 	for {
@@ -179,7 +179,7 @@ func (m *MailService) runContactPhotos(ctx context.Context) {
 	}
 }
 
-func (m *MailService) photosDue() bool {
+func (m *account) photosDue() bool {
 	v, ok, err := m.store.getMeta(metaPhotosRefresh)
 	if err != nil || !ok {
 		return err == nil
@@ -189,7 +189,7 @@ func (m *MailService) photosDue() bool {
 }
 
 // refreshPhotos reloads which addresses have photos from the People API.
-func (m *MailService) refreshPhotos(ctx context.Context) error {
+func (m *account) refreshPhotos(ctx context.Context) error {
 	m.mu.Lock()
 	pp := m.pp
 	m.mu.Unlock()

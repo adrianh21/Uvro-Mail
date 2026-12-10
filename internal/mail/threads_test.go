@@ -107,7 +107,7 @@ func TestGroupConversations(t *testing.T) {
 		threadMsg("a3", "A", 3, "x", "TRASH"),
 		threadMsg("a4", "A", 4, "me", "DRAFT"),
 		threadMsg("b1", "B", 2, "y"))
-	m := &MailService{store: s}
+	m := &account{store: s}
 	got, err := m.GroupConversations([]string{"a4", "a3", "a2", "b1", "a1", "gone"})
 	if err != nil {
 		t.Fatal(err)

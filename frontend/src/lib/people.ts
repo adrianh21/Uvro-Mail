@@ -41,6 +41,7 @@ function subscribe(f: () => void) {
   if (!watching) {
     watching = true;
     Events.On("people:changed", () => void load());
+    Events.On("accounts:changed", () => state.list !== null && void load());
   }
   listeners.add(f);
   return () => listeners.delete(f);

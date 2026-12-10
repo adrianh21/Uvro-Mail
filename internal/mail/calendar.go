@@ -78,10 +78,10 @@ type CalendarOpen struct {
 	Start      string `json:"start"`
 }
 
-// CalendarService is the calendar half of the app. It shares the Google
-// sign-in with MailService.
-type CalendarService struct {
-	m *MailService
+// calAccount is the calendar half of the app. It shares the Google
+// sign-in with account.
+type calAccount struct {
+	m *account
 
 	mu         sync.Mutex
 	info       map[string]calInfo // by calendar
@@ -94,14 +94,15 @@ type CalendarService struct {
 	poke      chan struct{}
 }
 
-func NewCalendarService(m *MailService) *CalendarService {
-	c := &CalendarService{m: m, poke: make(chan struct{}, 1), fired: map[string]time.Time{}}
+func newCalAccount(m *account) *calAccount {
+	c := &calAccount{m: m, poke: make(chan struct{}, 1), fired: map[string]time.Time{}}
 	m.calendarLoop = c.run
 	return c
 }
 
 // Calendar is one of your calendars.
 type Calendar struct {
+	Account   string `json:"account"` // whose calendar it is
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	Color     string `json:"color"`
@@ -143,6 +144,7 @@ type Attendee struct {
 
 // CalEvent is an event, or one occurrence of a repeating one.
 type CalEvent struct {
+	Account    string `json:"account"`
 	ID         string `json:"id"`
 	CalendarID string `json:"calendarId"`
 	Title      string `json:"title"`
@@ -228,7 +230,7 @@ var eventColors = map[string]string{
 // SetCalendar turns the calendar on or off (the setting lives with the
 // app's preferences). Turning it off forgets the events saved on this
 // computer.
-func (c *CalendarService) SetCalendar(on bool) {
+func (c *calAccount) SetCalendar(on bool) {
 	was := c.m.calendarOn.Swap(on)
 	switch {
 	case on && !was:
@@ -243,19 +245,19 @@ func (c *CalendarService) SetCalendar(on bool) {
 }
 
 // SetReminders turns event reminders on or off.
-func (c *CalendarService) SetReminders(on bool) { c.reminders.Store(on) }
+func (c *calAccount) SetReminders(on bool) { c.reminders.Store(on) }
 
 // SetVisibility tells which calendars the app shows or hides (those not in
 // it follow Google Calendar). Their events are kept on this computer and
 // remind you.
-func (c *CalendarService) SetVisibility(shown map[string]bool) {
+func (c *calAccount) SetVisibility(shown map[string]bool) {
 	c.mu.Lock()
 	c.visibility = shown
 	c.mu.Unlock()
 	c.wake()
 }
 
-func (c *CalendarService) wake() {
+func (c *calAccount) wake() {
 	select {
 	case c.poke <- struct{}{}:
 	default:
@@ -264,7 +266,7 @@ func (c *CalendarService) wake() {
 
 // Enable turns the calendar on, asking Google for access to your calendars
 // first if this sign-in doesn't have it.
-func (c *CalendarService) Enable(ctx context.Context) error {
+func (c *calAccount) Enable(ctx context.Context) error {
 	_, err := c.loadCalendars(ctx)
 	if insufficientScope(err) {
 		if err = c.m.signIn(ctx, calendarScopes...); err == nil {
@@ -278,7 +280,7 @@ func (c *CalendarService) Enable(ctx context.Context) error {
 	return nil
 }
 
-func (c *CalendarService) client() (*calendar.Service, error) {
+func (c *calAccount) client() (*calendar.Service, error) {
 	c.m.mu.Lock()
 	defer c.m.mu.Unlock()
 	if c.m.cal == nil {
@@ -313,7 +315,7 @@ func isOffline(err error) bool {
 
 // Calendars returns your calendars, your own first; the copy on this
 // computer when Google can't be reached.
-func (c *CalendarService) Calendars(ctx context.Context) ([]Calendar, error) {
+func (c *calAccount) Calendars(ctx context.Context) ([]Calendar, error) {
 	list, err := c.loadCalendars(ctx)
 	if err != nil {
 		var saved []Calendar
@@ -336,7 +338,7 @@ func (c *CalendarService) Calendars(ctx context.Context) ([]Calendar, error) {
 
 // loadCalendars asks Google for your calendars, and remembers what their
 // events need to know.
-func (c *CalendarService) loadCalendars(ctx context.Context) ([]Calendar, error) {
+func (c *calAccount) loadCalendars(ctx context.Context) ([]Calendar, error) {
 	cal, err := c.client()
 	if err != nil {
 		return nil, err
@@ -390,7 +392,7 @@ func (c *CalendarService) loadCalendars(ctx context.Context) ([]Calendar, error)
 
 // calendarInfo is what events need to know about each calendar, asked
 // again once it's a few minutes old.
-func (c *CalendarService) calendarInfo(ctx context.Context) (map[string]calInfo, error) {
+func (c *calAccount) calendarInfo(ctx context.Context) (map[string]calInfo, error) {
 	c.mu.Lock()
 	info, at := c.info, c.infoAt
 	c.mu.Unlock()
@@ -418,7 +420,7 @@ func popupMinutes(rs []*calendar.EventReminder) []int {
 
 // Settings returns the Google Calendar settings the views follow; the copy
 // on this computer when Google can't be reached.
-func (c *CalendarService) Settings(ctx context.Context) (CalendarSettings, error) {
+func (c *calAccount) Settings(ctx context.Context) (CalendarSettings, error) {
 	s, err := c.loadSettings(ctx)
 	store := c.m.store
 	if err != nil {
@@ -436,7 +438,7 @@ func (c *CalendarService) Settings(ctx context.Context) (CalendarSettings, error
 	return s, nil
 }
 
-func (c *CalendarService) loadSettings(ctx context.Context) (CalendarSettings, error) {
+func (c *calAccount) loadSettings(ctx context.Context) (CalendarSettings, error) {
 	cal, err := c.client()
 	if err != nil {
 		return CalendarSettings{}, err
@@ -462,7 +464,7 @@ func (c *CalendarService) loadSettings(ctx context.Context) (CalendarSettings, e
 // milliseconds), repeating ones as their occurrences, and keeps them on this
 // computer. When Google can't be reached it returns ErrCalendarOffline; the
 // saved ones come from CachedEvents.
-func (c *CalendarService) Events(ctx context.Context, calendarIDs []string, from, to int64) ([]CalEvent, error) {
+func (c *calAccount) Events(ctx context.Context, calendarIDs []string, from, to int64) ([]CalEvent, error) {
 	out, err := c.loadEvents(ctx, calendarIDs, from, to)
 	if isOffline(err) {
 		return nil, ErrCalendarOffline
@@ -480,14 +482,14 @@ func (c *CalendarService) Events(ctx context.Context, calendarIDs []string, from
 
 // CachedEvents returns the events saved on this computer of calendars
 // between from and to, to show while Google is asked.
-func (c *CalendarService) CachedEvents(calendarIDs []string, from, to int64) ([]CalEvent, error) {
+func (c *calAccount) CachedEvents(calendarIDs []string, from, to int64) ([]CalEvent, error) {
 	if c.m.store == nil {
 		return []CalEvent{}, nil
 	}
 	return c.m.store.calEvents(calendarIDs, from, to)
 }
 
-func (c *CalendarService) loadEvents(ctx context.Context, calendarIDs []string, from, to int64) ([]CalEvent, error) {
+func (c *calAccount) loadEvents(ctx context.Context, calendarIDs []string, from, to int64) ([]CalEvent, error) {
 	cal, err := c.client()
 	if err != nil {
 		return nil, err
@@ -540,7 +542,7 @@ func (c *CalendarService) loadEvents(ctx context.Context, calendarIDs []string, 
 }
 
 // Event returns one event (a series for its rules).
-func (c *CalendarService) Event(ctx context.Context, calendarID, eventID string) (CalEvent, error) {
+func (c *calAccount) Event(ctx context.Context, calendarID, eventID string) (CalEvent, error) {
 	cal, err := c.client()
 	if err != nil {
 		return CalEvent{}, err
@@ -553,7 +555,7 @@ func (c *CalendarService) Event(ctx context.Context, calendarID, eventID string)
 }
 
 // output is an event as the app shows it, also kept on this computer.
-func (c *CalendarService) output(ctx context.Context, calendarID string, e *calendar.Event) CalEvent {
+func (c *calAccount) output(ctx context.Context, calendarID string, e *calendar.Event) CalEvent {
 	info, err := c.calendarInfo(ctx)
 	if err != nil {
 		info = nil // writable stays false; the next load corrects it
@@ -625,7 +627,7 @@ func sendUpdates(notify bool) string {
 }
 
 // SaveEvent creates an event or changes one.
-func (c *CalendarService) SaveEvent(ctx context.Context, in EventInput) (CalEvent, error) {
+func (c *calAccount) SaveEvent(ctx context.Context, in EventInput) (CalEvent, error) {
 	cal, err := c.client()
 	if err != nil {
 		return CalEvent{}, err
@@ -692,7 +694,7 @@ func (c *CalendarService) SaveEvent(ctx context.Context, in EventInput) (CalEven
 
 // MoveEvent moves or resizes an event: the occurrence, the whole series or
 // the series from the occurrence on (Scope), keeping everything else.
-func (c *CalendarService) MoveEvent(ctx context.Context, in MoveInput) (CalEvent, error) {
+func (c *calAccount) MoveEvent(ctx context.Context, in MoveInput) (CalEvent, error) {
 	cal, err := c.client()
 	if err != nil {
 		return CalEvent{}, err
@@ -717,7 +719,7 @@ func (c *CalendarService) MoveEvent(ctx context.Context, in MoveInput) (CalEvent
 // series, or the series from cur on. fill completes the patch from the event
 // that's changed. It returns the occurrence as it is now (for a new series
 // started from cur, the new series).
-func (c *CalendarService) change(ctx context.Context, cal *calendar.Service, calendarID string, cur *calendar.Event,
+func (c *calAccount) change(ctx context.Context, cal *calendar.Service, calendarID string, cur *calendar.Event,
 	scope, send string, patch *calendar.Event, fill func(target *calendar.Event)) (*calendar.Event, error) {
 	if cur.RecurringEventId == "" {
 		scope = ScopeOne
@@ -778,7 +780,7 @@ func (c *CalendarService) change(ctx context.Context, cal *calendar.Service, cal
 
 // splitSeries changes the occurrences of a series from occ on: the series
 // ends before occ, and a new one, changed by patch, starts at it.
-func (c *CalendarService) splitSeries(ctx context.Context, cal *calendar.Service, calendarID string,
+func (c *calAccount) splitSeries(ctx context.Context, cal *calendar.Service, calendarID string,
 	series, occ, patch *calendar.Event, send string) (*calendar.Event, error) {
 	cut, err := whenOf(occ.OriginalStartTime)
 	if err != nil {
@@ -878,7 +880,7 @@ func applyPatch(e, patch *calendar.Event) {
 
 // countBefore counts a series' occurrences (cancelled ones too) that start
 // before cut.
-func (c *CalendarService) countBefore(ctx context.Context, cal *calendar.Service, calendarID, seriesID string, cut time.Time) (int, error) {
+func (c *calAccount) countBefore(ctx context.Context, cal *calendar.Service, calendarID, seriesID string, cut time.Time) (int, error) {
 	n := 0
 	err := cal.Events.Instances(calendarID, seriesID).ShowDeleted(true).TimeMax(cut.Format(time.RFC3339)).
 		MaxResults(eventsPageSize).Context(ctx).Pages(ctx, func(l *calendar.Events) error {
@@ -1046,7 +1048,7 @@ func meetRequest() *calendar.ConferenceData {
 
 // DeleteEvent deletes an event or, for an occurrence of a repeating one,
 // the events scope says (ScopeOne, ScopeFollowing or ScopeAll).
-func (c *CalendarService) DeleteEvent(ctx context.Context, calendarID, eventID, scope string, notify bool) error {
+func (c *calAccount) DeleteEvent(ctx context.Context, calendarID, eventID, scope string, notify bool) error {
 	cal, err := c.client()
 	if err != nil {
 		return err
@@ -1082,7 +1084,7 @@ func (c *CalendarService) DeleteEvent(ctx context.Context, calendarID, eventID, 
 
 // endSeriesAt ends a series before its occurrence occ. It does nothing
 // (false) when occ is the first one: the whole series goes then.
-func (c *CalendarService) endSeriesAt(ctx context.Context, cal *calendar.Service, calendarID string, occ *calendar.Event, send string) (bool, error) {
+func (c *calAccount) endSeriesAt(ctx context.Context, cal *calendar.Service, calendarID string, occ *calendar.Event, send string) (bool, error) {
 	series, err := cal.Events.Get(calendarID, occ.RecurringEventId).Context(ctx).Do()
 	if err != nil {
 		return false, calendarErr("delete the following events", err)
@@ -1109,7 +1111,7 @@ func (c *CalendarService) endSeriesAt(ctx context.Context, cal *calendar.Service
 
 // Respond answers an invitation: accepted, tentative or declined. With
 // series it answers for every occurrence.
-func (c *CalendarService) Respond(ctx context.Context, calendarID, eventID, response string, series bool) (CalEvent, error) {
+func (c *calAccount) Respond(ctx context.Context, calendarID, eventID, response string, series bool) (CalEvent, error) {
 	switch response {
 	case "accepted", "tentative", "declined":
 	default:

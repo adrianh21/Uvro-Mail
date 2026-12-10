@@ -14,7 +14,7 @@ const gmailSearchLimit = 100
 // SearchGmail searches the whole mailbox on Gmail (message bodies included)
 // and understands Gmail's operators, such as from:, has:attachment and
 // before:. Matches that aren't cached yet are downloaded.
-func (m *MailService) SearchGmail(ctx context.Context, query string) ([]MessageSummary, error) {
+func (m *account) SearchGmail(ctx context.Context, query string) ([]MessageSummary, error) {
 	s := m.currentSyncer()
 	if s == nil {
 		return nil, errNotSignedIn
@@ -51,7 +51,7 @@ func (m *MailService) SearchGmail(ctx context.Context, query string) ([]MessageS
 }
 
 // CreateLabel creates a Gmail label. "Parent/Child" nests it, as in Gmail.
-func (m *MailService) CreateLabel(ctx context.Context, name string) (Label, error) {
+func (m *account) CreateLabel(ctx context.Context, name string) (Label, error) {
 	gm, err := m.client()
 	if err != nil {
 		return Label{}, err
@@ -91,7 +91,7 @@ func cleanLabelName(name string) (string, error) {
 
 // UnreadCounts returns the number of unread cached messages (or conversations)
 // per label, leaving out spam and trash (except in their own counts).
-func (m *MailService) UnreadCounts(conversations bool) (map[string]int, error) {
+func (m *account) UnreadCounts(conversations bool) (map[string]int, error) {
 	if m.store == nil {
 		return nil, errNotSignedIn
 	}

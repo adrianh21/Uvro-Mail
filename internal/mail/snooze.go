@@ -22,7 +22,7 @@ const ViewSnoozed = "snoozed"
 const snoozeCheck = 30 * time.Second
 
 // Snooze takes messages out of the inbox until `until` (unix ms).
-func (m *MailService) Snooze(ctx context.Context, ids []string, until int64) error {
+func (m *account) Snooze(ctx context.Context, ids []string, until int64) error {
 	if m.store == nil {
 		return errNotSignedIn
 	}
@@ -56,7 +56,7 @@ func (m *MailService) Snooze(ctx context.Context, ids []string, until int64) err
 
 // CancelSnooze forgets snoozes; the app moves the mail back to the inbox
 // itself (as for Move to inbox), so it's also the undo for Snooze.
-func (m *MailService) CancelSnooze(ids []string) error {
+func (m *account) CancelSnooze(ids []string) error {
 	if m.store == nil {
 		return errNotSignedIn
 	}
@@ -68,7 +68,7 @@ func (m *MailService) CancelSnooze(ids []string) error {
 }
 
 // runSnoozes wakes snoozed mail when it's due, until ctx ends.
-func (m *MailService) runSnoozes(ctx context.Context) {
+func (m *account) runSnoozes(ctx context.Context) {
 	t := time.NewTicker(snoozeCheck)
 	defer t.Stop()
 	for {
@@ -86,7 +86,7 @@ func (m *MailService) runSnoozes(ctx context.Context) {
 // wakeSnoozed brings back the mail that's due by now: into the inbox, the
 // newest message of each conversation unread. Mail you've since moved to
 // spam or trash stays there.
-func (m *MailService) wakeSnoozed(ctx context.Context, now time.Time) error {
+func (m *account) wakeSnoozed(ctx context.Context, now time.Time) error {
 	due, err := m.store.dueSnoozes(now.UnixMilli())
 	if err != nil || len(due) == 0 {
 		return err
@@ -123,7 +123,7 @@ func (m *MailService) wakeSnoozed(ctx context.Context, now time.Time) error {
 	m.notifyChanged()
 	if len(unread) > 0 {
 		if woken, err := m.store.Summaries(unread); err == nil {
-			emit[[]MessageSummary](EventNewMail)(woken)
+			m.announceNew(woken)
 		}
 	}
 	return nil

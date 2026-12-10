@@ -92,7 +92,7 @@ func (f *fakeClaude) last() (map[string]any, http.Header) {
 }
 
 // withClaude points the service at a fake Claude API with a saved key.
-func withClaude(t *testing.T, m *MailService, reply func(system, prompt string) (string, string)) *fakeClaude {
+func withClaude(t *testing.T, m *account, reply func(system, prompt string) (string, string)) *fakeClaude {
 	t.Helper()
 	keyring.MockInit()
 	fc := &fakeClaude{reply: reply}
@@ -166,7 +166,7 @@ func TestAIKeyLifecycle(t *testing.T) {
 	keyring.MockInit()
 	srv := httptest.NewServer(&fakeClaude{})
 	defer srv.Close()
-	m := &MailService{aiOpts: []aopt.RequestOption{aopt.WithBaseURL(srv.URL), aopt.WithMaxRetries(0)}}
+	m := &account{aiOpts: []aopt.RequestOption{aopt.WithBaseURL(srv.URL), aopt.WithMaxRetries(0)}}
 	ctx := context.Background()
 
 	if m.GetAIStatus().Configured {
@@ -419,7 +419,7 @@ func TestAISearch(t *testing.T) {
 }
 
 func TestComposeAI(t *testing.T) {
-	m := &MailService{}
+	m := &account{}
 	fc := withClaude(t, m, func(system, prompt string) (string, string) {
 		return mustJSON(ComposeAIResult{Text: "  Hi Bob,\n\nFriday works.  ", Subject: "Friday"}), ""
 	})

@@ -27,6 +27,7 @@ type Attachment struct {
 
 // MessageDetail is a fully parsed message for the reading pane.
 type MessageDetail struct {
+	Account   string `json:"account"`
 	ID        string `json:"id"`
 	ThreadID  string `json:"threadId"`
 	Subject   string `json:"subject"`
@@ -66,7 +67,7 @@ type MessageDetail struct {
 }
 
 // GetMessage returns a parsed message, from the cache when possible.
-func (m *MailService) GetMessage(ctx context.Context, id string) (MessageDetail, error) {
+func (m *account) GetMessage(ctx context.Context, id string) (MessageDetail, error) {
 	if d, ok, err := m.store.GetBody(id); err == nil && ok {
 		if !d.InviteChecked && mayHaveInvite(d) {
 			// Read again for an invitation; what's saved will do offline.
@@ -113,13 +114,13 @@ func mayHaveInvite(d MessageDetail) bool {
 	})
 }
 
-func (m *MailService) unsubscribed(id string) bool {
+func (m *account) unsubscribed(id string) bool {
 	got, err := m.store.GetAIResults(kindUnsub, []string{id})
 	return err == nil && got[id] == "1"
 }
 
 // fetchMessage downloads one message and parses its MIME structure.
-func (m *MailService) fetchMessage(ctx context.Context, id string) (MessageDetail, error) {
+func (m *account) fetchMessage(ctx context.Context, id string) (MessageDetail, error) {
 	msg, env, err := m.fetchEnvelope(ctx, id)
 	if err != nil {
 		return MessageDetail{}, err

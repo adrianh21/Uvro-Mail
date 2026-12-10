@@ -14,7 +14,7 @@ import (
 
 // Mute archives the conversations of messages and keeps their replies out
 // of the inbox.
-func (m *MailService) Mute(ctx context.Context, ids []string) error {
+func (m *account) Mute(ctx context.Context, ids []string) error {
 	if m.store == nil {
 		return errNotSignedIn
 	}
@@ -36,7 +36,7 @@ func (m *MailService) Mute(ctx context.Context, ids []string) error {
 
 // Unmute lets replies to the conversations of messages into the inbox
 // again. The app moves them back itself if wanted (as for Move to inbox).
-func (m *MailService) Unmute(ids []string) error {
+func (m *account) Unmute(ids []string) error {
 	if m.store == nil {
 		return errNotSignedIn
 	}
@@ -53,7 +53,7 @@ func (m *MailService) Unmute(ids []string) error {
 
 // muteArrivals takes new mail in muted conversations out of the inbox and
 // returns the rest, which is announced as usual.
-func (m *MailService) muteArrivals(ctx context.Context, msgs []MessageSummary) []MessageSummary {
+func (m *account) muteArrivals(ctx context.Context, msgs []MessageSummary) []MessageSummary {
 	var keep []MessageSummary
 	var muted []string
 	for _, msg := range msgs {

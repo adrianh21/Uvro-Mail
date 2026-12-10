@@ -49,7 +49,7 @@ type MessageInfo struct {
 }
 
 // GetMessageInfo returns a message's headers and authentication results.
-func (m *MailService) GetMessageInfo(ctx context.Context, id string) (MessageInfo, error) {
+func (m *account) GetMessageInfo(ctx context.Context, id string) (MessageInfo, error) {
 	gm, err := m.client()
 	if err != nil {
 		return MessageInfo{}, err
@@ -78,7 +78,7 @@ func (m *MailService) GetMessageInfo(ctx context.Context, id string) (MessageInf
 
 // SaveOriginal writes the message exactly as Gmail has it (an .eml file)
 // where the user chooses. It returns the path, or "" if cancelled.
-func (m *MailService) SaveOriginal(ctx context.Context, id string) (string, error) {
+func (m *account) SaveOriginal(ctx context.Context, id string) (string, error) {
 	gm, err := m.client()
 	if err != nil {
 		return "", err

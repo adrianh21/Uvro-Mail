@@ -174,14 +174,14 @@ func readJSON(r *http.Request, into *map[string]any) []byte {
 	return raw
 }
 
-func newCalendarService(t *testing.T, f *fakeCalendar) *CalendarService {
+func newCalendarService(t *testing.T, f *fakeCalendar) *calAccount {
 	c, _ := newCalendarServer(t, f)
 	return c
 }
 
 // newCalendarServer is newCalendarService with its server, to take Google
 // away, and a cache.
-func newCalendarServer(t *testing.T, f *fakeCalendar) (*CalendarService, *httptest.Server) {
+func newCalendarServer(t *testing.T, f *fakeCalendar) (*calAccount, *httptest.Server) {
 	t.Helper()
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
@@ -189,7 +189,7 @@ func newCalendarServer(t *testing.T, f *fakeCalendar) (*CalendarService, *httpte
 	if err != nil {
 		t.Fatal(err)
 	}
-	return NewCalendarService(&MailService{cal: cal, store: newTestStore(t)}), srv
+	return newCalAccount(&account{cal: cal, store: newTestStore(t)}), srv
 }
 
 func seedCalendars(f *fakeCalendar) {
