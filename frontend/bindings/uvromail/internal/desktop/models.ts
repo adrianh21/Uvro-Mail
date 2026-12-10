@@ -16,8 +16,8 @@ export interface UpdateStatus {
     "enabled": boolean;
 
     /**
-     * State is "idle", "checking", "up-to-date", "downloading", "ready" or
-     * "error".
+     * State is "idle", "checking", "up-to-date", "downloading", "ready",
+     * "restarting" or "error".
      */
     "state": string;
 

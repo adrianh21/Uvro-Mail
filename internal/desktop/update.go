@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -41,8 +42,8 @@ type UpdateStatus struct {
 	Version string `json:"version"`
 	// Enabled is false for local builds, which don't update themselves.
 	Enabled bool `json:"enabled"`
-	// State is "idle", "checking", "up-to-date", "downloading", "ready" or
-	// "error".
+	// State is "idle", "checking", "up-to-date", "downloading", "ready",
+	// "restarting" or "error".
 	State string `json:"state"`
 	// Available is the version found by the last check, if newer.
 	Available string `json:"available,omitempty"`
@@ -59,7 +60,14 @@ type UpdateStatus struct {
 type UpdateService struct {
 	tray *TrayService
 
-	busy   sync.Mutex // one check/download at a time
+	busy sync.Mutex // one check/download at a time
+	// restarting is set once a restart has begun. Only one may: each starts
+	// a helper that swaps the program file once Uvro Mail exits, and two of
+	// them racing on the same files can leave no program behind.
+	restarting atomic.Bool
+	// restart is the updater's Restart (replaced in tests).
+	restart func(context.Context) error
+
 	mu     sync.Mutex
 	up     *updater.Updater
 	emit   func(name string, data any)
@@ -147,7 +155,7 @@ func (u *UpdateService) CheckForUpdates(ctx context.Context) (UpdateStatus, erro
 		return u.Status(), nil // already checking or downloading
 	}
 	defer u.busy.Unlock()
-	if u.Status().State == "ready" {
+	if s := u.Status().State; s == "ready" || s == "restarting" {
 		return u.Status(), nil // already downloaded; waiting for a restart
 	}
 	up := u.updater()
@@ -175,14 +183,28 @@ func (u *UpdateService) CheckForUpdates(ctx context.Context) (UpdateStatus, erro
 }
 
 // RestartToUpdate quits and relaunches Uvro Mail on the downloaded version.
+// Asking again while a restart is under way does nothing.
 func (u *UpdateService) RestartToUpdate(ctx context.Context) error {
 	if u.Status().State != "ready" {
+		if u.restarting.Load() {
+			return nil
+		}
 		return errors.New("no update is ready to install")
 	}
+	if !u.restarting.CompareAndSwap(false, true) {
+		return nil
+	}
+	u.update(func(s *UpdateStatus) { s.State = "restarting" })
 	// Quitting must not be turned into hiding in the tray.
 	u.tray.quitting.Store(true)
-	if err := u.updater().Restart(ctx); err != nil {
+	restart := u.restart
+	if restart == nil {
+		restart = u.updater().Restart
+	}
+	if err := restart(ctx); err != nil {
 		u.tray.quitting.Store(false)
+		u.update(func(s *UpdateStatus) { s.State = "ready" })
+		u.restarting.Store(false)
 		return err
 	}
 	return nil

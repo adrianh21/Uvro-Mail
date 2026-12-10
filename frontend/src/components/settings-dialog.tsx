@@ -295,6 +295,9 @@ function UpdatesSection() {
     case "ready":
       line = `Version ${s.available} is ready. Restart Uvro Mail to start using it.`;
       break;
+    case "restarting":
+      line = `Restarting into version ${s.available}…`;
+      break;
     case "up-to-date":
       line = "You have the latest version.";
       break;
@@ -312,9 +315,15 @@ function UpdatesSection() {
           {line}
         </p>
       </div>
-      {s.state === "ready" ? (
-        <Button size="sm" onClick={() => void restartToUpdate()}>
-          Restart to update
+      {s.state === "ready" || s.state === "restarting" ? (
+        <Button size="sm" disabled={s.state === "restarting"} onClick={() => void restartToUpdate()}>
+          {s.state === "restarting" ? (
+            <>
+              <Loader2 className="animate-spin" /> Restarting…
+            </>
+          ) : (
+            "Restart to update"
+          )}
         </Button>
       ) : (
         <Button variant="outline" size="sm" disabled={busy} onClick={() => void checkForUpdates()}>

@@ -49,10 +49,18 @@ export async function checkForUpdates() {
   }
 }
 
+// Set while a restart is being asked for, so a second click (the toast's
+// Restart and Settings' button, or a double click) doesn't ask twice.
+let restarting = false;
+
 export async function restartToUpdate() {
+  if (restarting) return;
+  restarting = true;
+  toast.dismiss("update-ready");
   try {
     await UpdateService.RestartToUpdate();
   } catch (e) {
+    restarting = false;
     notifyError(e);
   }
 }
