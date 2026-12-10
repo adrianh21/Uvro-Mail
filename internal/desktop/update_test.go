@@ -5,10 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/wailsapp/wails/v3/pkg/updater"
@@ -107,6 +110,62 @@ func TestUpdateDownloadsNewerRelease(t *testing.T) {
 	// Once downloaded, it waits for a restart instead of checking again.
 	if s, _ := u.CheckForUpdates(context.Background()); s.State != "ready" {
 		t.Errorf("second check: %+v", s)
+	}
+}
+
+// Restarting twice (the toast's Restart and the Settings button, or a double
+// click) must start one helper: two racing on the program file can delete it.
+func TestRestartHappensOnce(t *testing.T) {
+	exe := []byte("MZ pretend this is Uvro Mail 0.3.0")
+	srv := fakeReleases(t, "v0.3.0", exe, sumsFor(exe))
+	u, seen := newTestUpdates(t, "0.2.0", srv.URL)
+	if _, err := u.CheckForUpdates(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	var calls atomic.Int32
+	fail := errors.New("can't start the helper")
+	failing := true
+	u.restart = func(context.Context) error {
+		calls.Add(1)
+		if failing {
+			return fail
+		}
+		return nil
+	}
+	// A restart that fails can be tried again.
+	if err := u.RestartToUpdate(context.Background()); !errors.Is(err, fail) {
+		t.Fatalf("restart = %v", err)
+	}
+	if s := u.Status(); s.State != "ready" || u.tray.quitting.Load() {
+		t.Fatalf("after a failed restart: %+v, quitting %v", s, u.tray.quitting.Load())
+	}
+
+	failing = false
+	calls.Store(0)
+	var wg sync.WaitGroup
+	for range 5 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := u.RestartToUpdate(context.Background()); err != nil {
+				t.Errorf("restart: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("restarted %d times", n)
+	}
+	if s := u.Status(); s.State != "restarting" {
+		t.Errorf("state = %q", s.State)
+	}
+	if last := (*seen)[len(*seen)-1]; last.State != "restarting" {
+		t.Errorf("last event = %+v", last)
+	}
+	// Checking again while restarting doesn't download anything.
+	if s, _ := u.CheckForUpdates(context.Background()); s.State != "restarting" {
+		t.Errorf("check while restarting: %+v", s)
 	}
 }
 
