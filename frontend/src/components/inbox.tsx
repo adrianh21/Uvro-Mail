@@ -110,7 +110,8 @@ import { notifyError } from "@/lib/notify";
 import { LIST, LIST_HEIGHT, RAIL_WIDTH, SIDEBAR, usePanes } from "@/lib/panes";
 import { getPrefs, setPrefs, usePrefs, type ListSort } from "@/lib/prefs";
 import { overlayOpen, useShortcuts, type ShortcutMap } from "@/lib/shortcuts";
-import { appActions } from "@/lib/app-module";
+import { appActions, setAppModule } from "@/lib/app-module";
+import { formatAddress } from "@/lib/addresses";
 import { membersOf, newestOf, replyTarget, setMembers, threadOf, toRows } from "@/lib/threads";
 import { MessageView, type MessageActions, type MessageViewHandle } from "@/components/message-view";
 import {
@@ -931,6 +932,8 @@ export function Inbox({ email, onSignOut, active = true }: {
     openCompose(mode, { ...draft, html: withSignature(draft.html, getPrefs().signature) }, anchor);
 
   const newCompose = () => void startCompose("new", { ...EMPTY_DRAFT });
+  const startComposeRef = useRef(startCompose);
+  startComposeRef.current = startCompose;
 
   /** Opens an undone or unsent message again. */
   async function reopen(draft: EditDraft, mode: ComposeMode) {
@@ -1459,9 +1462,17 @@ export function Inbox({ email, onSignOut, active = true }: {
   const activeRef = useRef(active);
   activeRef.current = active;
 
-  // Other parts of the app open the settings through here.
+  // Other parts of the app open the settings, write and open mail through here.
   useEffect(() => {
     appActions.openSettings = () => setSettingsOpen(true);
+    appActions.writeTo = (to) => {
+      setAppModule("mail");
+      void startComposeRef.current("new", { ...EMPTY_DRAFT, to: formatAddress(to) });
+    };
+    appActions.openMessage = (id) => {
+      setAppModule("mail");
+      openRef.current(id);
+    };
   }, []);
 
   // Works while typing too, unlike the other shortcuts.

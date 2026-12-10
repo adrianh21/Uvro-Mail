@@ -515,6 +515,15 @@ export interface Label {
 }
 
 /**
+ * Labeled is an address, phone number or website, with what kind it is
+ * ("home", "work", "mobile"…, as Google gives it).
+ */
+export interface Labeled {
+    "value": string;
+    "type": string;
+}
+
+/**
  * ListOptions picks the order of a view and narrows it down.
  */
 export interface ListOptions {
@@ -722,6 +731,70 @@ export interface MoveInput {
     "timeZone": string;
     "scope": string;
     "notify": boolean;
+}
+
+/**
+ * Person is a contact.
+ */
+export interface Person {
+    /**
+     * ResourceName is Google's name for the contact: people/… for your
+     * contacts, otherContacts/… for the others.
+     */
+    "resourceName": string;
+    "etag": string;
+
+    /**
+     * Other marks people you've emailed who aren't in your contacts; they
+     * can't be changed, only added to your contacts.
+     */
+    "other": boolean;
+
+    /**
+     * as shown, "" if there's none
+     */
+    "name": string;
+    "givenName": string;
+    "familyName": string;
+    "emails": Labeled[] | null;
+    "phones": Labeled[] | null;
+    "addresses": Labeled[] | null;
+    "websites": Labeled[] | null;
+    "company": string;
+    "jobTitle": string;
+
+    /**
+     * Birthday is YYYY-MM-DD, or --MM-DD when the year isn't known.
+     */
+    "birthday": string;
+    "notes": string;
+}
+
+/**
+ * PersonActivity is what you have to do with someone: recent mail and
+ * coming events.
+ */
+export interface PersonActivity {
+    "messages": MessageSummary[] | null;
+    "events": CalEvent[] | null;
+}
+
+/**
+ * PersonInput is a contact as the editor sends it.
+ */
+export interface PersonInput {
+    /**
+     * ResourceName is "" for a new contact.
+     */
+    "resourceName": string;
+    "givenName": string;
+    "familyName": string;
+    "emails": Labeled[] | null;
+    "phones": Labeled[] | null;
+    "company": string;
+    "jobTitle": string;
+    "birthday": string;
+    "notes": string;
 }
 
 /**

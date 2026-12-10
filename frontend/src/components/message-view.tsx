@@ -41,6 +41,7 @@ import {
 } from "lucide-react";
 import { useTheme } from "next-themes";
 import { toast } from "sonner";
+import { ContactCardAvatar } from "@/components/contact-card";
 import { SenderAvatar } from "@/components/sender-avatar";
 import { Button } from "@/components/ui/button";
 import {
@@ -948,7 +949,6 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
 
   const header = (
     <>
-      <SenderAvatar name={name} email={fromEmail} />
       <span className="min-w-0 flex-1 text-sm">
         {/* One line: the address is cut short first, the name only when it has to be. */}
         <Tip label={fromEmail && fromEmail !== name ? `${name} <${fromEmail}>` : name}>
@@ -970,6 +970,7 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
       <ContextMenu>
         <ContextMenuTrigger asChild>
           <div className="flex items-start gap-3">
+            <ContactCardAvatar name={name} email={fromEmail} />
             {single ? (
               <div className="flex min-w-0 flex-1 items-start gap-3">{header}</div>
             ) : (

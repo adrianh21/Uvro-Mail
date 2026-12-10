@@ -15,7 +15,7 @@ import { ACCENTS, type Accent, type EmailColors, getPrefs, setPrefs, UNDO_CHOICE
 import type { ReadingPane } from "@/lib/panes";
 import { cn } from "@/lib/utils";
 import { checkForUpdates, restartToUpdate, useUpdateStatus } from "@/lib/updates";
-import { MailService } from "../../bindings/uvromail/internal/mail";
+import { MailService, PeopleService } from "../../bindings/uvromail/internal/mail";
 
 export function SettingsDialog({ open, onOpenChange, email, aiConfigured, onAISettings }: {
   open: boolean;
@@ -143,6 +143,10 @@ export function SettingsDialog({ open, onOpenChange, email, aiConfigured, onAISe
               />
             </Section>
           )}
+
+          <Section title="People">
+            <PeopleField />
+          </Section>
 
           <Section title="Writing">
             <Choice
@@ -405,6 +409,47 @@ function ContactPhotosField() {
           : "Photos of people in your Google contacts and people you've emailed, instead of initials. The first time, Google asks you to let Uvro Mail read your contacts. Photos come from Google, never from the sender."
       }
       checked={contactPhotos}
+      disabled={busy}
+      onChange={change}
+    />
+  );
+}
+
+/** Connecting Google contacts may need Google's OK to see and edit them. */
+function PeopleField() {
+  const { people } = usePrefs();
+  const [busy, setBusy] = useState(false);
+
+  async function change(on: boolean) {
+    if (!on) {
+      setPrefs({ people: false });
+      return;
+    }
+    setBusy(true);
+    try {
+      await PeopleService.Enable();
+      setPrefs({ people: true });
+    } catch (e) {
+      notifyError(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <CheckboxField
+      label={
+        <>
+          Use my Google contacts
+          {busy && <Loader2 className="ml-1.5 inline size-3.5 animate-spin text-muted-foreground" />}
+        </>
+      }
+      hint={
+        busy
+          ? "Loading… If your browser opens, allow access there and come back."
+          : "Your contacts in People, on contact cards and as suggestions when you write. The first time, Google asks you to let Uvro Mail see and edit your contacts. Turning this off forgets the copy on this computer; your Google contacts stay as they are."
+      }
+      checked={people}
       disabled={busy}
       onChange={change}
     />

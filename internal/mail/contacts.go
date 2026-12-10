@@ -28,7 +28,8 @@ type Contact struct {
 var automatedSender = regexp.MustCompile(`^(no|do|donot)[-_.]?(not[-_.]?)?reply|^(mailer-daemon|postmaster|notifications?|bounces?)([-_.+@]|$)`)
 
 // SearchContacts suggests recipients from the local cache: people you've
-// written to first, then people who have written to you.
+// written to first, then your Google contacts (with People on), then people
+// who have written to you.
 func (m *MailService) SearchContacts(query string) ([]Contact, error) {
 	if m.store == nil {
 		return nil, errNotSignedIn
@@ -43,6 +44,12 @@ func (s *Store) SearchContacts(query string, limit int) ([]Contact, error) {
 	if len(words) == 0 {
 		return []Contact{}, nil
 	}
+	const (
+		fromThem = iota
+		fromYou
+		inContacts // your Google contacts
+		emailed    // Google's "other contacts"
+	)
 	rows, err := s.db.Query(`
 		SELECT r.email, r.name, 1, COUNT(*), MAX(m.date)
 		FROM message_recipients r JOIN messages m ON m.id = r.message_id
@@ -52,7 +59,9 @@ func (s *Store) SearchContacts(query string, limit int) ([]Contact, error) {
 		FROM messages m
 		WHERE m.from_email <> '' AND NOT EXISTS (SELECT 1 FROM message_labels x
 			WHERE x.message_id = m.id AND x.label_id IN ('SENT', 'DRAFT', 'SPAM', 'TRASH'))
-		GROUP BY m.from_email, m.from_name`)
+		GROUP BY m.from_email, m.from_name
+		UNION ALL
+		SELECT email, name, 2 + other, 0, 0 FROM people_emails`)
 	if err != nil {
 		return nil, err
 	}
@@ -62,16 +71,18 @@ func (s *Store) SearchContacts(query string, limit int) ([]Contact, error) {
 		Contact
 		sent     int   // messages you sent them
 		date     int64 // latest contact
+		contact  bool  // in your Google contacts
+		known    bool  // you've written to them, or they're a contact
 		nameSent bool  // the name is one you used yourself
 		nameDate int64
+		nameMine bool // the name is the one in your contacts
 	}
 	byEmail := map[string]*entry{}
 	for rows.Next() {
 		var email, name string
-		var isSent bool
-		var n int
+		var kind, n int
 		var date int64
-		if err := rows.Scan(&email, &name, &isSent, &n, &date); err != nil {
+		if err := rows.Scan(&email, &name, &kind, &n, &date); err != nil {
 			return nil, err
 		}
 		key := strings.ToLower(email)
@@ -80,13 +91,25 @@ func (s *Store) SearchContacts(query string, limit int) ([]Contact, error) {
 			e = &entry{Contact: Contact{Email: key}}
 			byEmail[key] = e
 		}
-		if isSent {
+		isSent := kind == fromYou
+		switch kind {
+		case fromYou:
 			e.sent += n
+			e.known = true
+		case inContacts:
+			e.contact, e.known = true, true
+		case emailed:
+			e.known = true
 		}
 		e.date = max(e.date, date)
 		// Names a sender picks for themselves are shown next to the address,
-		// so ignore ones posing as an address, and prefer names you've used.
-		if name == "" || strings.Contains(name, "@") {
+		// so ignore ones posing as an address, and prefer the name in your
+		// contacts, then names you've used.
+		if name == "" || strings.Contains(name, "@") || e.nameMine {
+			continue
+		}
+		if kind == inContacts {
+			e.Name, e.nameMine = name, true
 			continue
 		}
 		if e.Name == "" || (isSent && !e.nameSent) || (isSent == e.nameSent && date > e.nameDate) {
@@ -99,7 +122,7 @@ func (s *Store) SearchContacts(query string, limit int) ([]Contact, error) {
 
 	var found []*entry
 	for _, e := range byEmail {
-		if e.sent == 0 && automatedSender.MatchString(e.Email) {
+		if !e.known && automatedSender.MatchString(e.Email) {
 			continue
 		}
 		if matchesContact(e.Contact, words) {
@@ -107,13 +130,24 @@ func (s *Store) SearchContacts(query string, limit int) ([]Contact, error) {
 		}
 	}
 	slices.SortFunc(found, func(a, b *entry) int {
-		return cmp.Or(cmp.Compare(b.sent, a.sent), cmp.Compare(b.date, a.date), cmp.Compare(a.Email, b.Email))
+		return cmp.Or(cmp.Compare(b.sent, a.sent), boolCmp(b.contact, a.contact), cmp.Compare(b.date, a.date), cmp.Compare(a.Email, b.Email))
 	})
 	out := make([]Contact, 0, limit)
 	for _, e := range found[:min(limit, len(found))] {
 		out = append(out, e.Contact)
 	}
 	return out, nil
+}
+
+// boolCmp orders false before true.
+func boolCmp(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return 1
+	}
+	return -1
 }
 
 func matchesContact(c Contact, words []string) bool {

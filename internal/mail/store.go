@@ -62,6 +62,22 @@ CREATE TABLE IF NOT EXISTS cal_events (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS cal_events_start ON cal_events(start_ms);
 
+-- Google contacts (and "other contacts", people you've emailed), as JSON,
+-- with their addresses for finding a person by email.
+CREATE TABLE IF NOT EXISTS people (
+	resource_name TEXT PRIMARY KEY,
+	other         INTEGER NOT NULL,
+	sort_key      TEXT NOT NULL,
+	data          TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS people_emails (
+	email         TEXT NOT NULL,
+	resource_name TEXT NOT NULL,
+	name          TEXT NOT NULL,
+	other         INTEGER NOT NULL,
+	PRIMARY KEY (email, resource_name)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS meta (
 	key   TEXT PRIMARY KEY,
 	value TEXT NOT NULL
@@ -308,7 +324,8 @@ func (s *Store) reset(keepLocal bool) error {
 		}
 	} else {
 		// Another account (or signing out): its contacts go too.
-		for _, q := range []string{`DELETE FROM meta`, `DELETE FROM contact_photos`, `DELETE FROM cal_events`} {
+		for _, q := range []string{`DELETE FROM meta`, `DELETE FROM contact_photos`, `DELETE FROM cal_events`,
+			`DELETE FROM people`, `DELETE FROM people_emails`} {
 			if _, err := tx.Exec(q); err != nil {
 				return err
 			}

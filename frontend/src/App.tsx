@@ -9,15 +9,17 @@ import { TitleBar } from "@/components/title-bar";
 import { AppDialogs, confirmDialog } from "@/components/app-dialogs";
 import { AppRail } from "@/components/app-rail";
 import { CalendarApp } from "@/components/calendar/calendar-app";
+import { PeopleApp } from "@/components/people/people-app";
 import { openCalendarEvent, setAppModule, useAppModule } from "@/lib/app-module";
 import { forgetContactPhotos } from "@/lib/contact-photos";
+import { forgetPeople } from "@/lib/people";
 import { overlayOpen } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { notifyError } from "@/lib/notify";
 import { useComposing, usePrefs } from "@/lib/prefs";
 import { watchUpdates } from "@/lib/updates";
 import { TrayService } from "../bindings/uvromail/internal/desktop";
-import { CalendarService, MailService } from "../bindings/uvromail/internal/mail";
+import { CalendarService, MailService, PeopleService } from "../bindings/uvromail/internal/mail";
 import type { Status } from "../bindings/uvromail/internal/mail/models";
 
 /** The part of the app not shown: see-through, unclickable and left out by keyboard and screen readers. */
@@ -26,11 +28,14 @@ const HIDDEN = "pointer-events-none opacity-0";
 export default function App() {
   const [status, setStatus] = useState<Status | null>(null);
   const composing = useComposing();
-  const { closeToTray, autoAICheck, aiCheckNewSenders, contactPhotos, calendar, calendarReminders, calendarVisibility } = usePrefs();
+  const { closeToTray, autoAICheck, aiCheckNewSenders, contactPhotos, calendar, calendarReminders, calendarVisibility, people } =
+    usePrefs();
   const module = useAppModule();
-  // Calendar loads the first time it's opened, then stays like Mail does.
+  // Calendar and People load the first time they're opened, then stay like Mail does.
   const [calendarOpened, setCalendarOpened] = useState(false);
   if (module === "calendar" && !calendarOpened) setCalendarOpened(true);
+  const [peopleOpened, setPeopleOpened] = useState(false);
+  if (module === "people" && !peopleOpened) setPeopleOpened(true);
 
   // The setting lives with the other preferences; the window's close
   // button is handled in Go, so it's told whenever it changes.
@@ -55,6 +60,12 @@ export default function App() {
     CalendarService.SetCalendar(calendar).catch(() => {});
   }, [calendar]);
 
+  // Contacts are kept in Go while People is on; off, they're forgotten.
+  useEffect(() => {
+    PeopleService.SetPeople(people).catch(() => {});
+    if (!people) forgetPeople();
+  }, [people]);
+
   // Reminders come from Go, for the calendars shown here, whether Calendar
   // is open or not; a clicked one opens its event.
   useEffect(() => {
@@ -71,11 +82,11 @@ export default function App() {
     [],
   );
 
-  // Ctrl+1 and Ctrl+2 switch between Mail and Calendar, as in Outlook.
+  // Ctrl+1, 2 and 3 switch between Mail, Calendar and People, as in Outlook.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.defaultPrevented) return;
-      const to = ({ "1": "mail", "2": "calendar" } as const)[e.key as "1" | "2"];
+      const to = ({ "1": "mail", "2": "calendar", "3": "people" } as const)[e.key as "1" | "2" | "3"];
       if (!to || overlayOpen()) return;
       e.preventDefault();
       setAppModule(to);
@@ -136,6 +147,11 @@ export default function App() {
           {calendarOpened && (
             <div className={cn("absolute inset-0", module !== "calendar" && HIDDEN)} inert={module !== "calendar"}>
               <CalendarApp active={module === "calendar"} />
+            </div>
+          )}
+          {peopleOpened && (
+            <div className={cn("absolute inset-0", module !== "people" && HIDDEN)} inert={module !== "people"}>
+              <PeopleApp active={module === "people"} />
             </div>
           )}
         </div>
