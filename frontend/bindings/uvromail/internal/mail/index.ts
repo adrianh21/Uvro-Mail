@@ -3,9 +3,11 @@
 
 import * as CalendarService from "./calendarservice.js";
 import * as MailService from "./mailservice.js";
+import * as PeopleService from "./peopleservice.js";
 export {
     CalendarService,
-    MailService
+    MailService,
+    PeopleService
 };
 
 export type {
@@ -33,11 +35,15 @@ export type {
     Invite,
     InviteMatch,
     Label,
+    Labeled,
     ListOptions,
     MessageDetail,
     MessageInfo,
     MessageSummary,
     MoveInput,
+    Person,
+    PersonActivity,
+    PersonInput,
     QueuedSend,
     ReminderInput,
     Rule,

@@ -1,4 +1,4 @@
-import { CalendarDays, Mail } from "lucide-react";
+import { CalendarDays, Mail, Users } from "lucide-react";
 import { Tip } from "@/components/tip";
 import { type AppModule, setAppModule, useAppModule } from "@/lib/app-module";
 import { cn } from "@/lib/utils";
@@ -6,9 +6,10 @@ import { cn } from "@/lib/utils";
 const MODULES: { id: AppModule; label: string; keys: string; icon: typeof Mail }[] = [
   { id: "mail", label: "Mail", keys: "Ctrl+1", icon: Mail },
   { id: "calendar", label: "Calendar", keys: "Ctrl+2", icon: CalendarDays },
+  { id: "people", label: "People", keys: "Ctrl+3", icon: Users },
 ];
 
-/** The narrow bar on the far left that switches between Mail and Calendar. */
+/** The narrow bar on the far left that switches between Mail, Calendar and People. */
 export function AppRail() {
   const current = useAppModule();
   return (

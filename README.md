@@ -48,6 +48,13 @@ with Wails v3.
   overlaps in your calendar, with Yes / Maybe / No buttons that answer it in Google Calendar. Canceled meetings and
   guests' answers show too, from Google Calendar, Outlook and other calendar apps. The rest of today's events (or
   tomorrow's) are listed at the bottom of the Mail sidebar; click one to open it in Calendar.
+- **People (optional):** your Google contacts next to Mail and Calendar (Ctrl+3). Search them, add, change and
+  delete contacts (names, addresses, phone numbers, company, birthday, notes), and see your recent mail and coming
+  events with someone. People you've emailed but haven't saved are listed too, ready to add. Click a sender's
+  picture in Mail for their contact card: write to them, open them in People or add them to your contacts. With
+  People on, your contacts are suggested when you write, by the names you gave them. Contacts are kept on this
+  computer, so People works offline. Shortcuts: `c` new contact, `j`/`k` next and previous, `e` edit, `/`
+  search.
 - **Security checks:** incoming mail is checked for failed sender verification, look-alike and made-up addresses,
   senders using your name, account threats from new senders, misleading links and risky attachments. Suspicious
   messages get a warning in the list and over the message.
@@ -97,6 +104,11 @@ for `https://www.googleapis.com/auth/calendar.events` (see and change events),
 `https://www.googleapis.com/auth/calendar.calendarlist.readonly` (the list of your calendars) and
 `https://www.googleapis.com/auth/calendar.settings.readonly` (your time zone, first day of the week and time
 format). The app can't delete or share calendars. Add them under **Data access** if your consent screen lists scopes.
+
+People is optional as well. It uses the **People API** (the same one as contact photos); connecting it asks for
+`https://www.googleapis.com/auth/contacts` (see and change your contacts) and
+`https://www.googleapis.com/auth/contacts.other.readonly` (people you've emailed, read only). Add them under
+**Data access** if your consent screen lists scopes.
 
 ## Security
 
@@ -160,7 +172,9 @@ and can be edited on GitHub afterwards.
 | `internal/mail/threads.go` | Conversations: one row per thread, and the messages of a thread |
 | `internal/mail/labels.go` | Mark all read, empty Trash/Spam, label counts |
 | `internal/mail/search.go` | Gmail search, label creation, unread counts |
-| `internal/mail/contacts.go` | Recipient suggestions from the local cache |
+| `internal/mail/contacts.go` | Recipient suggestions from the local cache (people you've written to, your Google contacts, people who wrote to you) |
+| `internal/mail/people.go` | Optional People: Google contacts and other contacts loaded and kept here, add/change/delete, recent mail and events with someone |
+| `internal/mail/people_store.go` | The copy of contacts kept on this computer (SQLite), found by address |
 | `internal/mail/message.go` | Fetch + parse a full message (`enmime`), inline `cid:` images, body cache |
 | `internal/mail/invite.go` | Meeting invitations in mail: reads the iCalendar part (times in any time zone, cancellations, replies) |
 | `internal/mail/calendar_invite.go` | Finds an invitation's event in your calendar to answer it, and what it overlaps |
@@ -181,8 +195,12 @@ and can be edited on GitHub afterwards.
 | `internal/mail/ai.go` | AI with your Anthropic API key and chosen Claude model: summaries, reply drafts, writing help in compose (write / rewrite / proofread), inbox triage, natural-language search; results cached in SQLite |
 | `internal/desktop/update.go` | Automatic updates from GitHub releases, verified with `SHA256SUMS` |
 | `internal/desktop/tray.go` | Keep running in the notification area when the window is closed |
-| `frontend/src/App.tsx` | Picks screen: credentials setup → sign in → Mail or Calendar (both stay loaded) |
-| `frontend/src/components/app-rail.tsx` | The bar on the left that switches between Mail and Calendar |
+| `frontend/src/App.tsx` | Picks screen: credentials setup → sign in → Mail, Calendar or People (each stays loaded once opened) |
+| `frontend/src/components/app-rail.tsx` | The bar on the left that switches between Mail, Calendar and People |
+| `frontend/src/components/people/people-app.tsx` | People: connect screen, search, the list (yours, then people you've emailed), a person's details, recent mail and events |
+| `frontend/src/components/people/contact-editor.tsx` | Add or change a contact |
+| `frontend/src/components/contact-card.tsx` | A sender's contact card, opened from their picture in Mail |
+| `frontend/src/lib/people.ts` | Contacts loaded once for People and contact cards, search, birthdays |
 | `frontend/src/components/calendar/calendar-app.tsx` | Calendar: connect screen, sidebar (mini month, calendars), views, shortcuts, delete/answer flows |
 | `frontend/src/components/calendar/time-grid.tsx` | Day, work week and week: all-day row, side-by-side overlapping events, the current time, dragging to move or resize |
 | `frontend/src/components/calendar/drag.ts` | Dragging events: click vs. drag, Escape to cancel, dropping on another day |
@@ -206,7 +224,7 @@ and can be edited on GitHub afterwards.
 | `frontend/src/components/sender-avatar.tsx` | Sender initials in a color picked from the address |
 | `frontend/src/components/rich-editor.tsx` | Tiptap rich-text editor + plain-text conversion |
 | `frontend/src/components/ai.tsx` | AI settings, summary card, AI reply dialog, compose AI menu, triage dialog (suggestions only run when you apply them) |
-| `frontend/src/components/settings-dialog.tsx` | Settings: appearance, window, notifications, calendar, writing, saved replies, rules, images, updates, AI |
+| `frontend/src/components/settings-dialog.tsx` | Settings: appearance, window, notifications, calendar, people, writing, saved replies, rules, images, updates, AI |
 | `frontend/src/lib/prefs.ts` | Preferences saved on this computer (including saved replies, accent color and reading pane position) |
 | `frontend/src/lib/panes.ts` | Pane sizes and the reading pane position (right, below or off) |
 | `frontend/src/lib/calendar.ts` | Calendar dates, view ranges, event layout, repeat rules, event loading |
@@ -233,5 +251,5 @@ and can be edited on GitHub afterwards.
 12. ~~Calendar: views, events, invitations~~
 13. ~~Calendar: drag to move or resize, "this and following" for repeating events, reminders, offline copy~~
 14. ~~Meeting invitations in mail answered in place, today's agenda next to the inbox~~
-15. People: contact cards and contacts from Google
+15. ~~People: contact cards and contacts from Google~~
 16. Multiple accounts

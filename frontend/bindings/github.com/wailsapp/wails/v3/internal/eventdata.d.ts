@@ -21,6 +21,7 @@ declare module "@wailsio/runtime" {
             "mail:changed": number;
             "mail:new": mail$0.MessageSummary[] | null;
             "notification:open": string;
+            "people:changed": number;
             "send:done": mail$0.SendResult;
             "send:scheduled": mail$0.ScheduledResult;
             "sync:status": mail$0.SyncStatus;

@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 /** The parts of the app, switched from the rail on the left. */
-export type AppModule = "mail" | "calendar";
+export type AppModule = "mail" | "calendar" | "people";
 
 let current: AppModule = "mail";
 const listeners = new Set<() => void>();
@@ -51,10 +51,43 @@ export function useEventRequest() {
   return [r, done] as const;
 }
 
+/** A person to show in People, by address or Google's name for them. */
+export type PersonRequest = { email?: string; name?: string; resourceName?: string; edit?: boolean };
+
+let personRequest: PersonRequest | null = null;
+const personListeners = new Set<() => void>();
+
+/** Switches to People and shows someone there. */
+export function openPerson(r: PersonRequest) {
+  personRequest = r;
+  setAppModule("people");
+  personListeners.forEach((f) => f());
+}
+
+/** The person People was asked to show; done() when it's shown. */
+export function usePersonRequest() {
+  const r = useSyncExternalStore(
+    (f) => {
+      personListeners.add(f);
+      return () => personListeners.delete(f);
+    },
+    () => personRequest,
+  );
+  const done = () => {
+    personRequest = null;
+    personListeners.forEach((f) => f());
+  };
+  return [r, done] as const;
+}
+
 /**
  * Things any part of the app can ask for, filled in by the part that owns
- * them (Mail has the settings dialog).
+ * them (Mail has the settings dialog and the compose window).
  */
 export const appActions = {
   openSettings: () => {},
+  /** Starts a new message to someone, in Mail. */
+  writeTo: (_to: { name: string; email: string }) => {},
+  /** Opens a message in Mail. */
+  openMessage: (_id: string) => {},
 };

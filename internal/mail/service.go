@@ -94,6 +94,7 @@ type MailService struct {
 	gm       *gmail.Service
 	pp       *people.Service   // contacts, for their photos
 	cal      *calendar.Service // Google Calendar
+	tokens   oauth2.TokenSource // the sign-in, to ask Google what it may do
 	email    string
 	store    *Store
 	syncer   *syncer
@@ -123,6 +124,7 @@ type MailService struct {
 
 	contactPhotos atomic.Bool   // show contact photos (a preference)
 	calendarOn    atomic.Bool   // the calendar is turned on (a preference)
+	peopleOn      atomic.Bool   // Google contacts are turned on (a preference)
 	photoPoke     chan struct{} // wakes the contact photos loop
 	// calendarLoop keeps the calendar's copy and reminders going while
 	// signed in (set by the CalendarService).
@@ -224,6 +226,9 @@ func (m *MailService) signIn(ctx context.Context, extra ...string) error {
 	if m.calendarOn.Load() {
 		extra = append(extra, calendarScopes...)
 	}
+	if m.peopleOn.Load() {
+		extra = append(extra, peopleScopes...)
+	}
 	slices.Sort(extra)
 	cfg, err := loadOAuthConfig(slices.Compact(extra)...)
 	if err != nil {
@@ -248,7 +253,7 @@ func (m *MailService) SignOut() error {
 	clearScheduleFailures()
 	m.envelopes.forget()
 	m.mu.Lock()
-	m.gm, m.pp, m.cal, m.email, m.syncer = nil, nil, nil, "", nil
+	m.gm, m.pp, m.cal, m.email, m.syncer, m.tokens = nil, nil, nil, "", nil, nil
 	m.mu.Unlock()
 	if err := m.store.Reset(); err != nil {
 		return err
@@ -289,7 +294,8 @@ func (m *MailService) GetSyncStatus() SyncStatus {
 // --- internals ---
 
 func (m *MailService) connect(ctx context.Context, cfg *oauth2.Config, tok *oauth2.Token) error {
-	httpClient := oauth2.NewClient(context.Background(), newPersistingSource(cfg, tok))
+	tokens := newPersistingSource(cfg, tok)
+	httpClient := oauth2.NewClient(context.Background(), tokens)
 	gm, err := gmail.NewService(ctx, option.WithHTTPClient(httpClient))
 	if err != nil {
 		return err
@@ -328,7 +334,7 @@ func (m *MailService) connect(ctx context.Context, cfg *oauth2.Config, tok *oaut
 	trigger := make(chan struct{}, 1)
 
 	m.mu.Lock()
-	m.gm, m.pp, m.cal, m.email, m.syncer = gm, pp, cal, profile.EmailAddress, s
+	m.gm, m.pp, m.cal, m.email, m.syncer, m.tokens = gm, pp, cal, profile.EmailAddress, s, tokens
 	m.syncCtx, m.stopSync, m.syncDone, m.trigger = loopCtx, cancel, done, trigger
 	m.mu.Unlock()
 

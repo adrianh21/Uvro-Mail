@@ -48,6 +48,8 @@ export type Prefs = {
   mailAgenda: boolean;
   /** That agenda folded to its heading. */
   mailAgendaFolded: boolean;
+  /** Google contacts are connected (People). */
+  people: boolean;
 };
 
 const STORAGE_KEY = "uvro-prefs";
@@ -77,6 +79,7 @@ const DEFAULTS: Prefs = {
   calendarReminders: true,
   mailAgenda: true,
   mailAgendaFolded: false,
+  people: false,
 };
 
 function load(): Prefs {
@@ -112,6 +115,7 @@ function load(): Prefs {
     calendarReminders: bool(raw.calendarReminders, DEFAULTS.calendarReminders),
     mailAgenda: bool(raw.mailAgenda, DEFAULTS.mailAgenda),
     mailAgendaFolded: bool(raw.mailAgendaFolded, DEFAULTS.mailAgendaFolded),
+    people: bool(raw.people, DEFAULTS.people),
   };
 }
 

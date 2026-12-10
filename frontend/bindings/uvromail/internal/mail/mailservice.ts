@@ -448,7 +448,8 @@ export function Search(query: string): $CancellablePromise<$models.MessageSummar
 
 /**
  * SearchContacts suggests recipients from the local cache: people you've
- * written to first, then people who have written to you.
+ * written to first, then your Google contacts (with People on), then people
+ * who have written to you.
  */
 export function SearchContacts(query: string): $CancellablePromise<$models.Contact[] | null> {
     return $Call.ByID(2542869611, query);
