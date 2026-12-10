@@ -442,6 +442,64 @@ export interface InboxPage {
 }
 
 /**
+ * Invite is the meeting invitation a message carries.
+ */
+export interface Invite {
+    /**
+     * Method is what the message does: REQUEST (an invitation or an update),
+     * CANCEL, REPLY (a guest's answer), PUBLISH (just the event) or COUNTER.
+     */
+    "method": string;
+    "uid": string;
+
+    /**
+     * RecurrenceID is the occurrence of a repeating event the message is
+     * about (an RFC 3339 time or a date), "" for the whole event.
+     */
+    "recurrenceId": string;
+    "title": string;
+    "location": string;
+
+    /**
+     * Start and End are RFC 3339 times, or dates (YYYY-MM-DD) for all-day
+     * events, whose End is the day after the last one. Empty when the
+     * invitation's times can't be read.
+     */
+    "start": string;
+    "end": string;
+    "allDay": boolean;
+    "repeats": boolean;
+
+    /**
+     * Organizer is the organizer's name, or address when there's no name.
+     */
+    "organizer": string;
+    "organizerEmail": string;
+
+    /**
+     * ReplyFrom and Reply are who answered, and how (accepted, tentative,
+     * declined), in a REPLY.
+     */
+    "replyFrom": string;
+    "reply": string;
+}
+
+/**
+ * InviteMatch is an invitation's event in your calendar.
+ */
+export interface InviteMatch {
+    /**
+     * Event is nil when the invitation isn't in your calendar.
+     */
+    "event": CalEvent | null;
+
+    /**
+     * Conflicts are the titles of your other events at the same time.
+     */
+    "conflicts": string[] | null;
+}
+
+/**
  * Label is a Gmail label (system or user-created).
  */
 export interface Label {
@@ -534,6 +592,17 @@ export interface MessageDetail {
      * by older versions weren't).
      */
     "listChecked": boolean;
+
+    /**
+     * Invite is the meeting invitation the message carries, if any.
+     */
+    "invite": Invite | null;
+
+    /**
+     * InviteChecked marks bodies read for an invitation (bodies cached by
+     * older versions weren't).
+     */
+    "inviteChecked": boolean;
 }
 
 /**

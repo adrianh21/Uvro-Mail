@@ -66,12 +66,18 @@ func (f *fakeCalendar) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			{Id: "weekStart", Value: "1"}, {Id: "format24HourTime", Value: "true"}, {Id: "timezone", Value: "Europe/Amsterdam"},
 		}})
 	case len(parts) == 5 && parts[0] == "calendars" && parts[4] == "instances":
-		// A series' occurrences (with cancelled ones) before timeMax.
+		// A series' occurrences (with cancelled ones) before timeMax, or
+		// the one starting at originalStart.
 		max, _ := time.Parse(time.RFC3339, r.URL.Query().Get("timeMax"))
+		original := r.URL.Query().Get("originalStart")
 		var items []*calendar.Event
 		for _, e := range f.events[parts[1]] {
 			if e.RecurringEventId == parts[3] {
-				if at, err := whenOf(e.OriginalStartTime); err == nil && at.Before(max) {
+				if original != "" {
+					if sameStart(e.OriginalStartTime, original) {
+						items = append(items, e)
+					}
+				} else if at, err := whenOf(e.OriginalStartTime); err == nil && at.Before(max) {
 					items = append(items, e)
 				}
 			}
@@ -79,6 +85,17 @@ func (f *fakeCalendar) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(calendar.Events{Items: items})
 	case len(parts) == 3 && parts[0] == "calendars" && parts[2] == "events" && r.Method == http.MethodGet:
 		f.listedIDs = append(f.listedIDs, parts[1])
+		if uid := r.URL.Query().Get("iCalUID"); uid != "" {
+			// The event and its changed occurrences.
+			var items []*calendar.Event
+			for _, e := range f.events[parts[1]] {
+				if e.ICalUID == uid {
+					items = append(items, e)
+				}
+			}
+			json.NewEncoder(w).Encode(calendar.Events{Items: items})
+			return
+		}
 		if r.URL.Query().Get("singleEvents") != "true" || r.URL.Query().Get("timeMin") == "" {
 			http.Error(w, "expected singleEvents and a range", http.StatusBadRequest)
 			return

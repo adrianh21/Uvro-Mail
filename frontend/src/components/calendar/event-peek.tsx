@@ -9,7 +9,7 @@ import { reminderText, whenText } from "@/lib/calendar";
 import { cn } from "@/lib/utils";
 import type { CalEvent, Calendar } from "../../../bindings/uvromail/internal/mail/models";
 
-const ANSWERS = [
+export const ANSWERS = [
   { value: "accepted", label: "Yes", icon: Check },
   { value: "tentative", label: "Maybe", icon: HelpCircle },
   { value: "declined", label: "No", icon: X },

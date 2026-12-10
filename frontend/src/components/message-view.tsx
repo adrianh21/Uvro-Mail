@@ -77,6 +77,7 @@ import { AttachmentPreviewDialog, canPreview, useThumbnails } from "@/components
 import { SecurityBanner } from "@/components/security";
 import { askClaudeOnce, isAIAlarming, isAlarming, useCachedSecurityAI, useSecurityReport } from "@/lib/security";
 import { SummaryCard } from "@/components/ai";
+import { InviteCard } from "@/components/invite-card";
 import type { ComposeMode } from "@/components/compose-dialog";
 import { cn } from "@/lib/utils";
 import { errorMessage, formatMailDate } from "@/lib/format";
@@ -1106,6 +1107,7 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
               </Button>
             </div>
           )}
+          {msg.invite && <InviteCard invite={msg.invite} canAnswer={!spamOrScam} />}
           {remoteCount > 0 && !allowRemote ? (
             <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/40 px-3 py-2 text-sm">
               <ImageOff className="size-4 shrink-0 text-muted-foreground" />

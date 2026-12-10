@@ -86,6 +86,7 @@ type CalendarService struct {
 	mu         sync.Mutex
 	info       map[string]calInfo // by calendar
 	infoAt     time.Time
+	primary    string          // the primary calendar's ID, once known
 	visibility map[string]bool // calendars shown or hidden in the app; nil until known
 	fired      map[string]time.Time
 
@@ -363,6 +364,11 @@ func (c *CalendarService) loadCalendars(ctx context.Context) ([]Calendar, error)
 	}
 	c.mu.Lock()
 	c.info, c.infoAt = info, time.Now()
+	for _, cal := range out {
+		if cal.Primary {
+			c.primary = cal.ID
+		}
+	}
 	c.mu.Unlock()
 	slices.SortStableFunc(out, func(a, b Calendar) int {
 		switch {
