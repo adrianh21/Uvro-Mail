@@ -124,6 +124,7 @@ import { CommandPalette, type Command } from "@/components/command-palette";
 import { SettingsDialog } from "@/components/settings-dialog";
 import { RuleDialog } from "@/components/rules";
 import { NudgeBar } from "@/components/nudges";
+import { TodayAgenda } from "@/components/today-agenda";
 import { PaneResizer } from "@/components/pane-resizer";
 import { LabelPicker } from "@/components/label-picker";
 import { ShortcutsDialog } from "@/components/shortcuts-dialog";
@@ -2138,6 +2139,7 @@ export function Inbox({ email, onSignOut, active = true }: {
               </ContextMenuItem>
             </ContextMenuContent>
           </ContextMenu>
+          {!rail && prefs.calendar && prefs.mailAgenda && <TodayAgenda />}
           <div className="w-full border-t pt-2">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>

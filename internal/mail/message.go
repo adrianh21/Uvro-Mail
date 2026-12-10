@@ -8,6 +8,7 @@ import (
 	netmail "net/mail"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jhillyerd/enmime/v2"
 	"google.golang.org/api/gmail/v1"
@@ -57,11 +58,26 @@ type MessageDetail struct {
 	// ListChecked marks bodies whose list headers were read (bodies cached
 	// by older versions weren't).
 	ListChecked bool `json:"listChecked"`
+	// Invite is the meeting invitation the message carries, if any.
+	Invite *Invite `json:"invite"`
+	// InviteChecked marks bodies read for an invitation (bodies cached by
+	// older versions weren't).
+	InviteChecked bool `json:"inviteChecked"`
 }
 
 // GetMessage returns a parsed message, from the cache when possible.
 func (m *MailService) GetMessage(ctx context.Context, id string) (MessageDetail, error) {
 	if d, ok, err := m.store.GetBody(id); err == nil && ok {
+		if !d.InviteChecked && mayHaveInvite(d) {
+			// Read again for an invitation; what's saved will do offline.
+			if fresh, err := m.fetchMessage(ctx, id); err == nil {
+				if err := m.store.PutBody(fresh); err != nil {
+					log.Printf("cache message body %s: %v", id, err)
+				}
+				fresh.Unread, fresh.Starred, fresh.Labels = d.Unread, d.Starred, d.Labels
+				d = fresh
+			}
+		}
 		if !d.ListChecked {
 			m.listUnsubscribe(ctx, &d)
 		}
@@ -79,6 +95,22 @@ func (m *MailService) GetMessage(ctx context.Context, id string) (MessageDetail,
 	d.Code = findCode(d)
 	d.Unsubscribed = m.unsubscribed(id)
 	return d, nil
+}
+
+// Saved messages read before invitations were looked for are read again
+// when they're this recent, or have a calendar file attached.
+const inviteRecheckFor = 30 * 24 * time.Hour
+
+// mayHaveInvite tells whether a message saved before invitations were looked
+// for is worth reading again for one.
+func mayHaveInvite(d MessageDetail) bool {
+	if time.Since(time.UnixMilli(d.Date)) < inviteRecheckFor {
+		return true
+	}
+	return slices.ContainsFunc(d.Attachments, func(a Attachment) bool {
+		ct := strings.ToLower(a.ContentType)
+		return ct == "text/calendar" || ct == "application/ics" || strings.HasSuffix(strings.ToLower(a.Filename), ".ics")
+	})
 }
 
 func (m *MailService) unsubscribed(id string) bool {
@@ -111,6 +143,9 @@ func buildDetail(msg *gmail.Message, env *enmime.Envelope) MessageDetail {
 
 		Unsubscribe: parseListUnsubscribe(env.GetHeader("List-Unsubscribe"), env.GetHeader("List-Unsubscribe-Post")),
 		ListChecked: true,
+
+		Invite:        findInvite(env),
+		InviteChecked: true,
 	}
 
 	from := env.GetHeader("From")

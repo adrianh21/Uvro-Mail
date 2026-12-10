@@ -44,6 +44,10 @@ export type Prefs = {
   calendarVisibility: Record<string, boolean>;
   /** Event reminders pop up as notifications. */
   calendarReminders: boolean;
+  /** Today's events at the bottom of the Mail sidebar. */
+  mailAgenda: boolean;
+  /** That agenda folded to its heading. */
+  mailAgendaFolded: boolean;
 };
 
 const STORAGE_KEY = "uvro-prefs";
@@ -71,6 +75,8 @@ const DEFAULTS: Prefs = {
   calendarView: "week",
   calendarVisibility: {},
   calendarReminders: true,
+  mailAgenda: true,
+  mailAgendaFolded: false,
 };
 
 function load(): Prefs {
@@ -104,6 +110,8 @@ function load(): Prefs {
     calendarView: CALENDAR_VIEWS.includes(raw.calendarView as CalendarView) ? raw.calendarView! : DEFAULTS.calendarView,
     calendarVisibility: visibility(raw.calendarVisibility),
     calendarReminders: bool(raw.calendarReminders, DEFAULTS.calendarReminders),
+    mailAgenda: bool(raw.mailAgenda, DEFAULTS.mailAgenda),
+    mailAgendaFolded: bool(raw.mailAgendaFolded, DEFAULTS.mailAgendaFolded),
   };
 }
 

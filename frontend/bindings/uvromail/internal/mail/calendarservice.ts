@@ -65,6 +65,14 @@ export function Events(calendarIDs: string[] | null, $from: number, to: number):
 }
 
 /**
+ * FindInvite finds a mail's invitation in your primary calendar, and the
+ * events it overlaps.
+ */
+export function FindInvite(inv: $models.Invite): $CancellablePromise<$models.InviteMatch> {
+    return $Call.ByID(3405219745, inv);
+}
+
+/**
  * MoveEvent moves or resizes an event: the occurrence, the whole series or
  * the series from the occurrence on (Scope), keeping everything else.
  */

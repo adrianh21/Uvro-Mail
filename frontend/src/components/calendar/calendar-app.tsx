@@ -42,6 +42,17 @@ import { cn } from "@/lib/utils";
 import { CalendarService } from "../../../bindings/uvromail/internal/mail";
 import type { CalEvent, Calendar } from "../../../bindings/uvromail/internal/mail/models";
 
+/**
+ * Calls then with an event's chip once it's drawn (Calendar may only just
+ * have opened), or with null if it isn't within a second.
+ */
+function whenDrawn(key: string, then: (el: HTMLElement | null) => void, frames = 60) {
+  const el = document.querySelector<HTMLElement>(`[data-event-key="${CSS.escape(key)}"]`);
+  if (el && el.getBoundingClientRect().width > 0) then(el);
+  else if (frames <= 0) then(null);
+  else requestAnimationFrame(() => whenDrawn(key, then, frames - 1));
+}
+
 /** Google Calendar, beside Mail. */
 export function CalendarApp({ active }: { active: boolean }) {
   const { calendar } = usePrefs();
@@ -139,11 +150,14 @@ function CalendarMain({ active }: { active: boolean }) {
   const step = (dir: 1 | -1) => setAnchor((a) => stepAnchor(view, a, dir));
 
   function openEvent(e: CalEvent, el: HTMLElement | null) {
+    // Scrolled to, so the details show beside it.
+    el?.scrollIntoView({ block: "nearest", inline: "nearest" });
     let rect = el?.getBoundingClientRect();
     if (!rect) {
       // Not on screen: by the top of the view.
       const m = mainRef.current?.getBoundingClientRect();
-      rect = new DOMRect((m?.left ?? 0) + (m?.width ?? 0) / 2 - 192, (m?.top ?? 0) + 56, 1, 1);
+      const area = m && m.width > 0 ? m : new DOMRect(0, 0, window.innerWidth, window.innerHeight);
+      rect = new DOMRect(area.left + area.width / 2 - 192, area.top + 56, 1, 1);
     }
     setPeek({ event: e, rect });
   }
@@ -162,10 +176,7 @@ function CalendarMain({ active }: { active: boolean }) {
     const e = events.find((x) => x.id === request.eventId && x.calendarId === request.calendarId);
     if (e) {
       requestDone();
-      // Once its chip is drawn.
-      requestAnimationFrame(() =>
-        openEvent(e, document.querySelector<HTMLElement>(`[data-event-key="${CSS.escape(eventKey(e))}"]`)),
-      );
+      whenDrawn(eventKey(e), (el) => openEvent(e, el));
     } else if (!loading) {
       requestDone();
       CalendarService.Event(request.calendarId, request.eventId)

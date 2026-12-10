@@ -42,8 +42,12 @@ with Wails v3.
   when it ends. For a repeating event you choose this event, this and the following events, or all of them.
   Set each event's reminders; they pop up as Windows notifications even when Calendar isn't open, and clicking
   one opens the event. The weeks around today are kept on this computer, so Calendar opens instantly and still
-  shows your events when you're offline. Calendar has its own keyboard shortcuts (`t` today, `j`/`k` next and previous, `d` `x` `w` `m` `a` for the views,
-  `c` new event).
+  shows your events when you're offline. Calendar has its own keyboard shortcuts (`t` today, `j`/`k` next and
+  previous, `d` `x` `w` `m` `a` for the views, `c` new event).
+- **Meeting invitations in Mail:** an invitation shows when and where the meeting is, who organized it and what it
+  overlaps in your calendar, with Yes / Maybe / No buttons that answer it in Google Calendar. Canceled meetings and
+  guests' answers show too, from Google Calendar, Outlook and other calendar apps. The rest of today's events (or
+  tomorrow's) are listed at the bottom of the Mail sidebar; click one to open it in Calendar.
 - **Security checks:** incoming mail is checked for failed sender verification, look-alike and made-up addresses,
   senders using your name, account threats from new senders, misleading links and risky attachments. Suspicious
   messages get a warning in the list and over the message.
@@ -158,6 +162,8 @@ and can be edited on GitHub afterwards.
 | `internal/mail/search.go` | Gmail search, label creation, unread counts |
 | `internal/mail/contacts.go` | Recipient suggestions from the local cache |
 | `internal/mail/message.go` | Fetch + parse a full message (`enmime`), inline `cid:` images, body cache |
+| `internal/mail/invite.go` | Meeting invitations in mail: reads the iCalendar part (times in any time zone, cancellations, replies) |
+| `internal/mail/calendar_invite.go` | Finds an invitation's event in your calendar to answer it, and what it overlaps |
 | `internal/mail/details.go` | Message details: headers, authentication results, original `.eml` download |
 | `internal/mail/attachments.go` | Save attachments via the native Save dialog (sanitized file names; files are never opened or run) |
 | `internal/mail/contact_photos.go` | Optional contact photos: People API (contacts and other contacts), photos downloaded when first shown and cached |
@@ -187,6 +193,8 @@ and can be edited on GitHub afterwards.
 | `frontend/src/components/calendar/mini-month.tsx` | The small month in the Calendar sidebar |
 | `frontend/src/components/inbox.tsx` | Sidebar, virtualized message list (loads more as you scroll) with sort/filter, multi-select + bulk actions, reading pane, keyboard shortcuts |
 | `frontend/src/components/message-view.tsx` | Reading pane: messages of a conversation, security banner, actions |
+| `frontend/src/components/invite-card.tsx` | A meeting invitation in a message, answered in place |
+| `frontend/src/components/today-agenda.tsx` | The rest of today's events at the bottom of the Mail sidebar |
 | `frontend/src/components/email-frame.tsx` | Safe email renderer: DOMPurify + sandboxed iframe + CSP, remote images opt-in, link address tooltips |
 | `frontend/src/components/snooze.tsx` | Snooze and schedule-send dialogs: quick choices or a date and time |
 | `frontend/src/components/rules.tsx` | "Always do this" rule dialog and the Rules list in Settings |
@@ -198,7 +206,7 @@ and can be edited on GitHub afterwards.
 | `frontend/src/components/sender-avatar.tsx` | Sender initials in a color picked from the address |
 | `frontend/src/components/rich-editor.tsx` | Tiptap rich-text editor + plain-text conversion |
 | `frontend/src/components/ai.tsx` | AI settings, summary card, AI reply dialog, compose AI menu, triage dialog (suggestions only run when you apply them) |
-| `frontend/src/components/settings-dialog.tsx` | Settings: appearance, window, notifications, writing, saved replies, rules, images, updates, AI |
+| `frontend/src/components/settings-dialog.tsx` | Settings: appearance, window, notifications, calendar, writing, saved replies, rules, images, updates, AI |
 | `frontend/src/lib/prefs.ts` | Preferences saved on this computer (including saved replies, accent color and reading pane position) |
 | `frontend/src/lib/panes.ts` | Pane sizes and the reading pane position (right, below or off) |
 | `frontend/src/lib/calendar.ts` | Calendar dates, view ranges, event layout, repeat rules, event loading |
@@ -224,6 +232,6 @@ and can be edited on GitHub afterwards.
 11. ~~Reply in place, attachment previews, sender avatars, reading pane position, accent colors~~
 12. ~~Calendar: views, events, invitations~~
 13. ~~Calendar: drag to move or resize, "this and following" for repeating events, reminders, offline copy~~
-14. Meeting invitations in mail answered in place, today's agenda next to the inbox
+14. ~~Meeting invitations in mail answered in place, today's agenda next to the inbox~~
 15. People: contact cards and contacts from Google
 16. Multiple accounts

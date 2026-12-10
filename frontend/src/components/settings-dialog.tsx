@@ -133,6 +133,17 @@ export function SettingsDialog({ open, onOpenChange, email, aiConfigured, onAISe
             </Button>
           </Section>
 
+          {prefs.calendar && (
+            <Section title="Calendar">
+              <CheckboxField
+                label="Show today's agenda in Mail"
+                hint="Lists the rest of today's events (or tomorrow's) at the bottom of the Mail sidebar. Click one to open it in Calendar."
+                checked={prefs.mailAgenda}
+                onChange={(mailAgenda) => setPrefs({ mailAgenda })}
+              />
+            </Section>
+          )}
+
           <Section title="Writing">
             <Choice
               label="Undo send"

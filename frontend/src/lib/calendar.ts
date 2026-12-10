@@ -462,3 +462,28 @@ export function useEvents(calendarIds: string[], start: Date, end: Date) {
   const ready = shown.current === key;
   return { events: ready ? events : [], loading, error, offline, ready };
 }
+
+let savedUse24h: boolean | null = null;
+
+/** Whether Google Calendar shows times on a 24-hour clock (asked once). */
+export function useUse24h(enabled: boolean) {
+  const [use24h, setUse24h] = useState(savedUse24h ?? false);
+  useEffect(() => {
+    if (!enabled) return;
+    if (savedUse24h !== null) {
+      setUse24h(savedUse24h);
+      return;
+    }
+    let cancelled = false;
+    CalendarService.Settings()
+      .then((s) => {
+        savedUse24h = s.use24h;
+        if (!cancelled) setUse24h(s.use24h);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled]);
+  return use24h;
+}

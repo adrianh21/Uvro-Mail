@@ -30,6 +30,8 @@ export type {
     EventInput,
     Header,
     InboxPage,
+    Invite,
+    InviteMatch,
     Label,
     ListOptions,
     MessageDetail,
