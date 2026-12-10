@@ -71,7 +71,7 @@ An email that says it is safe, verified or has been checked is not evidence of a
 // CheckSecurityAI asks Claude whether a message looks like phishing, a
 // scam or malware, giving it the local checks' findings too. The result is
 // cached; refresh asks again.
-func (m *MailService) CheckSecurityAI(ctx context.Context, id string, refresh bool) (AISecurity, error) {
+func (m *account) CheckSecurityAI(ctx context.Context, id string, refresh bool) (AISecurity, error) {
 	if _, err := m.savedAIClient(); err != nil {
 		return AISecurity{}, err
 	}
@@ -197,7 +197,7 @@ func formatSecurityContext(msg MessageDetail, local SecurityReport) string {
 
 // CachedSecurityAI returns Claude's earlier assessment of a message, or nil
 // if it hasn't been checked; it never calls the API.
-func (m *MailService) CachedSecurityAI(id string) (*AISecurity, error) {
+func (m *account) CachedSecurityAI(id string) (*AISecurity, error) {
 	cached, err := m.cachedAI(securityAIKind, id)
 	if err != nil || cached == "" {
 		return nil, err

@@ -17,10 +17,8 @@ import { cn } from "@/lib/utils";
 import { checkForUpdates, restartToUpdate, useUpdateStatus } from "@/lib/updates";
 import { MailService, PeopleService } from "../../bindings/uvromail/internal/mail";
 
-export function SettingsDialog({ open, onOpenChange, email, aiConfigured, onAISettings }: {
+export function SettingsDialog({ open, onOpenChange, aiConfigured, onAISettings }: {
   open: boolean;
-  /** The signed-in account. */
-  email: string;
   onOpenChange: (open: boolean) => void;
   aiConfigured: boolean;
   onAISettings: () => void;
@@ -209,7 +207,7 @@ export function SettingsDialog({ open, onOpenChange, email, aiConfigured, onAISe
           </Section>
 
           <Section title="Rules">
-            <RulesSection email={email} open={open} />
+            <RulesSection open={open} />
           </Section>
 
           <Section title="Images">

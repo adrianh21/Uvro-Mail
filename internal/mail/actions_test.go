@@ -6,9 +6,9 @@ import (
 	"testing"
 )
 
-// newTestService returns a signed-in MailService backed by the fake Gmail,
+// newTestService returns a signed-in account backed by the fake Gmail,
 // after one full sync.
-func newTestService(t *testing.T, f *fakeGmail) (*MailService, *syncer) {
+func newTestService(t *testing.T, f *fakeGmail) (*account, *syncer) {
 	t.Helper()
 	s, store, _ := newTestSyncer(t, f)
 	if err := s.Sync(context.Background()); err != nil {
@@ -16,10 +16,10 @@ func newTestService(t *testing.T, f *fakeGmail) (*MailService, *syncer) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	return &MailService{gm: s.gm, email: "me@example.com", store: store, syncer: s, syncCtx: ctx}, s
+	return &account{gm: s.gm, email: "me@example.com", store: store, syncer: s, syncCtx: ctx}, s
 }
 
-func view(t *testing.T, m *MailService, v string) []string {
+func view(t *testing.T, m *account, v string) []string {
 	t.Helper()
 	page, _, err := m.store.ListByLabel(v, "", 100)
 	if err != nil {

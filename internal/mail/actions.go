@@ -15,7 +15,7 @@ import (
 const batchModifyLimit = 1000
 
 // ListLabels returns all Gmail labels (system and user), from the cache.
-func (m *MailService) ListLabels() ([]Label, error) {
+func (m *account) ListLabels() ([]Label, error) {
 	return m.store.ListLabels()
 }
 
@@ -23,7 +23,7 @@ func (m *MailService) ListLabels() ([]Label, error) {
 // "INBOX", "STARRED", "SENT", a user label id, or "ALL" for all mail.
 // Opening a view other than the inbox for the first time downloads its
 // recent messages in the background. opts sorts and filters the view.
-func (m *MailService) ListMessages(view, cursor string, limit int, opts ListOptions) (InboxPage, error) {
+func (m *account) ListMessages(view, cursor string, limit int, opts ListOptions) (InboxPage, error) {
 	if view == "" {
 		view = "INBOX"
 	}
@@ -44,7 +44,7 @@ func (m *MailService) ListMessages(view, cursor string, limit int, opts ListOpti
 // GetMessageLabels returns the cached label ids of each message, so the UI can
 // refresh the open message and undo exactly what changed. Messages that aren't
 // cached are left out.
-func (m *MailService) GetMessageLabels(ids []string) (map[string][]string, error) {
+func (m *account) GetMessageLabels(ids []string) (map[string][]string, error) {
 	if m.store == nil {
 		return nil, errNotSignedIn
 	}
@@ -65,17 +65,17 @@ func (m *MailService) GetMessageLabels(ids []string) (map[string][]string, error
 }
 
 // Archive removes messages from the inbox.
-func (m *MailService) Archive(ctx context.Context, ids []string) error {
+func (m *account) Archive(ctx context.Context, ids []string) error {
 	return m.ModifyLabels(ctx, ids, nil, []string{"INBOX"})
 }
 
 // MoveToInbox puts messages back in the inbox (undo for Archive).
-func (m *MailService) MoveToInbox(ctx context.Context, ids []string) error {
+func (m *account) MoveToInbox(ctx context.Context, ids []string) error {
 	return m.ModifyLabels(ctx, ids, []string{"INBOX"}, nil)
 }
 
 // SetStarred stars or unstars messages.
-func (m *MailService) SetStarred(ctx context.Context, ids []string, starred bool) error {
+func (m *account) SetStarred(ctx context.Context, ids []string, starred bool) error {
 	if starred {
 		return m.ModifyLabels(ctx, ids, []string{"STARRED"}, nil)
 	}
@@ -83,7 +83,7 @@ func (m *MailService) SetStarred(ctx context.Context, ids []string, starred bool
 }
 
 // SetUnread marks messages read or unread.
-func (m *MailService) SetUnread(ctx context.Context, ids []string, unread bool) error {
+func (m *account) SetUnread(ctx context.Context, ids []string, unread bool) error {
 	if unread {
 		return m.ModifyLabels(ctx, ids, []string{"UNREAD"}, nil)
 	}
@@ -92,7 +92,7 @@ func (m *MailService) SetUnread(ctx context.Context, ids []string, unread bool) 
 
 // ModifyLabels adds and removes labels on messages in Gmail, then updates
 // the local cache immediately (the next history sync confirms it).
-func (m *MailService) ModifyLabels(ctx context.Context, ids, add, remove []string) error {
+func (m *account) ModifyLabels(ctx context.Context, ids, add, remove []string) error {
 	if len(ids) == 0 || (len(add) == 0 && len(remove) == 0) {
 		return nil
 	}
@@ -124,7 +124,7 @@ func (m *MailService) ModifyLabels(ctx context.Context, ids, add, remove []strin
 // Trash moves messages to the trash. Gmail takes trashed mail out of Spam,
 // so the cache does too; otherwise the Spam view would list it until the
 // next sync.
-func (m *MailService) Trash(ctx context.Context, ids []string) error {
+func (m *account) Trash(ctx context.Context, ids []string) error {
 	gm, err := m.client()
 	if err != nil {
 		return err
@@ -145,7 +145,7 @@ func (m *MailService) Trash(ctx context.Context, ids []string) error {
 
 // Untrash restores messages from the trash (undo for Trash). Gmail decides
 // which labels come back, so the messages are re-fetched afterwards.
-func (m *MailService) Untrash(ctx context.Context, ids []string) error {
+func (m *account) Untrash(ctx context.Context, ids []string) error {
 	gm, err := m.client()
 	if err != nil {
 		return err
@@ -171,18 +171,18 @@ func (m *MailService) Untrash(ctx context.Context, ids []string) error {
 
 // --- helpers ---
 
-func (m *MailService) notifyChanged() {
+func (m *account) notifyChanged() {
 	emit[int64](EventMailChanged)(time.Now().UnixMilli())
 }
 
-func (m *MailService) currentSyncer() *syncer {
+func (m *account) currentSyncer() *syncer {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.syncer
 }
 
 // backfill downloads a view's recent messages in the background (once).
-func (m *MailService) backfill(view string) {
+func (m *account) backfill(view string) {
 	m.mu.Lock()
 	s, loopCtx := m.syncer, m.syncCtx
 	m.mu.Unlock()

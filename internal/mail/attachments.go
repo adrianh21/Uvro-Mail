@@ -23,7 +23,7 @@ var savedFiles sync.Map // path -> struct{}
 // SaveAttachment downloads attachment number index of a message and writes
 // it where the user chooses in a Save dialog. It returns the saved path, or
 // "" if the dialog was cancelled. Attachments are never opened or run.
-func (m *MailService) SaveAttachment(ctx context.Context, messageID string, index int) (string, error) {
+func (m *account) SaveAttachment(ctx context.Context, messageID string, index int) (string, error) {
 	env, err := m.envelope(ctx, messageID)
 	if err != nil {
 		return "", err
@@ -50,7 +50,7 @@ func (m *MailService) SaveAttachment(ctx context.Context, messageID string, inde
 }
 
 // ShowSavedFile opens the folder containing a file saved by SaveAttachment.
-func (m *MailService) ShowSavedFile(path string) error {
+func (m *account) ShowSavedFile(path string) error {
 	path = filepath.Clean(path)
 	if _, ok := savedFiles.Load(path); !ok {
 		return errors.New("unknown file")
@@ -74,7 +74,7 @@ func isDir(path string) bool {
 }
 
 // fetchEnvelope downloads a message in raw form and parses it.
-func (m *MailService) fetchEnvelope(ctx context.Context, id string) (*gmail.Message, *enmime.Envelope, error) {
+func (m *account) fetchEnvelope(ctx context.Context, id string) (*gmail.Message, *enmime.Envelope, error) {
 	gm, err := m.client()
 	if err != nil {
 		return nil, nil, err

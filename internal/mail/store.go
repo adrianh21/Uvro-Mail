@@ -170,13 +170,19 @@ type Store struct {
 	db *sql.DB
 }
 
-// DefaultStorePath is %LOCALAPPDATA%\UvroMail\mail.db (a cache, so not roaming).
-func DefaultStorePath() (string, error) {
+// StorePath is where an account's cache lives: %LOCALAPPDATA%\UvroMail\mail.db
+// for the first account (as before there were several), mail-N.db for the
+// others. It's a cache, so not roaming.
+func StorePath(key string) (string, error) {
 	base, err := os.UserCacheDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(base, appDirName, "mail.db"), nil
+	name := "mail.db"
+	if key != firstAccountKey {
+		name = "mail-" + key + ".db"
+	}
+	return filepath.Join(base, appDirName, name), nil
 }
 
 // OpenStore opens (creating if needed) the cache at path. Use ":memory:" in tests.
@@ -725,6 +731,7 @@ func (s *Store) PutBody(d MessageDetail) error {
 
 // Label is a Gmail label (system or user-created).
 type Label struct {
+	Account    string `json:"account"` // whose label it is ("" for Gmail's own in the combined list)
 	ID         string `json:"id"`
 	Name       string `json:"name"`
 	Type       string `json:"type"` // "system" | "user"
@@ -854,4 +861,3 @@ func (s *Store) PutAIResult(kind, id, result string) error {
 		id, kind, result, time.Now().UnixMilli(), id)
 	return err
 }
-

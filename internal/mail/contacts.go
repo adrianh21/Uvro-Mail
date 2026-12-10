@@ -30,7 +30,7 @@ var automatedSender = regexp.MustCompile(`^(no|do|donot)[-_.]?(not[-_.]?)?reply|
 // SearchContacts suggests recipients from the local cache: people you've
 // written to first, then your Google contacts (with People on), then people
 // who have written to you.
-func (m *MailService) SearchContacts(query string) ([]Contact, error) {
+func (m *account) SearchContacts(query string) ([]Contact, error) {
 	if m.store == nil {
 		return nil, errNotSignedIn
 	}

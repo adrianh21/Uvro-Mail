@@ -60,6 +60,28 @@ export interface AIStatus {
 }
 
 /**
+ * AccountInfo describes one of your accounts.
+ */
+export interface AccountInfo {
+    /**
+     * what its IDs start with ("1", "2"…)
+     */
+    "key": string;
+    "email": string;
+
+    /**
+     * your name, as Gmail shows it ("" if unknown)
+     */
+    "name": string;
+
+    /**
+     * SignedIn is false when its sign-in couldn't be restored (revoked, or
+     * offline when the app started): sign in again to use it.
+     */
+    "signedIn": boolean;
+}
+
+/**
  * Attachment describes a file attached to a message; its position in
  * MessageDetail.Attachments is the index SaveAttachment takes.
  */
@@ -133,6 +155,7 @@ export interface AuthCheck {
  * CalEvent is an event, or one occurrence of a repeating one.
  */
 export interface CalEvent {
+    "account": string;
     "id": string;
     "calendarId": string;
     "title": string;
@@ -212,6 +235,10 @@ export interface CalEvent {
  * Calendar is one of your calendars.
  */
 export interface Calendar {
+    /**
+     * whose calendar it is
+     */
+    "account": string;
     "id": string;
     "name": string;
     "color": string;
@@ -314,6 +341,11 @@ export interface ContactPhoto {
  * Draft is a message being composed in the UI.
  */
 export interface Draft {
+    /**
+     * Account is the account it's sent from ("" for the first).
+     */
+    "account": string;
+
     /**
      * DraftID is the Gmail draft id once the draft has been saved.
      */
@@ -446,6 +478,11 @@ export interface InboxPage {
  */
 export interface Invite {
     /**
+     * Account is whose mail carried it.
+     */
+    "account": string;
+
+    /**
      * Method is what the message does: REQUEST (an invitation or an update),
      * CANCEL, REPLY (a guest's answer), PUBLISH (just the event) or COUNTER.
      */
@@ -503,6 +540,10 @@ export interface InviteMatch {
  * Label is a Gmail label (system or user-created).
  */
 export interface Label {
+    /**
+     * whose label it is ("" for Gmail's own in the combined list)
+     */
+    "account": string;
     "id": string;
     "name": string;
 
@@ -545,6 +586,7 @@ export interface ListOptions {
  * MessageDetail is a fully parsed message for the reading pane.
  */
 export interface MessageDetail {
+    "account": string;
     "id": string;
     "threadId": string;
     "subject": string;
@@ -654,6 +696,10 @@ export interface MessageInfo {
  * MessageSummary is one row in a message list.
  */
 export interface MessageSummary {
+    /**
+     * Account is whose message it is (with several accounts).
+     */
+    "account": string;
     "id": string;
     "threadId": string;
     "fromName": string;
@@ -738,6 +784,11 @@ export interface MoveInput {
  */
 export interface Person {
     /**
+     * whose contact it is
+     */
+    "account": string;
+
+    /**
      * ResourceName is Google's name for the contact: people/… for your
      * contacts, otherContacts/… for the others.
      */
@@ -784,6 +835,11 @@ export interface PersonActivity {
  */
 export interface PersonInput {
     /**
+     * Account is where a new contact goes ("" for the first account).
+     */
+    "account": string;
+
+    /**
      * ResourceName is "" for a new contact.
      */
     "resourceName": string;
@@ -829,6 +885,10 @@ export interface ReminderInput {
  * in Gmail are listed with their criteria in Query.
  */
 export interface Rule {
+    /**
+     * whose rule it is
+     */
+    "account": string;
     "id": string;
 
     /**
@@ -932,13 +992,17 @@ export interface SendResult {
 }
 
 /**
- * Status describes the account state for the UI.
+ * Status reports whether credentials exist and which accounts are signed in.
  */
 export interface Status {
     "hasCredentials": boolean;
     "credentialsPath": string;
+
+    /**
+     * SignedIn is set when at least one account is.
+     */
     "signedIn": boolean;
-    "email": string;
+    "accounts": AccountInfo[] | null;
 }
 
 /**

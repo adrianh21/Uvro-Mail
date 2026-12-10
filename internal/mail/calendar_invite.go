@@ -25,7 +25,7 @@ type InviteMatch struct {
 
 // FindInvite finds a mail's invitation in your primary calendar, and the
 // events it overlaps.
-func (c *CalendarService) FindInvite(ctx context.Context, inv Invite) (InviteMatch, error) {
+func (c *calAccount) FindInvite(ctx context.Context, inv Invite) (InviteMatch, error) {
 	if inv.UID == "" {
 		return InviteMatch{}, errors.New("the invitation has no event")
 	}
@@ -59,7 +59,7 @@ func (c *CalendarService) FindInvite(ctx context.Context, inv Invite) (InviteMat
 }
 
 // primaryCalendar is your primary calendar's ID.
-func (c *CalendarService) primaryCalendar(ctx context.Context) (string, error) {
+func (c *calAccount) primaryCalendar(ctx context.Context) (string, error) {
 	c.mu.Lock()
 	id := c.primary
 	c.mu.Unlock()
@@ -79,7 +79,7 @@ func (c *CalendarService) primaryCalendar(ctx context.Context) (string, error) {
 
 // inviteEvent is the event, or the occurrence, an invitation is about; nil
 // when it isn't in the calendar.
-func (c *CalendarService) inviteEvent(ctx context.Context, cal *calendar.Service, calendarID string, inv Invite) (*calendar.Event, error) {
+func (c *calAccount) inviteEvent(ctx context.Context, cal *calendar.Service, calendarID string, inv Invite) (*calendar.Event, error) {
 	list, err := cal.Events.List(calendarID).ICalUID(inv.UID).Context(ctx).Do()
 	if err != nil {
 		return nil, err
@@ -143,7 +143,7 @@ func inviteSpan(inv Invite) (from, to int64, ok bool) {
 
 // conflicts are the titles of the shown calendars' busy events that overlap
 // [from, to), other than the invitation's own.
-func (c *CalendarService) conflicts(own *CalEvent, from, to int64) []string {
+func (c *calAccount) conflicts(own *CalEvent, from, to int64) []string {
 	out := []string{}
 	ids := c.savedShownCalendars()
 	if len(ids) == 0 || c.m.store == nil {

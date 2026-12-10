@@ -101,7 +101,7 @@ func (n *fakeNotifier) SendNotificationWithActions(o notifications.NotificationO
 }
 
 func TestShowNotificationCleansText(t *testing.T) {
-	m := &MailService{}
+	m := &account{}
 	if err := m.ShowNotification("a", "b", "1"); err == nil {
 		t.Error("should fail when unavailable")
 	}

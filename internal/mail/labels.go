@@ -21,7 +21,7 @@ const batchDeleteLimit = 1000
 
 // MailboxCount returns how many messages Gmail has in a label, such as TRASH
 // or SPAM, including any that aren't cached.
-func (m *MailService) MailboxCount(ctx context.Context, label string) (int, error) {
+func (m *account) MailboxCount(ctx context.Context, label string) (int, error) {
 	gm, err := m.client()
 	if err != nil {
 		return 0, err
@@ -35,7 +35,7 @@ func (m *MailService) MailboxCount(ctx context.Context, label string) (int, erro
 
 // EmptyMailbox permanently deletes every message in Trash or Spam. It can't
 // be undone.
-func (m *MailService) EmptyMailbox(ctx context.Context, label string) (int, error) {
+func (m *account) EmptyMailbox(ctx context.Context, label string) (int, error) {
 	if label != "TRASH" && label != "SPAM" {
 		return 0, fmt.Errorf("only Trash and Spam can be emptied")
 	}
@@ -73,7 +73,7 @@ func (m *MailService) EmptyMailbox(ctx context.Context, label string) (int, erro
 
 // MarkAllRead marks every unread message in a view (a label id or "ALL") as
 // read and returns their ids, so it can be undone with SetUnread.
-func (m *MailService) MarkAllRead(ctx context.Context, view string) ([]string, error) {
+func (m *account) MarkAllRead(ctx context.Context, view string) ([]string, error) {
 	gm, err := m.client()
 	if err != nil {
 		return nil, err
@@ -95,7 +95,7 @@ func (m *MailService) MarkAllRead(ctx context.Context, view string) ([]string, e
 
 // RenameLabel renames a user label. Labels inside it ("Old/Child") move
 // along with it, as in Gmail.
-func (m *MailService) RenameLabel(ctx context.Context, id, name string) (Label, error) {
+func (m *account) RenameLabel(ctx context.Context, id, name string) (Label, error) {
 	gm, err := m.client()
 	if err != nil {
 		return Label{}, err
@@ -152,7 +152,7 @@ func patchLabelName(ctx context.Context, gm *gmail.Service, id, name string) err
 
 // SetLabelColor sets a user label's colors, which must come from Gmail's
 // label palette. An empty background removes the color.
-func (m *MailService) SetLabelColor(ctx context.Context, id, background, text string) error {
+func (m *account) SetLabelColor(ctx context.Context, id, background, text string) error {
 	gm, err := m.client()
 	if err != nil {
 		return err
@@ -171,7 +171,7 @@ func (m *MailService) SetLabelColor(ctx context.Context, id, background, text st
 
 // DeleteLabel deletes a user label. Its messages stay in the mailbox; labels
 // inside it are kept.
-func (m *MailService) DeleteLabel(ctx context.Context, id string) error {
+func (m *account) DeleteLabel(ctx context.Context, id string) error {
 	gm, err := m.client()
 	if err != nil {
 		return err
@@ -187,7 +187,7 @@ func (m *MailService) DeleteLabel(ctx context.Context, id string) error {
 	return err
 }
 
-func (m *MailService) refreshLabels(ctx context.Context) error {
+func (m *account) refreshLabels(ctx context.Context) error {
 	if s := m.currentSyncer(); s != nil {
 		return s.syncLabels(ctx)
 	}

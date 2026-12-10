@@ -11,6 +11,7 @@ import { AppRail } from "@/components/app-rail";
 import { CalendarApp } from "@/components/calendar/calendar-app";
 import { PeopleApp } from "@/components/people/people-app";
 import { openCalendarEvent, setAppModule, useAppModule } from "@/lib/app-module";
+import { accountLabel, setAccounts } from "@/lib/accounts";
 import { forgetContactPhotos } from "@/lib/contact-photos";
 import { forgetPeople } from "@/lib/people";
 import { overlayOpen } from "@/lib/shortcuts";
@@ -98,25 +99,34 @@ export default function App() {
   // Downloaded updates are announced with a toast wherever the user is.
   useEffect(watchUpdates, []);
 
-  const recheck = useCallback(async () => {
-    setStatus(await MailService.GetStatus());
+  const showStatus = useCallback((s: Status) => {
+    setAccounts(s.accounts);
+    setStatus(s);
   }, []);
+  const recheck = useCallback(async () => {
+    showStatus(await MailService.GetStatus());
+  }, [showStatus]);
 
+  // Accounts come and go, and sign in and out, from Mail's account menu
+  // and in Go (a sign-in that stopped working).
   useEffect(() => {
-    recheck();
+    void recheck();
+    return Events.On("accounts:changed", () => void recheck());
   }, [recheck]);
 
-  async function signOut() {
+  async function signOut(account: string) {
+    const several = (status?.accounts?.length ?? 0) > 1;
     const ok = await confirmDialog({
-      title: "Sign out of Uvro Mail?",
-      description:
-        "The copy of your mail saved on this computer will be deleted and downloaded again the next time you sign in. Nothing is deleted from Gmail.",
+      title: several ? `Sign out of ${accountLabel(account)}?` : "Sign out of Uvro Mail?",
+      description: several
+        ? "Its mail, calendar and contacts leave Uvro Mail, and the copy saved on this computer is deleted. Nothing is deleted from Google. Your other accounts stay."
+        : "The copy of your mail saved on this computer will be deleted and downloaded again the next time you sign in. Nothing is deleted from Gmail.",
       confirmLabel: "Sign out",
       destructive: true,
     });
     if (!ok) return;
     try {
-      await MailService.SignOut();
+      await MailService.SignOut(account);
       await recheck();
     } catch (e) {
       notifyError(e);
@@ -133,7 +143,7 @@ export default function App() {
   } else if (!status.hasCredentials) {
     screen = <CredentialsSetup status={status} onRecheck={recheck} />;
   } else if (!status.signedIn) {
-    screen = <SignInScreen onSignedIn={setStatus} />;
+    screen = <SignInScreen accounts={status.accounts ?? []} onSignedIn={showStatus} />;
   } else {
     screen = (
       <div className="flex h-full">
@@ -142,7 +152,7 @@ export default function App() {
             list measure its rows as empty and lose its place), so switching back loses nothing. */}
         <div className="relative min-w-0 flex-1">
           <div className={cn("absolute inset-0", module !== "mail" && HIDDEN)} inert={module !== "mail"}>
-            <Inbox email={status.email} onSignOut={signOut} active={module === "mail"} />
+            <Inbox onSignOut={signOut} active={module === "mail"} />
           </div>
           {calendarOpened && (
             <div className={cn("absolute inset-0", module !== "calendar" && HIDDEN)} inert={module !== "calendar"}>

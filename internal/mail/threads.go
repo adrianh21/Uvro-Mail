@@ -29,7 +29,7 @@ type Thread struct {
 
 // ListConversations is ListMessages with one row per conversation: its newest
 // message in the view, with Thread set.
-func (m *MailService) ListConversations(view, cursor string, limit int, opts ListOptions) (InboxPage, error) {
+func (m *account) ListConversations(view, cursor string, limit int, opts ListOptions) (InboxPage, error) {
 	if view == "" {
 		view = "INBOX"
 	}
@@ -49,7 +49,7 @@ func (m *MailService) ListConversations(view, cursor string, limit int, opts Lis
 
 // GroupConversations turns search results into one row per conversation, at
 // the place of its first match.
-func (m *MailService) GroupConversations(ids []string) ([]MessageSummary, error) {
+func (m *account) GroupConversations(ids []string) ([]MessageSummary, error) {
 	if m.store == nil {
 		return nil, errNotSignedIn
 	}
@@ -91,7 +91,7 @@ func (m *MailService) GroupConversations(ids []string) ([]MessageSummary, error)
 
 // GetConversation returns the cached messages of a conversation that the view
 // covers, oldest first, plus its drafts.
-func (m *MailService) GetConversation(threadID, view string) ([]MessageSummary, error) {
+func (m *account) GetConversation(threadID, view string) ([]MessageSummary, error) {
 	if m.store == nil {
 		return nil, errNotSignedIn
 	}
@@ -109,7 +109,7 @@ func (m *MailService) GetConversation(threadID, view string) ([]MessageSummary, 
 }
 
 // GetSummaries returns cached messages in the order of ids, skipping unknown ones.
-func (m *MailService) GetSummaries(ids []string) ([]MessageSummary, error) {
+func (m *account) GetSummaries(ids []string) ([]MessageSummary, error) {
 	if m.store == nil {
 		return nil, errNotSignedIn
 	}
@@ -120,7 +120,7 @@ func (m *MailService) GetSummaries(ids []string) ([]MessageSummary, error) {
 // (such as old archived ones) and returns the ids the view covers for each.
 // Later messages arrive with the normal sync, so each thread is only checked
 // once per session.
-func (m *MailService) CompleteThreads(ctx context.Context, threadIDs []string, view string) (map[string][]string, error) {
+func (m *account) CompleteThreads(ctx context.Context, threadIDs []string, view string) (map[string][]string, error) {
 	s := m.currentSyncer()
 	if s == nil {
 		return nil, errNotSignedIn

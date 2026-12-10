@@ -18,6 +18,8 @@ const maxInviteBytes = 1 << 20
 
 // Invite is the meeting invitation a message carries.
 type Invite struct {
+	// Account is whose mail carried it.
+	Account string `json:"account"`
 	// Method is what the message does: REQUEST (an invitation or an update),
 	// CANCEL, REPLY (a guest's answer), PUBLISH (just the event) or COUNTER.
 	Method string `json:"method"`

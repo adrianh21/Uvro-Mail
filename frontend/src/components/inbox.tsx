@@ -54,6 +54,9 @@ import {
   Trash2,
   Undo2,
   X,
+  LogIn,
+  TriangleAlert,
+  UserPlus,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -81,6 +84,9 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -114,6 +120,7 @@ import { appActions, setAppModule } from "@/lib/app-module";
 import { formatAddress } from "@/lib/addresses";
 import { membersOf, newestOf, replyTarget, setMembers, threadOf, toRows } from "@/lib/threads";
 import { MessageView, type MessageActions, type MessageViewHandle } from "@/components/message-view";
+import { AccountDot } from "@/components/account-dot";
 import {
   ComposeWindow,
   EMPTY_DRAFT,
@@ -131,10 +138,13 @@ import { LabelPicker } from "@/components/label-picker";
 import { ShortcutsDialog } from "@/components/shortcuts-dialog";
 import { confirmDialog, promptDialog } from "@/components/app-dialogs";
 import { AIReplyDialog, AISettingsDialog, TriageDialog, type TriagePlan } from "@/components/ai";
+import { accountColor, accountLabel, accountOf, accountsOf, accountView, baseView, getAccounts, useAccounts } from "@/lib/accounts";
+import { accountInError } from "@/lib/reauth";
 import { MailService } from "../../bindings/uvromail/internal/mail";
 import type {
   AIStatus,
   Draft,
+  AccountInfo,
   Label,
   MessageSummary,
   SearchResult,
@@ -197,13 +207,17 @@ const listPage = (view: string, cursor: string, limit: number, filters: string[]
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const isDraft = (m: MessageSummary) => !!m.labels?.includes("DRAFT") && !m.labels?.includes("SENT");
 
-export function Inbox({ email, onSignOut, active = true }: {
-  email: string;
-  onSignOut: () => void;
+export function Inbox({ onSignOut, active = true }: {
+  /** Signs out of one account. */
+  onSignOut: (account: string) => void;
   /** Mail is the part of the app showing (its keys only work then). */
   active?: boolean;
 }) {
   const [view, setView] = useState("INBOX");
+  // What kind of view it is, whether all accounts' or one's ("2:INBOX").
+  const kind = baseView(view);
+  const accounts = useAccounts();
+  const several = accounts.length > 1;
   const [labels, setLabels] = useState<Label[]>([]);
   const [messages, setMessages] = useState<MessageSummary[]>([]);
   const [nextPage, setNextPage] = useState("");
@@ -213,8 +227,6 @@ export function Inbox({ email, onSignOut, active = true }: {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [sync, setSync] = useState<SyncStatus | null>(null);
-  /** Your name as Gmail shows it; "" until known (or if Gmail has none). */
-  const [accountName, setAccountName] = useState("");
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<MessageSummary[] | null>(null);
   const [compose, setCompose] = useState<{ mode: ComposeMode; draft: Draft | null; anchor?: string | null }>({
@@ -224,8 +236,8 @@ export function Inbox({ email, onSignOut, active = true }: {
   const [helpOpen, setHelpOpen] = useState(false);
   /** Rows the snooze dialog is open for. */
   const [snoozeFor, setSnoozeFor] = useState<string[] | null>(null);
-  /** The sender the rule dialog is open for. */
-  const [ruleFrom, setRuleFrom] = useState<string | null>(null);
+  /** The sender the rule dialog is open for, and whose mail it is. */
+  const [ruleFor, setRuleFor] = useState<{ from: string; account: string } | null>(null);
   // Kept while the dialog closes, so its text doesn't change as it fades.
   const snoozeWhat = useRef("");
   const [ai, setAI] = useState<AIStatus | null>(null);
@@ -317,6 +329,20 @@ export function Inbox({ email, onSignOut, active = true }: {
       .catch(() => {});
   }, []);
 
+  // An account added, removed, or signed in again: its mail and labels come
+  // or go. A view of an account that's gone goes back to all the inboxes.
+  const liveAccounts = accounts.filter((a) => a.signedIn).map((a) => a.key).join(",");
+  const seenAccounts = useRef(liveAccounts);
+  useEffect(() => {
+    if (seenAccounts.current === liveAccounts) return;
+    seenAccounts.current = liveAccounts;
+    const gone = accountOf(viewRef.current) && !liveAccounts.split(",").includes(accountOf(viewRef.current));
+    if (gone) setView("INBOX");
+    else void reload();
+    loadLabels();
+    loadUnread();
+  }, [liveAccounts, reload, loadLabels, loadUnread]);
+
   const searchSeq = useRef(0);
   const searchKind = useRef<"local" | "gmail">("local"); // what Retry and refreshes run again
   /** Searches the copy on this computer, or (with `gmail`) all mail on Gmail. */
@@ -382,13 +408,6 @@ export function Inbox({ email, onSignOut, active = true }: {
     // onSendDone and onNewMail only touch refs, setters and toasts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reload, loadLabels, loadUnread, runSearch]);
-
-  useEffect(() => {
-    MailService.AccountName()
-      .then((n) => setAccountName(n ?? ""))
-      .catch(() => {}); // the address is shown instead
-    return Events.On("account:name", (ev) => setAccountName(ev.data ?? ""));
-  }, []);
 
   // Switching between conversations and messages.
   const grouped = useRef(prefs.conversations);
@@ -698,7 +717,7 @@ export function Inbox({ email, onSignOut, active = true }: {
     const before = Math.max(0, ...rows.map((id) => listRef.current.find((m) => m.id === id)?.snoozedUntil ?? 0));
     withUndo({
       rows,
-      removeFromView: view === "INBOX",
+      removeFromView: kind === "INBOX",
       run: (ids) => MailService.Snooze(ids, until),
       undo: (ids, had) => async () => {
         if (before > Date.now()) return MailService.Snooze(ids, before);
@@ -725,7 +744,7 @@ export function Inbox({ email, onSignOut, active = true }: {
       const until = Math.max(0, ...rows.map((id) => listRef.current.find((m) => m.id === id)?.snoozedUntil ?? 0));
       withUndo({
         rows,
-        removeFromView: view === "snoozed",
+        removeFromView: kind === "snoozed",
         // Like Move to inbox: your own messages don't belong there.
         run: async (ids, had) => {
           await MailService.MoveToInbox(unlessAll(ids, had("SENT")));
@@ -740,7 +759,7 @@ export function Inbox({ email, onSignOut, active = true }: {
       withUndo({
         rows,
         complete: true,
-        removeFromView: view === "INBOX",
+        removeFromView: kind === "INBOX",
         run: (ids) => MailService.Mute(ids),
         undo: (ids, had) => async () => {
           await MailService.Unmute(ids);
@@ -760,7 +779,7 @@ export function Inbox({ email, onSignOut, active = true }: {
       }),
     /** Takes message ids (drafts); they stay in Drafts. */
     cancelSchedule: async (ids: string[]) => {
-      if (view === "scheduled") removeFromList(ids);
+      if (kind === "scheduled") removeFromList(ids);
       try {
         await MailService.CancelSchedule(ids);
         toast(ids.length === 1 ? "Not scheduled anymore" : `${plural(ids.length, "message")} not scheduled anymore`, {
@@ -774,7 +793,7 @@ export function Inbox({ email, onSignOut, active = true }: {
     archive: (rows: string[]) =>
       withUndo({
         rows,
-        removeFromView: view === "INBOX",
+        removeFromView: kind === "INBOX",
         run: (ids) => MailService.Archive(ids),
         undo: (_, had) => {
           const back = had("INBOX");
@@ -798,7 +817,7 @@ export function Inbox({ email, onSignOut, active = true }: {
       withUndo({
         rows,
         complete: true,
-        removeFromView: view !== "TRASH",
+        removeFromView: kind !== "TRASH",
         run: (ids) => MailService.Trash(ids),
         undo: (ids, had) => {
           const back = without(ids, had("TRASH"));
@@ -818,7 +837,7 @@ export function Inbox({ email, onSignOut, active = true }: {
       withUndo({
         rows,
         complete: true,
-        removeFromView: view === "TRASH",
+        removeFromView: kind === "TRASH",
         run: (ids) => MailService.Untrash(ids),
         undo: (_, had) => {
           const back = had("TRASH");
@@ -830,7 +849,7 @@ export function Inbox({ email, onSignOut, active = true }: {
       withUndo({
         rows,
         complete: true,
-        removeFromView: view !== "SPAM",
+        removeFromView: kind !== "SPAM",
         run: (ids, had) => MailService.ModifyLabels(without(ids, had("SENT")), ["SPAM"], ["INBOX"]),
         undo: (ids, had) => {
           const back = without(without(ids, had("SENT")), had("SPAM"));
@@ -848,7 +867,7 @@ export function Inbox({ email, onSignOut, active = true }: {
       withUndo({
         rows,
         complete: true,
-        removeFromView: view === "SPAM",
+        removeFromView: kind === "SPAM",
         run: (ids) => MailService.ModifyLabels(ids, ["INBOX"], ["SPAM"]),
         undo: (_, had) => {
           const back = had("SPAM");
@@ -931,7 +950,8 @@ export function Inbox({ email, onSignOut, active = true }: {
   const startCompose = (mode: ComposeMode, draft: Draft, anchor: string | null = null) =>
     openCompose(mode, { ...draft, html: withSignature(draft.html, getPrefs().signature) }, anchor);
 
-  const newCompose = () => void startCompose("new", { ...EMPTY_DRAFT });
+  // From the account shown, when it's one account's view.
+  const newCompose = () => void startCompose("new", { ...EMPTY_DRAFT, account: accountOf(viewRef.current) });
   const startComposeRef = useRef(startCompose);
   startComposeRef.current = startCompose;
 
@@ -1062,7 +1082,7 @@ export function Inbox({ email, onSignOut, active = true }: {
     const unstar = without(star, had(star, "STARRED"));
     const unread = had(read, "UNREAD");
 
-    if (archive.length && view === "INBOX") removeFromList(archive);
+    if (archive.length && kind === "INBOX") removeFromList(archive);
     patch(star, () => ({ starred: true }));
     patch(read, () => ({ unread: false }));
     setChecked(new Set());
@@ -1131,7 +1151,7 @@ export function Inbox({ email, onSignOut, active = true }: {
     markUnread: (id) => bulk.setUnread([id], true),
     spam: (id) => bulk.spam([id]),
     notSpam: (id) => bulk.notSpam([id]),
-    mailto: (href) => void startCompose("new", { ...EMPTY_DRAFT, ...parseMailto(href) }),
+    mailto: (href) => void startCompose("new", { ...EMPTY_DRAFT, account: accountOf(selectedId), ...parseMailto(href) }),
     toggleLabel: (id, labelId, on) => bulk.toggleLabel([id], labelId, on),
     compose: async (mode, rowId) => {
       const id = mode === "forward" ? newestOf(rowId) : replyTarget(rowId);
@@ -1152,7 +1172,7 @@ export function Inbox({ email, onSignOut, active = true }: {
     mute: (id) => bulk.mute([id]),
     unmute: (id) => bulk.unmute([id]),
     cancelSchedule: (id) => void bulk.cancelSchedule([id]),
-    makeRule: (from) => setRuleFrom(from),
+    makeRule: (from) => setRuleFor({ from, account: accountOf(selectedId) }),
   };
 
   async function followUp(id: string) {
@@ -1270,8 +1290,16 @@ export function Inbox({ email, onSignOut, active = true }: {
   }
 
   const userLabels = labels.filter((l) => l.type === "user");
+  /** The labels that can go on messages: those of their account, none when
+   * they're of different accounts. */
+  const labelsFor = (ids: string[]) => {
+    const of = accountsOf(ids);
+    return of.length === 1 ? userLabels.filter((l) => l.account === of[0]) : [];
+  };
   const viewName =
-    SYSTEM_VIEWS.find((v) => v.id === view)?.name ?? labels.find((l) => l.id === view)?.name ?? view;
+    SYSTEM_VIEWS.find((v) => v.id === kind)?.name ?? labels.find((l) => l.id === view)?.name ?? view;
+  // One account's folder or label, when there are several.
+  const viewAccount = several ? accountOf(view) : "";
   const syncing = sync?.state === "syncing";
   const downloading = syncing && (sync?.phase === "initial" || sync?.phase === "backfill");
   const checkedIds = list.filter((m) => checked.has(m.id)).map((m) => m.id);
@@ -1319,8 +1347,8 @@ export function Inbox({ email, onSignOut, active = true }: {
   }
 
   const remove = onTargets((ids) => {
-    if (view === "DRAFT") bulk.discardDrafts(ids);
-    else if (view === "TRASH") return false; // no permanent delete
+    if (kind === "DRAFT") bulk.discardDrafts(ids);
+    else if (kind === "TRASH") return false; // no permanent delete
     else bulk.trash(ids);
   });
 
@@ -1407,19 +1435,19 @@ export function Inbox({ email, onSignOut, active = true }: {
     a: onOpen((id) => actions.compose("replyAll", id)),
     f: onOpen((id) => actions.compose("forward", id)),
     e: onTargets((ids, msgs) => {
-      if (view === "TRASH" || view === "DRAFT" || view === "SPAM") return false;
-      if (view !== "INBOX" && !msgs.some((m) => m.labels?.includes("INBOX"))) return false;
+      if (kind === "TRASH" || kind === "DRAFT" || kind === "SPAM") return false;
+      if (kind !== "INBOX" && !msgs.some((m) => m.labels?.includes("INBOX"))) return false;
       bulk.archive(ids);
     }),
     "#": remove,
     Delete: remove,
     b: onTargets((ids, msgs) => {
-      if (view === "TRASH" || view === "DRAFT" || view === "SPAM") return false;
+      if (kind === "TRASH" || kind === "DRAFT" || kind === "SPAM") return false;
       if (msgs.length && msgs.every((m) => m.snoozedUntil > 0)) bulk.unsnooze(ids);
       else bulk.snooze(ids);
     }),
     s: onTargets((ids, msgs) => {
-      if (view === "DRAFT") return false;
+      if (kind === "DRAFT") return false;
       starTargets(ids, msgs);
     }),
     "!": onTargets((ids, msgs) => {
@@ -1442,7 +1470,7 @@ export function Inbox({ email, onSignOut, active = true }: {
       u.run();
     },
     m: onTargets((ids, msgs) => {
-      if (view === "TRASH" || view === "DRAFT" || view === "SPAM" || msgs.some(isDraft)) return false;
+      if (kind === "TRASH" || kind === "DRAFT" || kind === "SPAM" || msgs.some(isDraft)) return false;
       if (msgs.length && msgs.every((x) => x.muted)) bulk.unmute(ids);
       else bulk.mute(ids);
     }),
@@ -1501,7 +1529,9 @@ export function Inbox({ email, onSignOut, active = true }: {
     if (!getPrefs().notifications || document.hasFocus()) return;
     const show = (title: string, body: string, id: string) =>
       MailService.ShowNotification(title, body, id).catch(() => {}); // the mail itself is there
-    if (fresh.length <= 3) fresh.forEach((m) => show(m.fromName || m.fromEmail, m.subject || "(no subject)", m.id));
+    // With several accounts, say which one the mail came to.
+    const to = (m: MessageSummary) => (getAccounts().length > 1 ? ` · ${accountLabel(m.account)}` : "");
+    if (fresh.length <= 3) fresh.forEach((m) => show(m.fromName || m.fromEmail, (m.subject || "(no subject)") + to(m), m.id));
     else show(`${fresh.length} new messages`, [...new Set(fresh.map((m) => m.fromName))].join(", "), "");
   }
 
@@ -1515,11 +1545,12 @@ export function Inbox({ email, onSignOut, active = true }: {
     if (sync?.state === "error") setAnnouncement(`Sync failed. ${sync.error}`);
   }, [sync?.state, sync?.error]);
 
-  /** `parent` puts the new label inside that one. */
-  async function createLabel(parent?: string) {
+  /** `parent` puts the new label inside that one; `account` is whose it is
+   * (the one shown, else the first). */
+  async function createLabel(parent?: string, account = accountOf(view)) {
     const name = await promptDialog({
       title: parent ? `New label in “${parent}”` : "New label",
-      description: "Use a slash to put it inside another label, like Work/Clients.",
+      description: `${several ? `In ${accountLabel(account || accounts[0]?.key)}. ` : ""}Use a slash to put it inside another label, like Work/Clients.`,
       label: "Label name",
       placeholder: "Label name",
       defaultValue: parent ? parent + "/" : undefined,
@@ -1527,7 +1558,7 @@ export function Inbox({ email, onSignOut, active = true }: {
     });
     if (!name?.trim()) return;
     try {
-      const l = await MailService.CreateLabel(name);
+      const l = await MailService.CreateLabel(account, name);
       loadLabels();
       toast(`Created label “${l.name}”`);
     } catch (e) {
@@ -1591,11 +1622,7 @@ export function Inbox({ email, onSignOut, active = true }: {
       });
       if (!again) return;
       try {
-        const status = await MailService.SignIn();
-        if (status.email !== email) {
-          window.location.reload(); // a different account: start over with its mail
-          return;
-        }
+        await MailService.SignIn(accountInError(e, accountOf(label) || accounts[0]?.key));
       } catch (err) {
         notifyError(err);
         return;
@@ -1681,7 +1708,7 @@ export function Inbox({ email, onSignOut, active = true }: {
   }
 
   /** The right-click menu of a label, or of a folder in the label tree that isn't a label itself. */
-  function labelMenu(l: Label | undefined, path: string, fold?: { folded: boolean; toggle: () => void }) {
+  function labelMenu(l: Label | undefined, path: string, account: string, fold?: { folded: boolean; toggle: () => void }) {
     return (
       <>
         {l && (
@@ -1729,7 +1756,7 @@ export function Inbox({ email, onSignOut, active = true }: {
             </ContextMenuSub>
           </>
         )}
-        <ContextMenuItem onSelect={() => createLabel(path)}>
+        <ContextMenuItem onSelect={() => createLabel(path, account)}>
           <FolderPlus /> New label inside…
         </ContextMenuItem>
         {fold && (
@@ -1749,11 +1776,43 @@ export function Inbox({ email, onSignOut, active = true }: {
     );
   }
 
-  async function signOut() {
-    // Keeps what's being written as a draft before this screen goes away.
+  async function signOut(account: string) {
+    // Keeps what's being written as a draft before this screen goes away
+    // (it may be written from this account).
     if (composeOpen.current && !(await composeHandle.current?.close())) return;
-    onSignOut();
+    onSignOut(account);
   }
+
+  // Signing in happens in the browser; the account's mail then downloads in
+  // the background like the first account's did.
+  async function addAccount() {
+    const waiting = toast.loading("Sign in to the other account in your browser…", {
+      description: "Come back here when you're done.",
+    });
+    try {
+      const before = new Set(accounts.map((a) => a.key));
+      const status = await MailService.AddAccount();
+      const added = (status.accounts ?? []).find((a) => !before.has(a.key));
+      toast.success(added ? `Added ${added.email}` : "Signed in again", {
+        id: waiting,
+        description: added ? "Its mail is downloading; it shows up in your inbox as it arrives." : undefined,
+      });
+    } catch (e) {
+      toast.dismiss(waiting);
+      notifyError(e);
+    }
+  }
+
+  async function signInTo(account: string) {
+    try {
+      await MailService.SignIn(account);
+    } catch (e) {
+      notifyError(e);
+    }
+  }
+
+  /** The first account: the one shown in the menu when there's just one. */
+  const me = accounts[0];
 
   function toggleFilter(token: string) {
     const words = query.trim().split(/\s+/).filter(Boolean);
@@ -1803,7 +1862,7 @@ export function Inbox({ email, onSignOut, active = true }: {
           else add("Message", `Mute ${what}`, <BellOff />, () => bulk.mute(ids), "M", "ignore silence");
         }
         if (ids.length === 1 && msgs[0].fromEmail && !msgs[0].labels?.includes("SENT"))
-          add("Message", "Always do this for this sender…", <ListFilter />, () => setRuleFrom(msgs[0].fromEmail), undefined, "rule filter");
+          add("Message", "Always do this for this sender…", <ListFilter />, () => setRuleFor({ from: msgs[0].fromEmail, account: accountOf(ids[0]) }), undefined, "rule filter");
         if (ids.length === 1 && viewHandle.current?.id === ids[0])
           add("Message", "Print or save as PDF", <Printer />, () => viewHandle.current?.print(), "Ctrl+P");
         if (ids.length === 1 && msgs[0].code && msgs[0].security !== "danger")
@@ -1817,7 +1876,7 @@ export function Inbox({ email, onSignOut, active = true }: {
       else add("Message", "Mark as unread", <Mail />, () => bulk.setUnread(ids, true), "Shift+U");
       const starred = msgs.every((m) => m.starred);
       add("Message", starred ? "Remove star" : "Star", starred ? <StarOff /> : <Star />, () => starTargets(ids, msgs), "S");
-      for (const l of userLabels) {
+      for (const l of labelsFor(ids)) {
         const on = msgs.every((m) => m.labels?.includes(l.id));
         add("Label", `${on ? "Remove label" : "Add label"} ${l.name}`, <LabelDot label={l} />, () =>
           bulk.toggleLabel(ids, l.id, !on),
@@ -1833,11 +1892,15 @@ export function Inbox({ email, onSignOut, active = true }: {
     add("General", "Keyboard shortcuts", <Keyboard />, () => setHelpOpen(true), "?", "help");
     add("General", "New label", <Plus />, () => void createLabel(), undefined, "create");
     add("General", "Collapse or expand the sidebar", <PanelLeft />, panes.toggleSidebar, "Ctrl+B");
-    if (view === "INBOX") add("General", "Triage inbox with AI", <Sparkles />, () => requireAI() && setTriageOpen(true));
+    if (kind === "INBOX") add("General", "Triage inbox with AI", <Sparkles />, () => requireAI() && setTriageOpen(true));
     const keys: Record<string, string> = { INBOX: "G I", STARRED: "G S", SENT: "G T", DRAFT: "G D", ALL: "G A" };
     for (const { id, name, icon: Icon } of SYSTEM_VIEWS)
       add("Go to", `Go to ${name}`, <Icon />, () => switchView(id), keys[id]);
-    for (const l of userLabels) add("Go to", `Go to ${l.name}`, <LabelDot label={l} />, () => switchView(l.id), undefined, "label");
+    for (const l of userLabels)
+      add("Go to", `Go to ${l.name}${several ? ` (${accountLabel(l.account)})` : ""}`, <LabelDot label={l} />, () => switchView(l.id), undefined, "label");
+    if (several)
+      for (const a of accounts)
+        add("Go to", `Go to the inbox of ${a.email}`, <InboxIcon />, () => switchView(accountView(a.key, "INBOX")), undefined, "account");
     for (const t of ["light", "dark", "system"])
       add("Theme", `Use ${t} theme`, <Settings />, () => setTheme(t), undefined, "appearance mode");
     const other = prefs.density === "compact" ? "comfortable" : "compact";
@@ -1949,7 +2012,7 @@ export function Inbox({ email, onSignOut, active = true }: {
           </ContextMenuItem>
         )}
         {ids.length === 1 && m.fromEmail && !m.labels?.includes("SENT") && (
-          <ContextMenuItem onSelect={() => setRuleFrom(m.fromEmail)}>
+          <ContextMenuItem onSelect={() => setRuleFor({ from: m.fromEmail, account: accountOf(m.id) })}>
             <ListFilter /> Always do this for this sender…
           </ContextMenuItem>
         )}
@@ -1960,13 +2023,13 @@ export function Inbox({ email, onSignOut, active = true }: {
         <ContextMenuItem onSelect={() => starTargets(ids, msgs)}>
           {allStarred ? <StarOff /> : <Star />} {allStarred ? "Remove star" : "Star"}
         </ContextMenuItem>
-        {userLabels.length > 0 && (
+        {labelsFor(ids).length > 0 && (
           <ContextMenuSub>
             <ContextMenuSubTrigger>
               <Tag /> Labels
             </ContextMenuSubTrigger>
             <ContextMenuSubContent className="max-h-80 w-56">
-              {userLabels.map((l) => (
+              {labelsFor(ids).map((l) => (
                 <ContextMenuCheckboxItem
                   key={l.id}
                   checked={every(l.id)}
@@ -1989,7 +2052,16 @@ export function Inbox({ email, onSignOut, active = true }: {
   }
 
   const terms = useMemo(() => (results !== null && aiResults === null ? searchTerms(query) : []), [query, results, aiResults]);
-  const tree = useMemo(() => labelTree(userLabels, prefs.collapsedLabels), [labels, prefs.collapsedLabels]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The label tree of each account; folded parents are saved as "<account>:<path>".
+  const trees = useMemo(
+    () =>
+      accounts.map((a) => {
+        const prefix = `${a.key}:`;
+        const folded = prefs.collapsedLabels.filter((p) => p.startsWith(prefix)).map((p) => p.slice(prefix.length));
+        return { account: a, tree: labelTree(userLabels.filter((l) => l.account === a.key), folded) };
+      }),
+    [labels, accounts, prefs.collapsedLabels], // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const now = new Date();
   const groupAt = (i: number) => {
     if (aiResults || (!searching && prefs.sort === "sender")) return undefined;
@@ -2068,68 +2140,120 @@ export function Inbox({ email, onSignOut, active = true }: {
                     />
                   ))}
                 </nav>
+                {several && (
+                  <>
+                    {rail ? (
+                      <Separator className="mx-2 my-3 w-auto!" />
+                    ) : (
+                      <p className="mt-4 pr-1 pb-1 pl-2 text-xs font-medium text-muted-foreground">Accounts</p>
+                    )}
+                    <nav className="space-y-0.5" aria-label="Accounts">
+                      {accounts.map((a) => {
+                        const id = accountView(a.key, "INBOX");
+                        return (
+                          <NavItem
+                            key={a.key}
+                            name={a.email}
+                            icon={<AccountDot account={a.key} />}
+                            collapsed={rail}
+                            active={view === id && !searching}
+                            count={unread[id]}
+                            onClick={() => switchView(id)}
+                            menu={mailboxMenu(id, `the inbox of ${a.email}`)}
+                          />
+                        );
+                      })}
+                    </nav>
+                  </>
+                )}
                 {rail ? (
                   userLabels.length > 0 && <Separator className="mx-2 my-3 w-auto!" />
                 ) : (
-                  <div className="mt-4 flex items-center justify-between pr-1 pb-1 pl-2">
-                    <p className="text-xs font-medium text-muted-foreground">Labels</p>
-                    <IconButton size="icon-xs" className="hover:bg-sidebar-accent" label="New label" onClick={() => createLabel()}>
-                      <Plus />
-                    </IconButton>
-                  </div>
+                  !several && (
+                    <div className="mt-4 flex items-center justify-between pr-1 pb-1 pl-2">
+                      <p className="text-xs font-medium text-muted-foreground">Labels</p>
+                      <IconButton size="icon-xs" className="hover:bg-sidebar-accent" label="New label" onClick={() => createLabel()}>
+                        <Plus />
+                      </IconButton>
+                    </div>
+                  )
                 )}
-                <nav className="space-y-0.5" aria-label="Labels">
-                  {rail
-                    ? userLabels.map((l) => (
-                        <NavItem
-                          key={l.id}
-                          name={l.name}
-                          icon={<LabelInitial label={l} />}
-                          collapsed
-                          active={view === l.id && !searching}
-                          count={unread[l.id]}
-                          onClick={() => switchView(l.id)}
-                          menu={labelMenu(l, l.name)}
-                          onDropRows={dropOn(l.id)}
-                        />
-                      ))
-                    : tree.map((n) => {
-                        const folded = prefs.collapsedLabels.includes(n.path);
-                        const toggle = () =>
-                          setPrefs({
-                            collapsedLabels: folded
-                              ? prefs.collapsedLabels.filter((p) => p !== n.path)
-                              : [...prefs.collapsedLabels, n.path],
-                          });
-                        const l = n.label;
-                        return (
-                          <div key={n.path} className="relative" style={{ paddingLeft: n.depth * 12 }}>
-                            <NavItem
-                              name={n.name}
-                              icon={l ? <LabelDot label={l} /> : <span className="size-2.5" />}
-                              collapsed={false}
-                              active={!!l && view === l.id && !searching}
-                              count={l && unread[l.id]}
-                              onClick={() => (l ? switchView(l.id) : toggle())}
-                              trailing={n.hasChildren}
-                              menu={labelMenu(l, n.path, n.hasChildren ? { folded, toggle } : undefined)}
-                              onDropRows={l ? dropOn(l.id) : undefined}
-                            />
-                            {n.hasChildren && (
-                              <IconButton
-                                size="icon-xs"
-                                label={`${folded ? "Show" : "Hide"} labels in ${n.name}`}
-                                onClick={toggle}
-                                aria-expanded={!folded}
-                                className="absolute top-1 right-1 text-muted-foreground aria-expanded:bg-transparent hover:bg-foreground/10"
-                              >
-                                <ChevronRight className={cn("size-3.5 transition-transform", !folded && "rotate-90")} />
-                              </IconButton>
-                            )}
-                          </div>
-                        );
-                      })}
-                </nav>
+                {rail ? (
+                  <nav className="space-y-0.5" aria-label="Labels">
+                    {userLabels.map((l) => (
+                      <NavItem
+                        key={l.id}
+                        name={several ? `${l.name} (${accountLabel(l.account)})` : l.name}
+                        icon={<LabelInitial label={l} />}
+                        collapsed
+                        active={view === l.id && !searching}
+                        count={unread[l.id]}
+                        onClick={() => switchView(l.id)}
+                        menu={labelMenu(l, l.name, l.account)}
+                        onDropRows={dropOn(l.id)}
+                      />
+                    ))}
+                  </nav>
+                ) : (
+                  trees.map(({ account: a, tree }) => (
+                    <div key={a.key}>
+                      {several && (
+                        <div className="mt-4 flex items-center justify-between gap-1 pr-1 pb-1 pl-2">
+                          <p className="min-w-0 truncate text-xs font-medium text-muted-foreground">
+                            Labels · {a.email}
+                          </p>
+                          <IconButton
+                            size="icon-xs"
+                            className="hover:bg-sidebar-accent"
+                            label={`New label in ${a.email}`}
+                            onClick={() => createLabel(undefined, a.key)}
+                          >
+                            <Plus />
+                          </IconButton>
+                        </div>
+                      )}
+                      <nav className="space-y-0.5" aria-label={several ? `Labels of ${a.email}` : "Labels"}>
+                        {tree.map((n) => {
+                          const key = `${a.key}:${n.path}`;
+                          const folded = prefs.collapsedLabels.includes(key);
+                          const toggle = () =>
+                            setPrefs({
+                              collapsedLabels: folded
+                                ? prefs.collapsedLabels.filter((p) => p !== key)
+                                : [...prefs.collapsedLabels, key],
+                            });
+                          const l = n.label;
+                          return (
+                            <div key={n.path} className="relative" style={{ paddingLeft: n.depth * 12 }}>
+                              <NavItem
+                                name={n.name}
+                                icon={l ? <LabelDot label={l} /> : <span className="size-2.5" />}
+                                collapsed={false}
+                                active={!!l && view === l.id && !searching}
+                                count={l && unread[l.id]}
+                                onClick={() => (l ? switchView(l.id) : toggle())}
+                                trailing={n.hasChildren}
+                                menu={labelMenu(l, n.path, a.key, n.hasChildren ? { folded, toggle } : undefined)}
+                                onDropRows={l ? dropOn(l.id) : undefined}
+                              />
+                              {n.hasChildren && (
+                                <IconButton
+                                  size="icon-xs"
+                                  label={`${folded ? "Show" : "Hide"} labels in ${n.name}`}
+                                  onClick={toggle}
+                                  aria-expanded={!folded}
+                                  className="absolute top-1 right-1 text-muted-foreground aria-expanded:bg-transparent hover:bg-foreground/10"
+                                >
+                                  <ChevronRight className={cn("size-3.5 transition-transform", !folded && "rotate-90")} />
+                                </IconButton>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </nav>
+                    </div>
+                  ))
+                )}
               </ScrollArea>
             </ContextMenuTrigger>
             <ContextMenuContent className="w-52">
@@ -2155,34 +2279,87 @@ export function Inbox({ email, onSignOut, active = true }: {
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <ItemButton
-                  aria-label={`Account: ${accountName ? `${accountName} (${email})` : email}`}
+                  aria-label={
+                    several
+                      ? `Accounts: ${accounts.map((a) => a.email).join(", ")}`
+                      : `Account: ${me?.name ? `${me.name} (${me.email})` : (me?.email ?? "")}`
+                  }
                   className={cn(
                     "flex w-full items-center gap-2 rounded-md p-1 hover:bg-sidebar-accent aria-expanded:bg-sidebar-accent",
                     rail && "justify-center",
                   )}
                 >
-                  <Avatar size="sm">
-                    <AvatarFallback>{accountName ? initials(accountName) : initials(email)[0]}</AvatarFallback>
-                  </Avatar>
+                  {several ? (
+                    <span className="flex -space-x-1.5">
+                      {accounts.slice(0, 3).map((a) => (
+                        <AccountAvatar key={a.key} account={a} ring />
+                      ))}
+                    </span>
+                  ) : (
+                    me && <AccountAvatar account={me} />
+                  )}
                   {!rail && (
                     <>
-                      <Tip label={email} side="top">
-                        {accountName ? (
-                          <span className="min-w-0 flex-1 truncate text-left text-sm font-medium">{accountName}</span>
-                        ) : (
-                          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{email}</span>
-                        )}
-                      </Tip>
+                      {several ? (
+                        <span className="min-w-0 flex-1 truncate text-left text-sm font-medium">
+                          {accounts.length} accounts
+                        </span>
+                      ) : (
+                        <Tip label={me?.email ?? ""} side="top">
+                          {me?.name ? (
+                            <span className="min-w-0 flex-1 truncate text-left text-sm font-medium">{me.name}</span>
+                          ) : (
+                            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{me?.email}</span>
+                          )}
+                        </Tip>
+                      )}
+                      {accounts.some((a) => !a.signedIn) && (
+                        <Tip label="An account needs you to sign in again" side="top">
+                          <TriangleAlert className="size-3.5 shrink-0 text-destructive" />
+                        </Tip>
+                      )}
                       <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
                     </>
                   )}
                 </ItemButton>
               </DropdownMenuTrigger>
-              <DropdownMenuContent side="top" align="start" className="w-56">
-                <DropdownMenuLabel className="font-normal">
-                  {accountName && <span className="block truncate text-sm font-medium">{accountName}</span>}
-                  <span className="block truncate text-xs text-muted-foreground">{email}</span>
-                </DropdownMenuLabel>
+              <DropdownMenuContent side="top" align="start" className="w-64">
+                {several ? (
+                  accounts.map((a) => (
+                    <DropdownMenuSub key={a.key}>
+                      <DropdownMenuSubTrigger className="gap-2">
+                        <AccountAvatar account={a} />
+                        <span className="min-w-0 flex-1">
+                          {a.name && <span className="block truncate text-sm">{a.name}</span>}
+                          <span className="block truncate text-xs text-muted-foreground">{a.email}</span>
+                        </span>
+                        {!a.signedIn && <TriangleAlert className="text-destructive" />}
+                      </DropdownMenuSubTrigger>
+                      <DropdownMenuSubContent className="w-52">
+                        {a.signedIn ? (
+                          <DropdownMenuItem onSelect={() => switchView(accountView(a.key, "INBOX"))}>
+                            <InboxIcon /> Show its inbox
+                          </DropdownMenuItem>
+                        ) : (
+                          <DropdownMenuItem onSelect={() => void signInTo(a.key)}>
+                            <LogIn /> Sign in again…
+                          </DropdownMenuItem>
+                        )}
+                        <DropdownMenuItem onSelect={() => void signOut(a.key)}>
+                          <LogOut /> Sign out…
+                        </DropdownMenuItem>
+                      </DropdownMenuSubContent>
+                    </DropdownMenuSub>
+                  ))
+                ) : (
+                  <DropdownMenuLabel className="font-normal">
+                    {me?.name && <span className="block truncate text-sm font-medium">{me.name}</span>}
+                    <span className="block truncate text-xs text-muted-foreground">{me?.email}</span>
+                  </DropdownMenuLabel>
+                )}
+                <DropdownMenuItem onSelect={() => void addAccount()}>
+                  <UserPlus /> Add another account…
+                </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
                   <Settings /> Settings
@@ -2200,10 +2377,14 @@ export function Inbox({ email, onSignOut, active = true }: {
                   <Keyboard /> Keyboard shortcuts
                   <DropdownMenuShortcut>?</DropdownMenuShortcut>
                 </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={() => void signOut()}>
-                  <LogOut /> Sign out…
-                </DropdownMenuItem>
+                {!several && me && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onSelect={() => void signOut(me.key)}>
+                      <LogOut /> Sign out…
+                    </DropdownMenuItem>
+                  </>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
@@ -2237,16 +2418,19 @@ export function Inbox({ email, onSignOut, active = true }: {
               ids={checkedIds}
               list={list}
               view={view}
-              userLabels={userLabels}
+              userLabels={labelsFor(checkedIds)}
               onSelectAll={(all) => setChecked(all ? new Set(list.map((m) => m.id)) : new Set())}
               bulk={bulk}
             />
           ) : (
             <header className="flex h-12 items-center gap-2 border-b px-4">
               <h2 className="truncate font-semibold">{aiResults ? "AI search" : searching ? "Search" : viewName}</h2>
+              {viewAccount && !searching && !aiResults && (
+                <span className="min-w-0 truncate text-xs text-muted-foreground">{accountLabel(viewAccount)}</span>
+              )}
               <SyncIndicator sync={sync} />
               <span className="flex-1" />
-              {view === "INBOX" && !searching && (
+              {kind === "INBOX" && !searching && (
                 <Button
                   variant="ghost"
                   size="sm"
@@ -2362,7 +2546,7 @@ export function Inbox({ email, onSignOut, active = true }: {
             </div>
           )}
 
-          {view === "INBOX" && !searching && prefs.nudges && <NudgeBar onOpen={openById} onFollowUp={(id) => void followUp(id)} />}
+          {kind === "INBOX" && !searching && prefs.nudges && <NudgeBar onOpen={openById} onFollowUp={(id) => void followUp(id)} />}
 
           <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
             {!loaded && !searching ? (
@@ -2379,11 +2563,11 @@ export function Inbox({ email, onSignOut, active = true }: {
                   ? `No ${filterNames(filters)} messages here.`
                   : downloading
                     ? `Downloading your mail… ${sync?.total ? `${sync.done} of ${sync.total}` : ""}`
-                    : view === "INBOX"
+                    : kind === "INBOX"
                       ? "Inbox zero. Nice."
-                      : view === "scheduled"
+                      : kind === "scheduled"
                         ? "Nothing scheduled. Choose Schedule send from the arrow next to Send."
-                        : view === "snoozed"
+                        : kind === "snoozed"
                           ? "Nothing snoozed."
                           : "Nothing here."}
               </p>
@@ -2403,7 +2587,8 @@ export function Inbox({ email, onSignOut, active = true }: {
                       checked={checked.has(m.id)}
                       group={groupAt(row.index)}
                       compact={prefs.density === "compact"}
-                      sentView={view === "SENT" && !searching}
+                      sentView={kind === "SENT" && !searching}
+                      account={several && (searching || !viewAccount) ? m.account : undefined}
                       chips={chipsById.get(m.id) ?? NO_CHIPS}
                       terms={terms}
                       api={rowApi}
@@ -2477,7 +2662,7 @@ export function Inbox({ email, onSignOut, active = true }: {
               key={selectedId}
               id={selectedId}
               openIds={list.find((m) => m.id === selectedId)?.thread?.unreadIds ?? []}
-              userLabels={userLabels}
+              userLabels={labelsFor([selectedId])}
               actions={actions}
               handle={viewHandle}
               onBack={panes.single ? () => setSelectedId(null) : undefined}
@@ -2514,11 +2699,15 @@ export function Inbox({ email, onSignOut, active = true }: {
         onPick={(until) => snoozeFor && snoozeRows(snoozeFor, until)}
         onClose={() => setSnoozeFor(null)}
       />
-      <RuleDialog from={ruleFrom} email={email} userLabels={userLabels} onClose={() => setRuleFrom(null)} />
+      <RuleDialog
+        from={ruleFor?.from ?? null}
+        account={ruleFor?.account ?? ""}
+        userLabels={userLabels}
+        onClose={() => setRuleFor(null)}
+      />
       <SettingsDialog
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
-        email={email}
         aiConfigured={!!ai?.configured}
         onAISettings={() => {
           setSettingsOpen(false);
@@ -2529,7 +2718,7 @@ export function Inbox({ email, onSignOut, active = true }: {
       <LabelPicker
         open={labelPicker !== null}
         mode={labelPicker ?? "label"}
-        labels={userLabels}
+        labels={labelsFor(pickerIds)}
         count={pickerIds.length}
         isApplied={(labelId) => pickerMsgs.length > 0 && pickerMsgs.every((m) => m.labels?.includes(labelId))}
         onToggle={(labelId, on) => bulk.toggleLabel(pickerIds, labelId, on)}
@@ -2582,10 +2771,12 @@ function BulkBar({ ids, list, view, userLabels, onSelectAll, bulk }: {
   ids: string[];
   list: MessageSummary[];
   view: string;
+  /** The labels of the selected messages' account. */
   userLabels: Label[];
   onSelectAll: (all: boolean) => void;
   bulk: Bulk;
 }) {
+  const kind = baseView(view);
   const selected = list.filter((m) => ids.includes(m.id));
   const all = ids.length === list.length;
   const anyUnread = selected.some((m) => m.unread);
@@ -2603,21 +2794,21 @@ function BulkBar({ ids, list, view, userLabels, onSelectAll, bulk }: {
       />
       <span className="mr-auto min-w-0 truncate text-sm font-medium">{ids.length} selected</span>
 
-      {view === "DRAFT" ? (
+      {kind === "DRAFT" ? (
         <IconButton label="Discard drafts (#)" onClick={() => bulk.discardDrafts(ids)}>
           <Trash2 />
         </IconButton>
-      ) : view === "TRASH" ? (
+      ) : kind === "TRASH" ? (
         <IconButton label="Restore from trash" onClick={() => bulk.restore(ids)}>
           <Undo2 />
         </IconButton>
       ) : (
         <>
-          {view === "SPAM" ? (
+          {kind === "SPAM" ? (
             <IconButton label="Not spam" onClick={() => bulk.notSpam(ids)}>
               <ShieldCheck />
             </IconButton>
-          ) : view === "INBOX" || anyInInbox ? (
+          ) : kind === "INBOX" || anyInInbox ? (
             <IconButton label="Archive (E)" onClick={() => bulk.archive(ids)}>
               <Archive />
             </IconButton>
@@ -2626,7 +2817,7 @@ function BulkBar({ ids, list, view, userLabels, onSelectAll, bulk }: {
               <InboxIcon />
             </IconButton>
           )}
-          {view !== "SPAM" &&
+          {kind !== "SPAM" &&
             (selected.length > 0 && selected.every((m) => m.snoozedUntil > 0) ? (
               <IconButton label="Unsnooze (B)" onClick={() => bulk.unsnooze(ids)}>
                 <AlarmClockOff />
@@ -2641,7 +2832,7 @@ function BulkBar({ ids, list, view, userLabels, onSelectAll, bulk }: {
           </IconButton>
         </>
       )}
-      {view !== "DRAFT" && (
+      {kind !== "DRAFT" && (
         <>
           {anyUnread ? (
             <IconButton label="Mark as read (Shift+I)" onClick={() => bulk.setUnread(ids, false)}>
@@ -2735,6 +2926,17 @@ function useSidebarSlide(collapsed: boolean) {
   }, [collapsed]);
   // Sliding from the first render after a toggle, before the effect runs.
   return { rail, sliding: sliding || rail !== collapsed, fading };
+}
+
+/** An account's initials, ringed in its color. */
+function AccountAvatar({ account, ring }: { account: AccountInfo; ring?: boolean }) {
+  return (
+    <Avatar size="sm" className={cn(ring && "ring-2 ring-sidebar")}>
+      <AvatarFallback style={{ boxShadow: `inset 0 0 0 1.5px ${accountColor(account.key)}` }}>
+        {account.name ? initials(account.name) : initials(account.email)[0]}
+      </AvatarFallback>
+    </Avatar>
+  );
 }
 
 function NavItem({ name, icon, active, collapsed, count = 0, quiet, trailing, onClick, menu, onDropRows }: {
@@ -2944,7 +3146,7 @@ function firstRecipient(to: string) {
 }
 
 function MessageRowImpl({
-  index, measureRef, top, msg, note, selected, checked, group, compact, sentView, chips, terms, api,
+  index, measureRef, top, msg, note, selected, checked, group, compact, sentView, account, chips, terms, api,
 }: {
   index: number;
   measureRef: (el: HTMLElement | null) => void;
@@ -2958,6 +3160,8 @@ function MessageRowImpl({
   compact: boolean;
   /** Show who it's to instead of yourself. */
   sentView: boolean;
+  /** Mark whose mail it is (in the views of all accounts). */
+  account?: string;
   chips: Label[];
   terms: string[];
   api: React.RefObject<RowApi>;
@@ -3064,6 +3268,13 @@ function MessageRowImpl({
                       {size}
                       <span className="sr-only"> messages</span>
                     </Badge>
+                  </Tip>
+                )}
+                {account && (
+                  <Tip label={accountLabel(account)}>
+                    <span role="img" aria-label={`In ${accountLabel(account)}`} className="flex">
+                      <AccountDot account={account} className="size-2" />
+                    </span>
                   </Tip>
                 )}
                 {msg.security && <SecurityMark level={msg.security} />}

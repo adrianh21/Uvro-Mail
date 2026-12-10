@@ -21,7 +21,8 @@ var ErrNeedsRulesAccess = errors.New("sign in again to allow Uvro Mail to manage
 // Rule is a Gmail filter. The app creates rules for one sender; others made
 // in Gmail are listed with their criteria in Query.
 type Rule struct {
-	ID string `json:"id"`
+	Account string `json:"account"` // whose rule it is
+	ID      string `json:"id"`
 	// From is the sender the rule is for ("" when it matches otherwise).
 	From string `json:"from"`
 	// Query describes any other criteria, as Gmail search words.
@@ -39,7 +40,7 @@ type Rule struct {
 
 // CreateRule makes a Gmail filter for mail from r.From. With existing set,
 // it's also applied to the matching mail already here.
-func (m *MailService) CreateRule(ctx context.Context, r Rule, existing bool) error {
+func (m *account) CreateRule(ctx context.Context, r Rule, existing bool) error {
 	gm, err := m.client()
 	if err != nil {
 		return err
@@ -69,7 +70,7 @@ func (m *MailService) CreateRule(ctx context.Context, r Rule, existing bool) err
 }
 
 // ListRules returns your Gmail filters.
-func (m *MailService) ListRules(ctx context.Context) ([]Rule, error) {
+func (m *account) ListRules(ctx context.Context) ([]Rule, error) {
 	gm, err := m.client()
 	if err != nil {
 		return nil, err
@@ -89,7 +90,7 @@ func (m *MailService) ListRules(ctx context.Context) ([]Rule, error) {
 }
 
 // DeleteRule deletes a Gmail filter. Mail it already sorted stays where it is.
-func (m *MailService) DeleteRule(ctx context.Context, id string) error {
+func (m *account) DeleteRule(ctx context.Context, id string) error {
 	gm, err := m.client()
 	if err != nil {
 		return err
@@ -179,7 +180,7 @@ func ruleOf(f *gmail.Filter) Rule {
 }
 
 // applyRule does what a new rule does to the mail already cached.
-func (m *MailService) applyRule(ctx context.Context, from string, r Rule) error {
+func (m *account) applyRule(ctx context.Context, from string, r Rule) error {
 	ids, spam, err := m.store.fromSender(from)
 	if err != nil {
 		return err

@@ -292,8 +292,8 @@ func TestCalendarOfflineCopy(t *testing.T) {
 func TestDueReminders(t *testing.T) {
 	store := newTestStore(t)
 	n := &fakeNotifier{}
-	m := &MailService{store: store, notifier: n}
-	c := NewCalendarService(m)
+	m := &account{store: store, notifier: n}
+	c := newCalAccount(m)
 	c.SetCalendar(true)
 	c.SetReminders(true)
 	now := time.Date(2026, 12, 7, 8, 50, 0, 0, time.Local)

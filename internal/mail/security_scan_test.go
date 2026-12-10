@@ -9,7 +9,7 @@ import (
 	"github.com/zalando/go-keyring"
 )
 
-func alertOf(t *testing.T, m *MailService, id string) string {
+func alertOf(t *testing.T, m *account, id string) string {
 	t.Helper()
 	got, err := m.store.Summaries([]string{id})
 	if err != nil || len(got) != 1 {

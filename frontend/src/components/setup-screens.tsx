@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { ErrorBox } from "@/components/error-box";
 import { Logo } from "@/components/logo";
 import { MailService } from "../../bindings/uvromail/internal/mail";
-import type { Status } from "../../bindings/uvromail/internal/mail/models";
+import type { AccountInfo, Status } from "../../bindings/uvromail/internal/mail/models";
 import { errorMessage } from "@/lib/format";
 
 function Shell({ children }: { children: React.ReactNode }) {
@@ -57,7 +57,10 @@ export function CredentialsSetup({ status, onRecheck }: { status: Status; onRech
   );
 }
 
-export function SignInScreen({ onSignedIn }: { onSignedIn: (s: Status) => void }) {
+export function SignInScreen({ accounts, onSignedIn }: { accounts: AccountInfo[]; onSignedIn: (s: Status) => void }) {
+  // Accounts whose sign-in stopped working (revoked, or offline when the
+  // app started) are signed in to again, one at a time.
+  const again = accounts.find((a) => !a.signedIn && a.email);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -65,7 +68,7 @@ export function SignInScreen({ onSignedIn }: { onSignedIn: (s: Status) => void }
     setBusy(true);
     setError(null);
     try {
-      onSignedIn(await MailService.SignIn());
+      onSignedIn(await MailService.SignIn(""));
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -76,7 +79,9 @@ export function SignInScreen({ onSignedIn }: { onSignedIn: (s: Status) => void }
   return (
     <Shell>
       <p className="text-muted-foreground">
-        Sign in with Google to load your inbox. Your browser will open; when you're done, come back here.
+        {again
+          ? `Sign in to ${again.email} again to load your mail. Your browser will open; when you're done, come back here.`
+          : "Sign in with Google to load your inbox. Your browser will open; when you're done, come back here."}
       </p>
       {error && <ErrorBox text={error} />}
       <Button size="lg" onClick={signIn} disabled={busy}>

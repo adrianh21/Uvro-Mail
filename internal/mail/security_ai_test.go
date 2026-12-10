@@ -11,7 +11,7 @@ import (
 
 // phishingService has a look-alike PayPal message (m1) and a sent message
 // to the real PayPal (s1).
-func phishingService(t *testing.T) *MailService {
+func phishingService(t *testing.T) *account {
 	t.Helper()
 	f := newFakeGmail()
 	f.add("s1", 500, "Hi Ann", "SENT")

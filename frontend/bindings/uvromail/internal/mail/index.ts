@@ -15,6 +15,7 @@ export type {
     AISecurity,
     AISecurityReason,
     AIStatus,
+    AccountInfo,
     Attachment,
     AttachmentPreview,
     Attendee,

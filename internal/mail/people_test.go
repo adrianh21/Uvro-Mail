@@ -73,7 +73,7 @@ func (f *fakeContacts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func emailAddr(v string) *people.EmailAddress { return &people.EmailAddress{Value: v} }
 
-func newPeopleServer(t *testing.T, f *fakeContacts) *PeopleService {
+func newPeopleServer(t *testing.T, f *fakeContacts) *peopleAccount {
 	t.Helper()
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
@@ -81,9 +81,9 @@ func newPeopleServer(t *testing.T, f *fakeContacts) *PeopleService {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &MailService{pp: pp, store: newTestStore(t)}
+	m := &account{pp: pp, store: newTestStore(t)}
 	m.peopleOn.Store(true)
-	return NewPeopleService(m, NewCalendarService(m))
+	return newPeopleAccount(m, newCalAccount(m))
 }
 
 func seedPeople() *fakeContacts {
@@ -394,7 +394,7 @@ func TestPeopleAPIOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := NewPeopleService(&MailService{pp: pp, store: newTestStore(t)}, nil)
+	p := newPeopleAccount(&account{pp: pp, store: newTestStore(t)}, nil)
 	if err := p.Enable(context.Background()); !errors.Is(err, ErrPeopleAPIOff) {
 		t.Fatalf("Enable = %v", err)
 	}
@@ -419,7 +419,7 @@ func TestCanEditContacts(t *testing.T) {
 	tokenInfoURL = srv.URL
 	t.Cleanup(func() { tokenInfoURL = old })
 
-	p := NewPeopleService(&MailService{tokens: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "tok"})}, nil)
+	p := newPeopleAccount(&account{tokens: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "tok"})}, nil)
 	ctx := context.Background()
 	scope = "https://www.googleapis.com/auth/gmail.modify " + people.ContactsReadonlyScope
 	if p.canEdit(ctx) {

@@ -92,7 +92,7 @@ func person(photo string, def bool, emails ...string) *people.Person {
 	return p
 }
 
-func newPhotoService(t *testing.T, f *fakePeople) *MailService {
+func newPhotoService(t *testing.T, f *fakePeople) *account {
 	t.Helper()
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
@@ -110,7 +110,7 @@ func newPhotoService(t *testing.T, f *fakePeople) *MailService {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
-	return &MailService{pp: pp, store: store, photoPoke: make(chan struct{}, 1)}
+	return &account{pp: pp, store: store, photoPoke: make(chan struct{}, 1)}
 }
 
 func photoEmails(list []ContactPhoto) map[string]string {

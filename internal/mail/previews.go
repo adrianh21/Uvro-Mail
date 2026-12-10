@@ -46,7 +46,7 @@ func previewType(b []byte) string {
 func isImageType(t string) bool { return t != "" && t != "application/pdf" }
 
 // ImagePreviews returns a message's image attachments, for thumbnails.
-func (m *MailService) ImagePreviews(ctx context.Context, messageID string) ([]AttachmentPreview, error) {
+func (m *account) ImagePreviews(ctx context.Context, messageID string) ([]AttachmentPreview, error) {
 	env, err := m.envelope(ctx, messageID)
 	if err != nil {
 		return nil, err
@@ -67,7 +67,7 @@ func (m *MailService) ImagePreviews(ctx context.Context, messageID string) ([]At
 var errNoPreview = errors.New("this file can't be shown here; save it to open it")
 
 // PreviewAttachment returns one attachment if the app can show it.
-func (m *MailService) PreviewAttachment(ctx context.Context, messageID string, index int) (AttachmentPreview, error) {
+func (m *account) PreviewAttachment(ctx context.Context, messageID string, index int) (AttachmentPreview, error) {
 	env, err := m.envelope(ctx, messageID)
 	if err != nil {
 		return AttachmentPreview{}, err
@@ -94,7 +94,7 @@ type envelopeCache struct {
 }
 
 // envelope is the parsed message, downloaded unless it was just used.
-func (m *MailService) envelope(ctx context.Context, id string) (*enmime.Envelope, error) {
+func (m *account) envelope(ctx context.Context, id string) (*enmime.Envelope, error) {
 	c := &m.envelopes
 	c.mu.Lock()
 	if env, ok := c.envs[id]; ok {

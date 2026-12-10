@@ -63,7 +63,7 @@ const authCacheKind = "auth"
 // CheckSecurity runs the local security checks on a message: sender
 // verification, look-alike addresses, misleading links and risky
 // attachments.
-func (m *MailService) CheckSecurity(ctx context.Context, id string) (SecurityReport, error) {
+func (m *account) CheckSecurity(ctx context.Context, id string) (SecurityReport, error) {
 	if m.store == nil {
 		return SecurityReport{}, errNotSignedIn
 	}
@@ -105,7 +105,7 @@ func (m *MailService) CheckSecurity(ctx context.Context, id string) (SecurityRep
 }
 
 // messageAuth returns Gmail's authentication results for a message.
-func (m *MailService) messageAuth(ctx context.Context, id string) (authSummary, error) {
+func (m *account) messageAuth(ctx context.Context, id string) (authSummary, error) {
 	if s, err := m.cachedAI(authCacheKind, id); err == nil && s != "" {
 		var a authSummary
 		if json.Unmarshal([]byte(s), &a) == nil {
@@ -129,7 +129,7 @@ var knownDomainsCache struct {
 	domains map[string]bool
 }
 
-func (m *MailService) knownDomains() (map[string]bool, error) {
+func (m *account) knownDomains() (map[string]bool, error) {
 	c := &knownDomainsCache
 	c.Lock()
 	defer c.Unlock()

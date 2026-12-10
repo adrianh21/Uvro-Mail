@@ -57,9 +57,10 @@ For context when looking for problems:
 - **Emails** are cleaned with DOMPurify and shown in a sandboxed iframe without script, behind a
   Content-Security-Policy that blocks remote loads unless you allow images for that message or sender. Link clicks
   open in your browser, and hovering a link shows where it really goes.
-- **Your Google token** and **Anthropic API key** are kept in Windows Credential Manager (entry `UvroMail`), not in
-  files. Sign-in uses OAuth with PKCE through a loopback address on your computer.
-- **Mail** is cached in `%LOCALAPPDATA%\UvroMail\mail.db` and deleted when you sign out. Nothing is sent anywhere
+- **Your Google tokens** (one per account) and **Anthropic API key** are kept in Windows Credential Manager (entry
+  `UvroMail`), not in files. Sign-in uses OAuth with PKCE through a loopback address on your computer.
+- **Mail** is cached in `%LOCALAPPDATA%\UvroMail\mail.db` (`mail-2.db` and so on for other accounts), and an
+  account's cache is deleted when you sign out of it. Nothing is sent anywhere
   except Gmail, and Anthropic when you use an AI feature (or turn on the automatic AI check).
 - **Updates** come only from this repository's GitHub releases and are checked against the release's
   `SHA256SUMS` before installing.

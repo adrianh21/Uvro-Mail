@@ -55,6 +55,12 @@ with Wails v3.
   People on, your contacts are suggested when you write, by the names you gave them. Contacts are kept on this
   computer, so People works offline. Shortcuts: `c` new contact, `j`/`k` next and previous, `e` edit, `/`
   search.
+- **Several accounts:** add more Gmail accounts from the account menu (**Add another account…**). Inbox, Starred,
+  Sent and the other folders show the mail of all of them together, each message marked with its account's
+  color; open an account under **Accounts** in the sidebar for just its inbox. Each account keeps its own labels,
+  and its mail syncs, notifies and sends scheduled messages in the background. Replies go out from the account the
+  mail came to, and a **From** picker chooses the account for anything you write. Calendar and People show every
+  account's calendars and contacts. Sign out of one account from its entry in the account menu.
 - **Security checks:** incoming mail is checked for failed sender verification, look-alike and made-up addresses,
   senders using your name, account threats from new senders, misleading links and risky attachments. Suspicious
   messages get a warning in the list and over the message.
@@ -86,8 +92,10 @@ update themselves.
 3. Create an **OAuth client ID** of type **Desktop app** and download the JSON.
 4. Save it as `%APPDATA%\UvroMail\credentials.json` (the app shows the exact path and has an "Open folder" button).
 
-The OAuth token is stored in Windows Credential Manager (entry `UvroMail`), not on disk, and so is the Anthropic API
-key if you add one. Mail is cached locally in `%LOCALAPPDATA%\UvroMail\mail.db`; signing out deletes the cache.
+The OAuth token is stored in Windows Credential Manager (entry `UvroMail`, one per account), not on disk, and so is
+the Anthropic API key if you add one. Mail is cached locally in `%LOCALAPPDATA%\UvroMail\mail.db` (`mail-2.db` and so
+on for other accounts); signing out of an account deletes its cache. The list of accounts is kept in
+`%APPDATA%\UvroMail\accounts.json`.
 The app requests full Gmail access (`https://mail.google.com/`): read, label, archive, trash, send, and permanent
 delete, which emptying Trash and Spam needs. If your consent screen lists scopes under **Data access**, add that one.
 It also requests `https://www.googleapis.com/auth/gmail.settings.basic` to create and delete Gmail filters for
@@ -156,7 +164,11 @@ and can be edited on GitHub afterwards.
 |---|---|
 | `main.go` | Wails app + window setup, version, update and tray services |
 | `internal/mail/auth.go` | OAuth loopback + PKCE flow, keychain token storage |
-| `internal/mail/service.go` | `MailService` bound to the frontend (status, sign in/out, sync loop, search) |
+| `internal/mail/accounts.go` | `MailService` bound to the frontend: the accounts, adding, signing in and out, combined sync status |
+| `internal/mail/routes.go` | Sends each Mail call to its account and merges the accounts' views (paging across them) |
+| `internal/mail/ids.go` | IDs tagged with their account (`2:18f…`, `2:Label_5`); Gmail's own labels stay plain |
+| `internal/mail/fronts.go` | `CalendarService` and `PeopleService`: every account's calendars and contacts |
+| `internal/mail/service.go` | One account: its sign-in, cache and background loops (sync, snoozes, scheduled sends) |
 | `internal/mail/store.go` | SQLite cache (`%LOCALAPPDATA%\UvroMail\mail.db`): messages, labels, bodies, AI results, FTS5 search |
 | `internal/mail/sync.go` | Background sync: resumable first sync, then `history.list` every 30s; rate-limited with retries |
 | `internal/mail/actions.go` | Archive, trash/restore, star, read/unread, labels; view listing + first-open backfill |
@@ -252,4 +264,4 @@ and can be edited on GitHub afterwards.
 13. ~~Calendar: drag to move or resize, "this and following" for repeating events, reminders, offline copy~~
 14. ~~Meeting invitations in mail answered in place, today's agenda next to the inbox~~
 15. ~~People: contact cards and contacts from Google~~
-16. Multiple accounts
+16. ~~Multiple accounts, with the inboxes together~~

@@ -7,7 +7,6 @@ import (
 	"log"
 	"strings"
 
-	"github.com/wailsapp/wails/v3/pkg/application"
 	"google.golang.org/api/gmail/v1"
 )
 
@@ -16,21 +15,12 @@ import (
 // from the name on mail you sent. It's kept in the cache so the sidebar shows
 // it at once, and refreshed in the background after signing in.
 
-const (
-	// EventAccountName is pushed when the name is (re)loaded from Gmail.
-	EventAccountName = "account:name"
+const metaAccountName = "account_name"
 
-	metaAccountName = "account_name"
-)
-
-func init() {
-	application.RegisterEvent[string](EventAccountName)
-}
-
-// AccountName returns your name ("" if Gmail doesn't know it). It answers from
+// accountName returns your name ("" if Gmail doesn't know it). It answers from
 // the cache when it can; the background refresh after signing in keeps it
 // current.
-func (m *MailService) AccountName(ctx context.Context) (string, error) {
+func (m *account) accountName(ctx context.Context) (string, error) {
 	if m.store == nil {
 		return "", errNotSignedIn
 	}
@@ -42,7 +32,7 @@ func (m *MailService) AccountName(ctx context.Context) (string, error) {
 
 // refreshAccountName reloads the name from Gmail and tells the frontend if it
 // changed.
-func (m *MailService) refreshAccountName(ctx context.Context) {
+func (m *account) refreshAccountName(ctx context.Context) {
 	before, _, _ := m.store.getMeta(metaAccountName)
 	name, err := m.loadAccountName(ctx)
 	if err != nil {
@@ -52,12 +42,12 @@ func (m *MailService) refreshAccountName(ctx context.Context) {
 		return
 	}
 	if name != before {
-		emit[string](EventAccountName)(name)
+		m.changed()
 	}
 }
 
 // loadAccountName asks Gmail for the name and caches it.
-func (m *MailService) loadAccountName(ctx context.Context) (string, error) {
+func (m *account) loadAccountName(ctx context.Context) (string, error) {
 	gm, email, err := m.clientAndEmail()
 	if err != nil {
 		return "", err

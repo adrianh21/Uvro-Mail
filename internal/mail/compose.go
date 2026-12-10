@@ -22,6 +22,8 @@ import (
 
 // Draft is a message being composed in the UI.
 type Draft struct {
+	// Account is the account it's sent from ("" for the first).
+	Account string `json:"account"`
 	// DraftID is the Gmail draft id once the draft has been saved.
 	DraftID string `json:"draftId"`
 	To      string `json:"to"` // comma- or semicolon-separated addresses
@@ -61,7 +63,7 @@ const (
 )
 
 // Send sends a message (or a saved draft) from the signed-in account.
-func (m *MailService) Send(ctx context.Context, d Draft) error {
+func (m *account) Send(ctx context.Context, d Draft) error {
 	gm, from, err := m.clientAndEmail()
 	if err != nil {
 		return err
@@ -87,7 +89,7 @@ func (m *MailService) Send(ctx context.Context, d Draft) error {
 
 // SaveDraft creates or updates a Gmail draft and returns its draft id.
 // Drafts may be incomplete (no recipients or subject).
-func (m *MailService) SaveDraft(ctx context.Context, d Draft) (string, error) {
+func (m *account) SaveDraft(ctx context.Context, d Draft) (string, error) {
 	saved, err := m.saveDraft(ctx, d)
 	if err != nil {
 		return "", err
@@ -96,7 +98,7 @@ func (m *MailService) SaveDraft(ctx context.Context, d Draft) (string, error) {
 }
 
 // saveDraft is SaveDraft returning Gmail's draft, with its message id.
-func (m *MailService) saveDraft(ctx context.Context, d Draft) (*gmail.Draft, error) {
+func (m *account) saveDraft(ctx context.Context, d Draft) (*gmail.Draft, error) {
 	gm, from, err := m.clientAndEmail()
 	if err != nil {
 		return nil, err
@@ -139,7 +141,7 @@ func (m *MailService) saveDraft(ctx context.Context, d Draft) (*gmail.Draft, err
 }
 
 // DiscardDraft deletes a saved draft.
-func (m *MailService) DiscardDraft(ctx context.Context, draftID string) error {
+func (m *account) DiscardDraft(ctx context.Context, draftID string) error {
 	if draftID == "" {
 		return nil
 	}
@@ -158,7 +160,7 @@ func (m *MailService) DiscardDraft(ctx context.Context, draftID string) error {
 
 // rememberDraftAttachments keeps what was last saved with a draft, so a later
 // autosave that only changed the text doesn't have to send it all again.
-func (m *MailService) rememberDraftAttachments(draftID string, attachments []DraftAttachment) {
+func (m *account) rememberDraftAttachments(draftID string, attachments []DraftAttachment) {
 	if draftID == "" {
 		return
 	}
@@ -167,7 +169,7 @@ func (m *MailService) rememberDraftAttachments(draftID string, attachments []Dra
 
 // DiscardDraftMessages deletes the drafts behind messages listed in the
 // Drafts view. Drafts are deleted permanently (Gmail has no draft trash).
-func (m *MailService) DiscardDraftMessages(ctx context.Context, messageIDs []string) error {
+func (m *account) DiscardDraftMessages(ctx context.Context, messageIDs []string) error {
 	gm, err := m.client()
 	if err != nil {
 		return err
@@ -196,7 +198,7 @@ func (m *MailService) DiscardDraftMessages(ctx context.Context, messageIDs []str
 
 // OpenDraft loads the Gmail draft whose message id is messageID (as listed
 // in the Drafts view) so it can be edited.
-func (m *MailService) OpenDraft(ctx context.Context, messageID string) (Draft, error) {
+func (m *account) OpenDraft(ctx context.Context, messageID string) (Draft, error) {
 	gm, err := m.client()
 	if err != nil {
 		return Draft{}, err
@@ -382,7 +384,7 @@ func wrapHTML(fragment string) string {
 
 // ReplyDraft prepares a reply (or reply-all) with recipients, subject,
 // threading headers and a quoted copy of the original filled in.
-func (m *MailService) ReplyDraft(ctx context.Context, id string, replyAll bool) (Draft, error) {
+func (m *account) ReplyDraft(ctx context.Context, id string, replyAll bool) (Draft, error) {
 	gm, self, err := m.clientAndEmail()
 	if err != nil {
 		return Draft{}, err
@@ -416,7 +418,7 @@ func (m *MailService) ReplyDraft(ctx context.Context, id string, replyAll bool) 
 
 // ForwardDraft prepares a forward that includes the original text and its
 // attachments.
-func (m *MailService) ForwardDraft(ctx context.Context, id string) (Draft, error) {
+func (m *account) ForwardDraft(ctx context.Context, id string) (Draft, error) {
 	msg, env, err := m.fetchEnvelope(ctx, id)
 	if err != nil {
 		return Draft{}, fmt.Errorf("load original message: %w", err)
@@ -496,7 +498,7 @@ func textToParagraphs(text string) string {
 
 // messageWithText returns a message whose plain-text body is available,
 // re-downloading it if it was cached before text was stored.
-func (m *MailService) messageWithText(ctx context.Context, id string) (MessageDetail, error) {
+func (m *account) messageWithText(ctx context.Context, id string) (MessageDetail, error) {
 	d, err := m.GetMessage(ctx, id)
 	if err != nil {
 		return d, err
@@ -512,7 +514,7 @@ func (m *MailService) messageWithText(ctx context.Context, id string) (MessageDe
 	return d, nil
 }
 
-func (m *MailService) clientAndEmail() (*gmail.Service, string, error) {
+func (m *account) clientAndEmail() (*gmail.Service, string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.gm == nil {

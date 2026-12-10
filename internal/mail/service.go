@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"log"
 	netmail "net/mail"
-	"os"
+
 	"slices"
 	"strings"
 	"sync"
@@ -37,16 +37,10 @@ func init() {
 	application.RegisterEvent[int64]("mail:changed")
 }
 
-// Status describes the account state for the UI.
-type Status struct {
-	HasCredentials  bool   `json:"hasCredentials"`
-	CredentialsPath string `json:"credentialsPath"`
-	SignedIn        bool   `json:"signedIn"`
-	Email           string `json:"email"`
-}
-
 // MessageSummary is one row in a message list.
 type MessageSummary struct {
+	// Account is whose message it is (with several accounts).
+	Account   string `json:"account"`
 	ID        string `json:"id"`
 	ThreadID  string `json:"threadId"`
 	FromName  string `json:"fromName"`
@@ -87,13 +81,15 @@ type InboxPage struct {
 	NextPageToken string           `json:"nextPageToken"`
 }
 
-// MailService talks to Gmail on behalf of the signed-in user, serving reads
-// from the local cache and keeping it in sync in the background.
-type MailService struct {
+// account is one Gmail account: its sign-in, its cache and the background
+// work that keeps them current. MailService holds the accounts.
+type account struct {
+	// key names the account in the IDs the app sees ("1", "2"…); "" in tests.
+	key      string
 	mu       sync.Mutex
 	gm       *gmail.Service
-	pp       *people.Service   // contacts, for their photos
-	cal      *calendar.Service // Google Calendar
+	pp       *people.Service    // contacts, for their photos
+	cal      *calendar.Service  // Google Calendar
 	tokens   oauth2.TokenSource // the sign-in, to ask Google what it may do
 	email    string
 	store    *Store
@@ -113,8 +109,7 @@ type MailService struct {
 	aiNewSenders   atomic.Bool // ask Claude about suspicious new mail
 	scanMu         sync.Mutex  // one security scan of new mail at a time
 
-	notifier     notifier // nil when notifications are unavailable
-	stopNotifier func() error
+	notifier notifier // shared by the accounts; nil when notifications are unavailable
 
 	aiOpts     []aopt.RequestOption              // test hook: extra Claude client options (base URL)
 	choosePath func(name string) (string, error) // test hook: replaces the Save dialog
@@ -127,17 +122,26 @@ type MailService struct {
 	peopleOn      atomic.Bool   // Google contacts are turned on (a preference)
 	photoPoke     chan struct{} // wakes the contact photos loop
 	// calendarLoop keeps the calendar's copy and reminders going while
-	// signed in (set by the CalendarService).
+	// signed in (set by the calAccount).
 	calendarLoop func(context.Context)
+	// onSyncStatus is told the account's sync state (MailService pushes all
+	// accounts' together); nil pushes it as it is.
+	onSyncStatus func(SyncStatus)
+	// onChange is told when the account signs in or out, or its name changes.
+	onChange func()
+
+	calA    *calAccount    // its calendar
+	peopleA *peopleAccount // its contacts
 }
 
-func NewService() *MailService { return &MailService{photoPoke: make(chan struct{}, 1)} }
+func newAccount(key string) *account {
+	return &account{key: key, photoPoke: make(chan struct{}, 1)}
+}
 
-// ServiceStartup opens the cache and restores a saved session, if any.
-// Failures to restore are non-fatal: the UI shows the sign-in screen.
-func (m *MailService) ServiceStartup(ctx context.Context, opts application.ServiceOptions) error {
-	m.startNotifications(ctx, opts)
-	path, err := DefaultStorePath()
+// open opens the account's cache and restores its sign-in. A sign-in that
+// can't be restored (offline, revoked) leaves it signed out, to sign in again.
+func (m *account) open(ctx context.Context) error {
+	path, err := StorePath(m.key)
 	if err != nil {
 		return err
 	}
@@ -146,24 +150,29 @@ func (m *MailService) ServiceStartup(ctx context.Context, opts application.Servi
 		return fmt.Errorf("open mail cache: %w", err)
 	}
 	m.store = store
+	if email, err := store.Account(); err == nil && email != "" {
+		m.mu.Lock()
+		m.email = email
+		m.mu.Unlock()
+	}
 
 	cfg, err := loadOAuthConfig()
 	if err != nil {
 		return nil
 	}
-	tok, err := loadToken()
+	tok, err := loadToken(m.key)
 	if err != nil {
 		return nil
 	}
 	if err := m.connect(ctx, cfg, tok); err != nil {
-		log.Printf("restore session: %v", err)
+		log.Printf("restore session of account %s: %v", m.key, err)
 	}
 	return nil
 }
 
-// ServiceShutdown stops background sync, sends what's still queued and closes
-// the cache.
-func (m *MailService) ServiceShutdown() error {
+// shutdown stops background sync, sends what's still queued and closes the
+// cache.
+func (m *account) shutdown() error {
 	// Events need the main thread, which is waiting here.
 	m.outbox.mu.Lock()
 	m.outbox.quiet = true
@@ -172,54 +181,29 @@ func (m *MailService) ServiceShutdown() error {
 	if err := m.flushOutbox(); err != nil {
 		log.Printf("send on exit: %v", err)
 	}
-	if m.stopNotifier != nil {
-		if err := m.stopNotifier(); err != nil {
-			log.Printf("stop notifications: %v", err)
-		}
-	}
 	if m.store != nil {
 		return m.store.Close()
 	}
 	return nil
 }
 
-// GetStatus reports whether credentials exist and whether we're signed in.
-func (m *MailService) GetStatus() Status {
-	path, _ := CredentialsPath()
-	_, statErr := os.Stat(path)
-
+// signedIn tells whether the account is connected to Gmail.
+func (m *account) signedIn() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return Status{
-		HasCredentials:  statErr == nil,
-		CredentialsPath: path,
-		SignedIn:        m.gm != nil,
-		Email:           m.email,
-	}
+	return m.gm != nil
 }
 
-// OpenConfigFolder creates (if needed) and opens the folder that holds credentials.json.
-func (m *MailService) OpenConfigFolder() error {
-	dir, err := ConfigDir()
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	return application.Get().Browser.OpenFile(dir)
+// address is the account's Gmail address, known before it's signed in.
+func (m *account) address() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.email
 }
 
-// SignIn opens the system browser for Google sign-in and waits for consent.
-func (m *MailService) SignIn(ctx context.Context) (Status, error) {
-	err := m.signIn(ctx)
-	return m.GetStatus(), err
-}
-
-// signIn runs the Google sign-in, asking for the Gmail access, what the
-// features turned on need (signing in again mustn't drop it) and extra
-// scopes, and starts using the new sign-in.
-func (m *MailService) signIn(ctx context.Context, extra ...string) error {
+// scopesNow are the scopes a sign-in must ask for besides Gmail, so that
+// signing in again doesn't drop what the features turned on need.
+func (m *account) scopesNow(extra ...string) []string {
 	if m.contactPhotos.Load() {
 		extra = append(extra, contactScopes...)
 	}
@@ -230,22 +214,45 @@ func (m *MailService) signIn(ctx context.Context, extra ...string) error {
 		extra = append(extra, peopleScopes...)
 	}
 	slices.Sort(extra)
-	cfg, err := loadOAuthConfig(slices.Compact(extra)...)
+	return slices.Compact(extra)
+}
+
+// signIn runs the Google sign-in for this account (its address picked in
+// advance), asking for the Gmail access, what the features turned on need
+// and extra scopes, and starts using the new sign-in.
+func (m *account) signIn(ctx context.Context, extra ...string) error {
+	cfg, err := loadOAuthConfig(m.scopesNow(extra...)...)
 	if err != nil {
 		return err
 	}
-	tok, err := runLoopbackFlow(ctx, cfg, application.Get().Browser.OpenURL)
+	email := m.address()
+	tok, err := runLoopbackFlow(ctx, cfg, signInFor{hint: email, choose: email == ""}, application.Get().Browser.OpenURL)
 	if err != nil {
 		return err
 	}
-	if err := saveToken(tok); err != nil {
+	if email != "" {
+		got, err := profileAddress(ctx, cfg, tok)
+		if err != nil {
+			return err
+		}
+		if !strings.EqualFold(got, email) {
+			return fmt.Errorf("you signed in as %s; sign in as %s to use this account", got, email)
+		}
+	}
+	return m.useSignIn(ctx, cfg, tok)
+}
+
+// useSignIn keeps a new sign-in and starts using it.
+func (m *account) useSignIn(ctx context.Context, cfg *oauth2.Config, tok *oauth2.Token) error {
+	if err := saveToken(m.key, tok); err != nil {
 		return fmt.Errorf("save token to credential store: %w", err)
 	}
 	return m.connect(ctx, cfg, tok)
 }
 
-// SignOut sends what's still queued, stops syncing, deletes the local mail cache and forgets the token.
-func (m *MailService) SignOut() error {
+// signOut sends what's still queued, stops syncing, deletes the local mail
+// cache and forgets the sign-in.
+func (m *account) signOut() error {
 	if err := m.flushOutbox(); err != nil {
 		return err
 	}
@@ -253,21 +260,45 @@ func (m *MailService) SignOut() error {
 	clearScheduleFailures()
 	m.envelopes.forget()
 	m.mu.Lock()
-	m.gm, m.pp, m.cal, m.email, m.syncer, m.tokens = nil, nil, nil, "", nil, nil
+	m.gm, m.pp, m.cal, m.syncer, m.tokens = nil, nil, nil, nil, nil
 	m.mu.Unlock()
 	if err := m.store.Reset(); err != nil {
 		return err
 	}
-	return deleteToken()
+	if err := deleteToken(m.key); err != nil {
+		return err
+	}
+	m.changed()
+	return nil
+}
+
+// changed tells MailService the account signed in or out or was renamed.
+func (m *account) changed() {
+	if m.onChange != nil {
+		m.onChange()
+	}
+}
+
+// profileAddress is the Gmail address a sign-in is for.
+func profileAddress(ctx context.Context, cfg *oauth2.Config, tok *oauth2.Token) (string, error) {
+	gm, err := gmail.NewService(ctx, option.WithHTTPClient(cfg.Client(ctx, tok)))
+	if err != nil {
+		return "", err
+	}
+	p, err := gm.Users.GetProfile("me").Context(ctx).Do()
+	if err != nil {
+		return "", fmt.Errorf("fetch Gmail profile: %w", err)
+	}
+	return p.EmailAddress, nil
 }
 
 // Search finds cached messages by subject, sender or snippet.
-func (m *MailService) Search(query string) ([]MessageSummary, error) {
+func (m *account) Search(query string) ([]MessageSummary, error) {
 	return m.store.Search(query, searchLimit)
 }
 
 // SyncNow asks the background sync to run right away.
-func (m *MailService) SyncNow() {
+func (m *account) SyncNow() {
 	m.mu.Lock()
 	trigger := m.trigger
 	m.mu.Unlock()
@@ -281,7 +312,7 @@ func (m *MailService) SyncNow() {
 }
 
 // GetSyncStatus returns the current sync state.
-func (m *MailService) GetSyncStatus() SyncStatus {
+func (m *account) GetSyncStatus() SyncStatus {
 	m.mu.Lock()
 	s := m.syncer
 	m.mu.Unlock()
@@ -293,8 +324,8 @@ func (m *MailService) GetSyncStatus() SyncStatus {
 
 // --- internals ---
 
-func (m *MailService) connect(ctx context.Context, cfg *oauth2.Config, tok *oauth2.Token) error {
-	tokens := newPersistingSource(cfg, tok)
+func (m *account) connect(ctx context.Context, cfg *oauth2.Config, tok *oauth2.Token) error {
+	tokens := newPersistingSource(m.key, cfg, tok)
 	httpClient := oauth2.NewClient(context.Background(), tokens)
 	gm, err := gmail.NewService(ctx, option.WithHTTPClient(httpClient))
 	if err != nil {
@@ -317,17 +348,20 @@ func (m *MailService) connect(ctx context.Context, cfg *oauth2.Config, tok *oaut
 	}
 
 	m.stopSyncLoop()
-	s := newSyncer(gm, m.store, emit[SyncStatus](EventSyncStatus), func() {
+	onStatus := m.onSyncStatus
+	if onStatus == nil {
+		onStatus = emit[SyncStatus](EventSyncStatus)
+	}
+	s := newSyncer(gm, m.store, onStatus, func() {
 		emit[int64](EventMailChanged)(time.Now().UnixMilli())
 	})
 	loopCtx, cancel := context.WithCancel(context.Background())
-	notify := emit[[]MessageSummary](EventNewMail)
 	s.onNew = func(msgs []MessageSummary) {
 		msgs = m.muteArrivals(loopCtx, msgs)
 		if len(msgs) == 0 {
 			return
 		}
-		notify(msgs)
+		m.announceNew(msgs)
 		go m.scanNewMail(loopCtx, msgs)
 	}
 	done := make(chan struct{})
@@ -355,10 +389,11 @@ func (m *MailService) connect(ctx context.Context, cfg *oauth2.Config, tok *oaut
 			m.calendarLoop(loopCtx)
 		}
 	}()
+	m.changed()
 	return nil
 }
 
-func (m *MailService) stopSyncLoop() {
+func (m *account) stopSyncLoop() {
 	m.mu.Lock()
 	cancel, done := m.stopSync, m.syncDone
 	m.syncCtx, m.stopSync, m.syncDone, m.trigger = nil, nil, nil, nil
@@ -372,7 +407,7 @@ func (m *MailService) stopSyncLoop() {
 	m.bg.Wait()
 }
 
-func (m *MailService) client() (*gmail.Service, error) {
+func (m *account) client() (*gmail.Service, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.gm == nil {

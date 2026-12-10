@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Events } from "@wailsio/runtime";
 import { errorMessage } from "@/lib/format";
 import { CalendarService } from "../../bindings/uvromail/internal/mail";
 import type { CalEvent, Calendar, CalendarSettings } from "../../bindings/uvromail/internal/mail/models";
@@ -339,9 +340,15 @@ export function refreshEvents() {
   version++;
   versionListeners.forEach((f) => f());
 }
+// An account added or removed brings or takes its calendars.
+let watchingAccounts = false;
 const useVersion = () =>
   useSyncExternalStore(
     (f) => {
+      if (!watchingAccounts) {
+        watchingAccounts = true;
+        Events.On("accounts:changed", refreshEvents);
+      }
       versionListeners.add(f);
       return () => versionListeners.delete(f);
     },
