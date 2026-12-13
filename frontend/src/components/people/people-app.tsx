@@ -206,7 +206,7 @@ function PeopleMain({ active }: { active: boolean }) {
 
   return (
     <div className="flex h-full overflow-hidden bg-background text-foreground">
-      <aside className="flex w-80 shrink-0 flex-col border-r bg-sidebar">
+      <aside className="flex w-80 shrink-0 flex-col border-r border-sidebar-border bg-sidebar">
         <div className="space-y-2 border-b p-3">
           <Button className="w-full" onClick={newContact}>
             <Plus /> New contact
@@ -234,7 +234,7 @@ function PeopleMain({ active }: { active: boolean }) {
             />
           </div>
         </div>
-        <div id="people-list" className="min-h-0 flex-1 overflow-y-auto p-2" aria-label="People">
+        <div id="people-list" className="min-h-0 flex-1 overflow-y-auto px-3 py-2" aria-label="People">
           {list === null ? (
             <p className="flex items-center gap-2 p-2 text-sm text-muted-foreground">
               <Loader2 className="size-4 animate-spin" /> Loading your contacts…
@@ -266,14 +266,14 @@ function PeopleMain({ active }: { active: boolean }) {
             </>
           )}
         </div>
-        <div className="border-t p-2">
+        <div className="mx-3 border-t border-sidebar-border py-2">
           <AccountMenu />
         </div>
       </aside>
 
       <main className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center gap-1 border-b px-3">
-          <h1 className="min-w-0 truncate text-base font-semibold">People</h1>
+        <header className="app-toolbar flex h-12 shrink-0 items-center gap-1">
+          <h1 className="app-heading min-w-0 truncate">People</h1>
           {list && (
             <span className="ml-1 text-sm text-muted-foreground">
               {words.length ? `${shown.length} found` : `${mine.length} contact${mine.length === 1 ? "" : "s"}`}
@@ -356,7 +356,7 @@ function PeopleList({
               onClick={() => onPick(p.resourceName)}
               className={cn(
                 "flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-sidebar-accent",
-                on && "bg-sidebar-accent",
+                on && "app-nav-active",
               )}
             >
               <SenderAvatar size="sm" name={title} email={p.emails?.[0]?.value ?? ""} />

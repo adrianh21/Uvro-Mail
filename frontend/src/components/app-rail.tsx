@@ -13,7 +13,7 @@ const MODULES: { id: AppModule; label: string; keys: string; icon: typeof Mail }
 export function AppRail() {
   const current = useAppModule();
   return (
-    <nav aria-label="Apps" className="flex w-12 shrink-0 flex-col items-center gap-1 border-r bg-sidebar py-2">
+    <nav aria-label="Apps" className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-sidebar-border bg-sidebar-accent/40 py-2">
       {MODULES.map(({ id, label, keys, icon: Icon }) => {
         const on = current === id;
         return (
@@ -25,7 +25,7 @@ export function AppRail() {
               onClick={() => setAppModule(id)}
               className={cn(
                 "relative flex size-9 items-center justify-center rounded-lg text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-                on && "bg-sidebar-accent text-primary",
+                on && "bg-primary/12 text-primary",
               )}
             >
               {on && <span aria-hidden className="absolute top-2 bottom-2 -left-1.5 w-0.75 rounded-full bg-primary" />}

@@ -184,7 +184,7 @@ export function TimeGrid({ days, events, calendars, use24h, onEvent, onSlot, onM
             {Array.from({ length: 23 }, (_, h) => (
               <span
                 key={h}
-                className="absolute right-2 -translate-y-1/2 text-[10px] text-muted-foreground tabular-nums"
+                className="absolute right-2 -translate-y-1/2 text-[11px] font-medium text-muted-foreground tabular-nums"
                 style={{ top: (h + 1) * HOUR_PX }}
               >
                 {fmtHour(h + 1, use24h)}
@@ -242,7 +242,10 @@ function DayColumn({ day, events, calendars, use24h, now, preview, dragging, onE
       data-day-col
       className="relative border-l"
       style={{
-        backgroundImage: `repeating-linear-gradient(to bottom, var(--border) 0 1px, transparent 1px ${HOUR_PX}px)`,
+        backgroundImage: [
+          `repeating-linear-gradient(to bottom, color-mix(in oklab, var(--foreground) 15%, transparent) 0 1px, transparent 1px ${HOUR_PX}px)`,
+          `repeating-linear-gradient(to bottom, transparent 0 ${HOUR_PX / 2}px, color-mix(in oklab, var(--border) 60%, transparent) ${HOUR_PX / 2}px ${HOUR_PX / 2 + 1}px, transparent ${HOUR_PX / 2 + 1}px ${HOUR_PX}px)`,
+        ].join(","),
       }}
       onClick={click}
     >

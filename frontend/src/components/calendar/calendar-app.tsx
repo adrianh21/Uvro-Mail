@@ -390,7 +390,7 @@ function CalendarMain({ active }: { active: boolean }) {
 
   return (
     <div className="flex h-full overflow-hidden bg-background text-foreground">
-      <aside className="flex w-64 shrink-0 flex-col border-r bg-sidebar">
+      <aside className="flex w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar">
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3">
         <Button onClick={newEventNow} disabled={!defaultCalendar}>
           <Plus /> New event
@@ -409,13 +409,13 @@ function CalendarMain({ active }: { active: boolean }) {
         )}
         {others.length > 0 && <CalendarList title="Other calendars" list={others} visible={visible} />}
         </div>
-        <div className="border-t p-2">
+        <div className="mx-3 border-t border-sidebar-border py-2">
           <AccountMenu />
         </div>
       </aside>
 
       <main ref={mainRef} className="@container flex min-w-0 flex-1 flex-col">
-        <header className="flex shrink-0 flex-wrap items-center gap-1 border-b px-3 py-1.5 @min-[640px]:h-12 @min-[640px]:flex-nowrap @min-[640px]:py-0">
+        <header className="app-toolbar flex shrink-0 flex-wrap items-center gap-1 py-1.5 @min-[640px]:h-12 @min-[640px]:flex-nowrap @min-[640px]:py-0">
           <Button variant="outline" size="sm" onClick={today} className="mr-1">
             Today
           </Button>
@@ -425,7 +425,7 @@ function CalendarMain({ active }: { active: boolean }) {
           <IconButton label="Next" tip="Next (J)" onClick={() => step(1)}>
             <ChevronRight />
           </IconButton>
-          <h1 className="order-last min-w-0 basis-full pb-1 text-base font-semibold @min-[640px]:order-none @min-[640px]:ml-2 @min-[640px]:basis-auto @min-[640px]:truncate @min-[640px]:pb-0">{rangeTitle(view, range.days)}</h1>
+          <h1 className="app-heading order-last min-w-0 basis-full pb-1 @min-[640px]:order-none @min-[640px]:ml-2 @min-[640px]:basis-auto @min-[640px]:truncate @min-[640px]:pb-0">{rangeTitle(view, range.days)}</h1>
           {loading && <Loader2 className="ml-1 size-4 shrink-0 animate-spin text-muted-foreground" aria-label="Loading" />}
           {offline && !loading && (
             <Tip label="Google Calendar can't be reached. These are the events saved on this computer; changes wait until you're back online.">
@@ -451,7 +451,7 @@ function CalendarMain({ active }: { active: boolean }) {
                   onClick={() => setView(v)}
                   className={cn(
                     "rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground",
-                    view === v && "bg-accent text-foreground",
+                    view === v && "app-nav-active",
                   )}
                 >
                   {VIEW_NAMES[v]}

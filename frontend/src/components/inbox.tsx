@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Events, Window } from "@wailsio/runtime";
 import { useTheme } from "next-themes";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -29,6 +29,7 @@ import {
   Mail,
   MailOpen,
   Mails,
+  MoreHorizontal,
   Palette,
   PanelLeft,
   PanelLeftClose,
@@ -79,6 +80,9 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -1967,28 +1971,34 @@ export function Inbox({ onSignOut, active = true }: {
   const canSpam = (msgs: MessageSummary[]) =>
     msgs.every((m) => !["SPAM", "TRASH", "SENT", "DRAFT"].some((l) => m.labels?.includes(l)));
 
-  /** The right-click menu of a row. It acts on the whole selection if the row is in it. */
-  function rowMenu(m: MessageSummary) {
+  /** The actions menu of a row. It acts on the whole selection if the row is in it. */
+  function rowMenu(m: MessageSummary, dropdown: boolean) {
+    const MenuSubTrigger = dropdown ? DropdownMenuSubTrigger : ContextMenuSubTrigger;
+    const MenuSubContent = dropdown ? DropdownMenuSubContent : ContextMenuSubContent;
+    const MenuCheckboxItem = dropdown ? DropdownMenuCheckboxItem : ContextMenuCheckboxItem;
+    const MenuSeparator = dropdown ? DropdownMenuSeparator : ContextMenuSeparator;
+    const MenuSub = dropdown ? DropdownMenuSub : ContextMenuSub;
+    const MenuItem = dropdown ? DropdownMenuItem : ContextMenuItem;
     const ids = checked.has(m.id) ? checkedIds : [m.id];
     const msgs = list.filter((x) => ids.includes(x.id));
     if (msgs.every(isDraft)) {
       return (
         <>
           {ids.length === 1 && (
-            <ContextMenuItem onSelect={() => editDraft(m.id)}>
+            <MenuItem onSelect={() => editDraft(m.id)}>
               <PenSquare /> Edit draft
-            </ContextMenuItem>
+            </MenuItem>
           )}
           {msgs.some((x) => x.scheduledAt > 0) && (
-            <ContextMenuItem
+            <MenuItem
               onSelect={() => void bulk.cancelSchedule(msgs.filter((x) => x.scheduledAt > 0).map((x) => x.id))}
             >
               <CalendarX /> Cancel scheduled send
-            </ContextMenuItem>
+            </MenuItem>
           )}
-          <ContextMenuItem onSelect={() => bulk.discardDrafts(ids)}>
+          <MenuItem onSelect={() => bulk.discardDrafts(ids)}>
             <Trash2 /> {ids.length === 1 ? "Discard draft" : `Discard ${plural(ids.length, "draft")}`}
-          </ContextMenuItem>
+          </MenuItem>
         </>
       );
     }
@@ -1999,94 +2009,94 @@ export function Inbox({ onSignOut, active = true }: {
       <>
         {ids.length === 1 ? (
           <>
-            <ContextMenuItem onSelect={() => actions.compose("reply", m.id)}>
+            <MenuItem onSelect={() => actions.compose("reply", m.id)}>
               <Reply /> Reply
-            </ContextMenuItem>
-            <ContextMenuItem onSelect={() => actions.compose("replyAll", m.id)}>
+            </MenuItem>
+            <MenuItem onSelect={() => actions.compose("replyAll", m.id)}>
               <ReplyAll /> Reply all
-            </ContextMenuItem>
-            <ContextMenuItem onSelect={() => actions.compose("forward", m.id)}>
+            </MenuItem>
+            <MenuItem onSelect={() => actions.compose("forward", m.id)}>
               <Forward /> Forward
-            </ContextMenuItem>
+            </MenuItem>
           </>
         ) : (
           <p className="px-1.5 py-1 text-xs text-muted-foreground">{ids.length} selected</p>
         )}
-        <ContextMenuSeparator />
+        <MenuSeparator />
         {every("TRASH") ? (
-          <ContextMenuItem onSelect={() => bulk.restore(ids)}>
+          <MenuItem onSelect={() => bulk.restore(ids)}>
             <Undo2 /> Restore from trash
-          </ContextMenuItem>
+          </MenuItem>
         ) : (
           <>
             {every("SPAM") ? (
-              <ContextMenuItem onSelect={() => bulk.notSpam(ids)}>
+              <MenuItem onSelect={() => bulk.notSpam(ids)}>
                 <ShieldCheck /> Not spam
-              </ContextMenuItem>
+              </MenuItem>
             ) : msgs.some((x) => x.labels?.includes("INBOX")) ? (
-              <ContextMenuItem onSelect={() => bulk.archive(ids)}>
+              <MenuItem onSelect={() => bulk.archive(ids)}>
                 <Archive /> Archive
-              </ContextMenuItem>
+              </MenuItem>
             ) : (
-              <ContextMenuItem onSelect={() => bulk.moveToInbox(ids)}>
+              <MenuItem onSelect={() => bulk.moveToInbox(ids)}>
                 <InboxIcon /> Move to inbox
-              </ContextMenuItem>
+              </MenuItem>
             )}
             {!every("SPAM") &&
               (msgs.every((x) => x.snoozedUntil > 0) ? (
-                <ContextMenuItem onSelect={() => bulk.unsnooze(ids)}>
+                <MenuItem onSelect={() => bulk.unsnooze(ids)}>
                   <AlarmClockOff /> Unsnooze
-                </ContextMenuItem>
+                </MenuItem>
               ) : (
-                <ContextMenuItem onSelect={() => bulk.snooze(ids)}>
+                <MenuItem onSelect={() => bulk.snooze(ids)}>
                   <Clock /> Snooze…
-                </ContextMenuItem>
+                </MenuItem>
               ))}
-            <ContextMenuItem onSelect={() => bulk.trash(ids)}>
+            <MenuItem onSelect={() => bulk.trash(ids)}>
               <Trash2 /> Delete
-            </ContextMenuItem>
+            </MenuItem>
             {!every("SPAM") &&
               (msgs.every((x) => x.muted) ? (
-                <ContextMenuItem onSelect={() => bulk.unmute(ids)}>
+                <MenuItem onSelect={() => bulk.unmute(ids)}>
                   <Bell /> Unmute
-                </ContextMenuItem>
+                </MenuItem>
               ) : (
-                <ContextMenuItem onSelect={() => bulk.mute(ids)}>
+                <MenuItem onSelect={() => bulk.mute(ids)}>
                   <BellOff /> Mute
-                </ContextMenuItem>
+                </MenuItem>
               ))}
             {canSpam(msgs) && (
-              <ContextMenuItem onSelect={() => bulk.spam(ids)}>
+              <MenuItem onSelect={() => bulk.spam(ids)}>
                 <ShieldAlert /> Report spam
-              </ContextMenuItem>
+              </MenuItem>
             )}
           </>
         )}
         {ids.length === 1 && m.code && m.security !== "danger" && (
-          <ContextMenuItem onSelect={() => void copyCode(m.code)}>
+          <MenuItem onSelect={() => void copyCode(m.code)}>
             <Copy /> Copy code {m.code}
-          </ContextMenuItem>
+          </MenuItem>
         )}
         {ids.length === 1 && m.fromEmail && !m.labels?.includes("SENT") && (
-          <ContextMenuItem onSelect={() => setRuleFor({ from: m.fromEmail, account: accountOf(m.id) })}>
+          <MenuItem onSelect={() => setRuleFor({ from: m.fromEmail, account: accountOf(m.id) })}>
             <ListFilter /> Always do this for this sender…
-          </ContextMenuItem>
+          </MenuItem>
         )}
-        <ContextMenuSeparator />
-        <ContextMenuItem onSelect={() => bulk.setUnread(ids, !anyUnread)}>
+        <MenuSeparator />
+        <MenuItem onSelect={() => bulk.setUnread(ids, !anyUnread)}>
           {anyUnread ? <MailOpen /> : <Mail />} {anyUnread ? "Mark as read" : "Mark as unread"}
-        </ContextMenuItem>
-        <ContextMenuItem onSelect={() => starTargets(ids, msgs)}>
+        </MenuItem>
+        <MenuItem onSelect={() => starTargets(ids, msgs)}>
           {allStarred ? <StarOff /> : <Star />} {allStarred ? "Remove star" : "Star"}
-        </ContextMenuItem>
+        </MenuItem>
         {labelsFor(ids).length > 0 && (
-          <ContextMenuSub>
-            <ContextMenuSubTrigger>
+          <MenuSub>
+            <MenuSubTrigger>
               <Tag /> Labels
-            </ContextMenuSubTrigger>
-            <ContextMenuSubContent className="max-h-80 w-56">
+            </MenuSubTrigger>
+            <MenuSubContent className="max-h-80 w-56">
               {labelsFor(ids).map((l) => (
-                <ContextMenuCheckboxItem
+                <MenuCheckboxItem
                   key={l.id}
                   checked={every(l.id)}
                   onCheckedChange={() => bulk.toggleLabel(ids, l.id, !every(l.id))}
@@ -2094,15 +2104,15 @@ export function Inbox({ onSignOut, active = true }: {
                 >
                   <LabelDot label={l} />
                   <span className="truncate">{l.name}</span>
-                </ContextMenuCheckboxItem>
+                </MenuCheckboxItem>
               ))}
-            </ContextMenuSubContent>
-          </ContextMenuSub>
+            </MenuSubContent>
+          </MenuSub>
         )}
-        <ContextMenuSeparator />
-        <ContextMenuItem onSelect={() => toggleCheck(list.indexOf(m), { shiftKey: false })}>
+        <MenuSeparator />
+        <MenuItem onSelect={() => toggleCheck(list.indexOf(m), { shiftKey: false })}>
           <SquareCheck /> {checked.has(m.id) ? "Deselect" : "Select"}
-        </ContextMenuItem>
+        </MenuItem>
       </>
     );
   }
@@ -2132,7 +2142,7 @@ export function Inbox({ onSignOut, active = true }: {
   // The rows are memoized, so they share one ref holding the latest version of
   // each handler rather than a fresh closure per row per render.
   const rowApi = useRef<RowApi>(null as unknown as RowApi);
-  rowApi.current = { onRowClick, toggleCheck, starTargets, copyCode, startDrag, rowMenu, editDraft, bulk };
+  rowApi.current = { onRowClick, toggleCheck, copyCode, startDrag, rowMenu, editDraft, bulk };
   // Chip lists are worked out once per list, not once per row per render.
   const chipsById = useMemo(() => {
     const out = new Map<string, Label[]>();
@@ -2144,7 +2154,7 @@ export function Inbox({ onSignOut, active = true }: {
     <div ref={layoutRef} className="flex h-full overflow-hidden bg-background text-foreground">
       {/* Sidebar: the edge slides while the contents keep their own width and are clipped. */}
       <aside
-        className={cn("shrink-0 overflow-hidden border-r bg-sidebar", sliding && "transition-[width] duration-200 ease-in-out")}
+        className={cn("shrink-0 overflow-hidden border-r border-sidebar-border bg-sidebar", sliding && "transition-[width] duration-200 ease-in-out")}
         style={{ width: panes.sidebarWidth }}
       >
         <div
@@ -2378,8 +2388,8 @@ export function Inbox({ onSignOut, active = true }: {
               bulk={bulk}
             />
           ) : (
-            <header className="flex h-12 items-center gap-2 border-b px-4">
-              <h2 className="truncate font-semibold">{aiResults ? "AI search" : searching ? "Search" : viewName}</h2>
+            <header className="app-toolbar flex h-12 shrink-0 items-center gap-2">
+              <h2 className="app-heading truncate">{aiResults ? "AI search" : searching ? "Search" : viewName}</h2>
               {viewAccount && !searching && !aiResults && (
                 <span className="min-w-0 truncate text-xs text-muted-foreground">{accountLabel(viewAccount)}</span>
               )}
@@ -2420,68 +2430,70 @@ export function Inbox({ onSignOut, active = true }: {
               if (!e.currentTarget.contains(e.relatedTarget)) setSearchFocused(false);
             }}
           >
-            <div className="relative">
-            {aiMode ? (
-              <Sparkles className="pointer-events-none absolute left-2 top-1/2 size-4 -translate-y-1/2 text-primary" />
-            ) : (
-              <SearchIcon className="pointer-events-none absolute left-2 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            )}
-            <Input
-              ref={searchRef}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  if (query) setQuery("");
-                  else e.currentTarget.blur();
-                } else if (e.key === "Enter" && aiMode) {
-                  e.preventDefault();
-                  runAISearch();
-                } else if (e.key === "Enter" || e.key === "ArrowDown") {
-                  // Jump from the search box into the results.
-                  e.preventDefault();
-                  if (list.length > 0) {
-                    scrollRef.current?.focus();
-                    move(1);
-                  }
-                }
-              }}
-              placeholder={aiMode ? "Ask about your mail, then press Enter" : "Search mail  ( / )"}
-              className={cn("pr-16 pl-8", aiMode && "border-primary")}
-              aria-label={aiMode ? "Ask AI about your mail" : "Search mail"}
-            />
-            {query && (
-              <IconButton
-                className="absolute top-1/2 right-8 -translate-y-1/2"
-                label="Clear search"
-                tip="Clear search (Esc)"
-                onClick={() => {
-                  setQuery("");
-                  searchRef.current?.focus();
-                }}
-              >
-                <X />
-              </IconButton>
-            )}
-            <IconButton
-              className="absolute top-1/2 right-0.5 -translate-y-1/2"
-              label={aiMode ? "Switch to keyword search" : "Ask AI instead"}
-              tip={aiMode ? "Switch to keyword search" : "Ask AI: search in plain language"}
-              onClick={toggleAIMode}
-              aria-pressed={aiMode}
-            >
-              {aiSearching ? <Loader2 className="animate-spin" /> : <Sparkles className={cn(aiMode && "fill-primary/25 text-primary")} />}
-            </IconButton>
+            <div className="flex items-center rounded-lg border border-input bg-background focus-within:border-ring">
+              <div className="relative min-w-0 flex-1">
+                {aiMode ? (
+                  <Sparkles className="pointer-events-none absolute left-2 top-1/2 size-4 -translate-y-1/2 text-primary" />
+                ) : (
+                  <SearchIcon className="pointer-events-none absolute left-2 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                )}
+                <Input
+                  ref={searchRef}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      if (query) setQuery("");
+                      else e.currentTarget.blur();
+                    } else if (e.key === "Enter" && aiMode) {
+                      e.preventDefault();
+                      runAISearch();
+                    } else if (e.key === "Enter" || e.key === "ArrowDown") {
+                      // Jump from the search box into the results.
+                      e.preventDefault();
+                      if (list.length > 0) {
+                        scrollRef.current?.focus();
+                        move(1);
+                      }
+                    }
+                  }}
+                  placeholder={aiMode ? "Ask about your mail, then press Enter" : "Search mail  ( / )"}
+                  className={cn("border-0 bg-transparent pl-8 shadow-none dark:bg-transparent", query ? "pr-16" : "pr-8")}
+                  aria-label={aiMode ? "Ask AI about your mail" : "Search mail"}
+                />
+                {query && (
+                  <IconButton
+                    className="absolute top-1/2 right-8 -translate-y-1/2"
+                    label="Clear search"
+                    tip="Clear search (Esc)"
+                    onClick={() => {
+                      setQuery("");
+                      searchRef.current?.focus();
+                    }}
+                  >
+                    <X />
+                  </IconButton>
+                )}
+                <IconButton
+                  className="absolute top-1/2 right-0.5 -translate-y-1/2"
+                  label={aiMode ? "Switch to keyword search" : "Ask AI instead"}
+                  tip={aiMode ? "Switch to keyword search" : "Ask AI: search in plain language"}
+                  onClick={toggleAIMode}
+                  aria-pressed={aiMode}
+                >
+                  {aiSearching ? <Loader2 className="animate-spin" /> : <Sparkles className={cn(aiMode && "fill-primary/25 text-primary")} />}
+                </IconButton>
+              </div>
+              {!aiMode && (
+                <Select value={gmailScope ? "gmail" : "local"} onValueChange={(value) => setSearchScope(value as "local" | "gmail")}>
+                  <SelectTrigger aria-label="Search scope" className="mr-0.5 h-7 shrink-0 rounded-l-none border-0 border-l pr-1.5 pl-2 text-xs dark:bg-transparent"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="local">On this computer</SelectItem>
+                    <SelectItem value="gmail">All Gmail</SelectItem>
+                  </SelectContent>
+                </Select>
+              )}
             </div>
-            {!aiMode && (
-              <Select value={gmailScope ? "gmail" : "local"} onValueChange={(value) => setSearchScope(value as "local" | "gmail")}>
-                <SelectTrigger aria-label="Search scope" className="mt-1.5 h-7 text-xs"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="local">On this computer</SelectItem>
-                  <SelectItem value="gmail">All Gmail</SelectItem>
-                </SelectContent>
-              </Select>
-            )}
             {!aiMode && (searchFocused || query) && (
               <div className="flex flex-wrap items-center gap-1 pt-2" role="group" aria-label="Search filters">
                 {FILTERS.map(({ token, label }) => {
@@ -2956,7 +2968,7 @@ function NavItem({ name, icon, active, collapsed, count = 0, quiet, trailing, on
       className={cn(
         "flex w-full items-center gap-3 rounded-md px-2 py-1.5",
         active
-          ? "bg-primary/12 font-medium text-foreground [&_svg]:text-primary"
+          ? "app-nav-active [&_svg]:text-primary"
           : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
         collapsed && "relative h-8 justify-center px-0",
         trailing && "pr-8",
@@ -3093,10 +3105,9 @@ function SortFilterMenu({ sort, onSort, filters, onFilters }: {
 type RowApi = {
   onRowClick: (index: number, e: React.MouseEvent) => void;
   toggleCheck: (index: number, e: { shiftKey: boolean }) => void;
-  starTargets: (ids: string[], msgs: MessageSummary[]) => void;
   copyCode: (code: string) => void;
   startDrag: (m: MessageSummary, e: React.DragEvent) => void;
-  rowMenu: (m: MessageSummary) => React.ReactNode;
+  rowMenu: (m: MessageSummary, dropdown: boolean) => React.ReactNode;
   editDraft: (id: string) => void;
   bulk: Bulk;
 };
@@ -3146,29 +3157,13 @@ function MessageRowImpl({
   // Built here rather than by the parent, so they keep their identity from one
   // render to the next and the memo below can do its job.
   const bulk = api.current.bulk;
-  const onStar = useCallback(() => api.current.starTargets([msg.id], [msg]), [api, msg]);
   const onClick = useCallback((e: React.MouseEvent) => api.current.onRowClick(index, e), [api, index]);
   const onCheck = useCallback((e: { shiftKey: boolean }) => api.current.toggleCheck(index, e), [api, index]);
   const onCopyCode = useCallback((c: string) => api.current.copyCode(c), [api]);
   const onDragStart = useCallback((e: React.DragEvent) => api.current.startDrag(msg, e), [api, msg]);
-  const menu = useCallback(() => api.current.rowMenu(msg), [api, msg]);
+  const menu = useCallback((dropdown: boolean) => api.current.rowMenu(msg, dropdown), [api, msg]);
   const edit = useCallback(() => api.current.editDraft(msg.id), [api, msg]);
   const onDoubleClick = draft ? edit : undefined;
-  // The hover actions sit at the end of the subject line. A spacer as wide
-  // as them makes the subject give way, as in Gmail, instead of the buttons
-  // covering the labels.
-  const rowRef = useRef<HTMLDivElement>(null);
-  const barRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const row = rowRef.current;
-    const bar = barRef.current;
-    if (!row || !bar) return;
-    const fit = () => row.style.setProperty("--actions-w", `${bar.offsetWidth}px`);
-    fit();
-    const ro = new ResizeObserver(fit);
-    ro.observe(bar);
-    return () => ro.disconnect();
-  }, []);
   return (
     <li
       ref={measureRef}
@@ -3183,12 +3178,11 @@ function MessageRowImpl({
       <ContextMenu>
         <ContextMenuTrigger asChild>
           <div
-            ref={rowRef}
             draggable
             onDragStart={onDragStart}
             className={cn(
-              "group relative flex items-start gap-2 border-b pl-3 transition-colors hover:bg-accent/50 data-[state=open]:bg-accent",
-              selected && "bg-primary/10 shadow-[inset_3px_0_0_var(--primary)] hover:bg-primary/15 dark:bg-primary/20 dark:hover:bg-primary/25",
+              "group flex items-start gap-2 border-b border-border/75 px-2.5 transition-colors hover:bg-muted/50 data-[state=open]:bg-muted",
+              selected && "bg-primary/9 shadow-[inset_2px_0_0_var(--primary)] hover:bg-primary/12",
               checked && "bg-primary/15 hover:bg-primary/20 dark:bg-primary/25 dark:hover:bg-primary/30",
             )}
           >
@@ -3212,7 +3206,7 @@ function MessageRowImpl({
               onClick={onClick}
               onDoubleClick={onDoubleClick}
               tabIndex={-1}
-              className={cn("flex min-w-0 flex-1 flex-col gap-0.5 pr-4", compact ? "py-1.5" : "py-3")}
+              className={cn("flex min-w-0 flex-1 flex-col gap-0.5", compact ? "py-1.5" : "py-3")}
             >
               <div className="flex w-full items-center gap-2">
                 {msg.unread && <span className="size-2 shrink-0 rounded-full bg-primary" role="img" aria-label="Unread" />}
@@ -3266,42 +3260,39 @@ function MessageRowImpl({
                   </Tip>
                 ) : (
                   <Tip label={formatFullDate(msg.date)}>
-                    <span className="shrink-0 text-xs text-muted-foreground">{formatMailDate(msg.date)}</span>
+                    <span className="shrink-0 text-right text-xs text-muted-foreground tabular-nums">{formatMailDate(msg.date)}</span>
                   </Tip>
                 )}
               </div>
-              <div className="flex w-full items-center gap-1.5">
-                <span className={cn("min-w-0 flex-1 truncate text-sm", msg.unread ? "font-medium" : "text-foreground/80")}>
-                  <Highlight text={msg.subject || "(no subject)"} terms={terms} />
-                </span>
-                {code && (
-                  <span className="flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 font-mono text-xs font-semibold tracking-wider text-foreground group-hover:hidden group-has-[:focus-visible]:hidden">
-                    <KeyRound className="size-3 text-muted-foreground" aria-hidden />
-                    <span className="sr-only">Code </span>
-                    {code}
-                  </span>
-                )}
-                {chips.length > 0 && (
-                  // Shrinks (labels cut short) when the hover actions need the room.
-                  <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
-                    {chips.slice(0, 2).map((l) => (
-                      <LabelBadge key={l.id} label={l} short className="max-w-24 min-w-6 shrink py-0 text-[11px] leading-4" />
-                    ))}
-                    {chips.length > 2 && (
-                      <Tip label={chips.map((l) => l.name).join(", ")}>
-                        <span className="shrink-0 text-[11px] text-muted-foreground">+{chips.length - 2}</span>
-                      </Tip>
-                    )}
-                  </span>
-                )}
-                <span
-                  aria-hidden
-                  className="hidden w-[calc(var(--actions-w,0px)-8px)] shrink-0 group-hover:block group-has-[:focus-visible]:block"
-                />
+              <div className={cn("w-full truncate text-sm", msg.unread ? "font-semibold" : "font-medium text-foreground/90")}>
+                <Highlight text={msg.subject || "(no subject)"} terms={terms} />
               </div>
-              {!compact && (
-                <div className="line-clamp-2 text-xs text-muted-foreground">
-                  <Highlight text={msg.snippet} terms={terms} />
+              {(!compact || code || chips.length > 0) && (
+                <div className="flex w-full min-w-0 items-start gap-1.5">
+                  {!compact && (
+                    <span className={cn("min-w-0 flex-1 text-xs text-muted-foreground", code || chips.length > 0 ? "line-clamp-1" : "line-clamp-2")}>
+                      <Highlight text={msg.snippet} terms={terms} />
+                    </span>
+                  )}
+                  {code && (
+                    <span className="flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 font-mono text-xs font-semibold tracking-wider text-foreground">
+                      <KeyRound className="size-3 text-muted-foreground" aria-hidden />
+                      <span className="sr-only">Code </span>
+                      {code}
+                    </span>
+                  )}
+                  {chips.length > 0 && (
+                    <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
+                      {chips.slice(0, 2).map((l) => (
+                        <LabelBadge key={l.id} label={l} short className="max-w-24 min-w-6 shrink py-0 text-[11px] leading-4" />
+                      ))}
+                      {chips.length > 2 && (
+                        <Tip label={chips.map((l) => l.name).join(", ")}>
+                          <span className="shrink-0 text-[11px] text-muted-foreground">+{chips.length - 2}</span>
+                        </Tip>
+                      )}
+                    </span>
+                  )}
                 </div>
               )}
               {note && (
@@ -3311,93 +3302,36 @@ function MessageRowImpl({
                 </div>
               )}
             </ItemButton>
-            <div
-              ref={barRef}
-              className={cn(
-                "invisible absolute right-2 flex rounded-md bg-popover p-0.5 shadow-sm ring-1 ring-foreground/10 group-hover:visible group-has-[:focus-visible]:visible",
-                compact ? "top-6" : "top-7.5",
-              )}
-            >
-              {draft ? (
-                <>
-                  {onDoubleClick && (
-                    <RowButton label="Edit draft" tip="Edit draft (or double-click)" onClick={onDoubleClick}>
-                      <PenSquare />
-                    </RowButton>
-                  )}
-                  <RowButton label="Discard draft" onClick={() => bulk.discardDrafts(ids)}>
-                    <Trash2 />
-                  </RowButton>
-                </>
+            <div className={cn("flex w-12 shrink-0 items-center justify-end", compact ? "mt-1.5" : "mt-3")}>
+              {code ? (
+                <RowButton label={`Copy code ${code}`} onClick={() => onCopyCode(code)}><Copy /></RowButton>
+              ) : draft ? (
+                <RowButton label="Edit draft" onClick={edit}><PenSquare /></RowButton>
+              ) : has("TRASH") ? (
+                <RowButton label="Restore from trash" onClick={() => bulk.restore(ids)}><Undo2 /></RowButton>
+              ) : has("SPAM") ? (
+                <RowButton label="Not spam" onClick={() => bulk.notSpam(ids)}><ShieldCheck /></RowButton>
+              ) : has("INBOX") ? (
+                <RowButton label="Archive" onClick={() => bulk.archive(ids)}><Archive /></RowButton>
               ) : (
-                <>
-                  {has("TRASH") ? (
-                    <RowButton label="Restore from trash" onClick={() => bulk.restore(ids)}>
-                      <Undo2 />
-                    </RowButton>
-                  ) : has("SPAM") ? (
-                    <RowButton label="Not spam" onClick={() => bulk.notSpam(ids)}>
-                      <ShieldCheck />
-                    </RowButton>
-                  ) : has("INBOX") ? (
-                    <RowButton label="Archive" onClick={() => bulk.archive(ids)}>
-                      <Archive />
-                    </RowButton>
-                  ) : (
-                    <RowButton label="Move to inbox" onClick={() => bulk.moveToInbox(ids)}>
-                      <InboxIcon />
-                    </RowButton>
-                  )}
-                  {/* Stands in for the code chip while the actions show. */}
-                  {code && (
-                    <Tip label="Copy code">
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        tabIndex={-1}
-                        className="font-mono font-semibold tracking-wider"
-                        aria-label={`Copy code ${code}`}
-                        onClick={() => onCopyCode(code)}
-                      >
-                        <KeyRound className="text-muted-foreground" />
-                        {code}
-                        <Copy />
-                      </Button>
-                    </Tip>
-                  )}
-                  {!has("TRASH") &&
-                    !has("SPAM") &&
-                    (msg.snoozedUntil > 0 ? (
-                      <RowButton label="Unsnooze" onClick={() => bulk.unsnooze(ids)}>
-                        <AlarmClockOff />
-                      </RowButton>
-                    ) : (
-                      <RowButton label="Snooze" onClick={() => bulk.snooze(ids)}>
-                        <Clock />
-                      </RowButton>
-                    ))}
-                  {!has("TRASH") && (
-                    <RowButton label="Delete" onClick={() => bulk.trash(ids)}>
-                      <Trash2 />
-                    </RowButton>
-                  )}
-                  <RowButton
-                    label={msg.unread ? "Mark as read" : "Mark as unread"}
-                    onClick={() => bulk.setUnread(ids, !msg.unread)}
-                  >
-                    {msg.unread ? <MailOpen /> : <Mail />}
-                  </RowButton>
-                  <RowButton label={msg.starred ? "Remove star" : "Star"} onClick={onStar}>
-                    <Star className={cn(msg.starred && "fill-yellow-400 text-yellow-400")} />
-                  </RowButton>
-                </>
+                <RowButton label="Move to inbox" onClick={() => bulk.moveToInbox(ids)}><InboxIcon /></RowButton>
               )}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <IconButton size="icon-xs" label="Message actions" tabIndex={selected ? 0 : -1} className="text-muted-foreground">
+                    <MoreHorizontal />
+                  </IconButton>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="max-h-[min(26rem,var(--radix-dropdown-menu-content-available-height))] w-56 overflow-y-auto">
+                  <RowMenu render={() => menu(true)} />
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
           </div>
         </ContextMenuTrigger>
         {/* Focus may have moved on already, e.g. to a reply. */}
         <ContextMenuContent onCloseAutoFocus={(e) => e.preventDefault()}>
-          <RowMenu render={menu} />
+          <RowMenu render={() => menu(false)} />
         </ContextMenuContent>
       </ContextMenu>
     </li>
@@ -3414,7 +3348,7 @@ function RowMenu({ render }: { render: () => React.ReactNode }) {
 function RowButton(props: Omit<React.ComponentProps<typeof IconButton>, "size">) {
   // Reached by shortcut and from the right-click menu (Shift+F10), not by
   // tabbing through every row: the list keeps a single tab stop.
-  return <IconButton size="icon-xs" tabIndex={-1} {...props} />;
+  return <IconButton size="icon-xs" tabIndex={-1} className="invisible text-muted-foreground group-hover:visible group-has-[:focus-visible]:visible" {...props} />;
 }
 
 function ListSkeleton() {
