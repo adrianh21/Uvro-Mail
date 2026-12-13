@@ -1,9 +1,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useTheme } from "next-themes";
-import { Loader2, Sparkles, X } from "lucide-react";
+import { Inbox, Loader2, Sparkles, X } from "lucide-react";
 import { CheckboxField } from "@/components/checkbox-field";
 import { RulesSection } from "@/components/rules";
-import { SectionHeading } from "@/components/section-heading";
 import { IconButton } from "@/components/tip";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -16,7 +15,19 @@ import type { ReadingPane } from "@/lib/panes";
 import { cn } from "@/lib/utils";
 import { useAssistant } from "@/lib/ai";
 import { checkForUpdates, restartToUpdate, useUpdateStatus } from "@/lib/updates";
+import { setAppModule } from "@/lib/app-module";
 import { MailService, PeopleService } from "../../bindings/uvromail/internal/mail";
+
+const SETTINGS_SECTIONS = [
+  ["appearance", "Appearance"],
+  ["mail", "Mail"],
+  ["calendar", "Calendar"],
+  ["people", "People"],
+  ["window", "Window"],
+  ["ai", "AI"],
+  ["updates", "Updates"],
+] as const;
+type SettingsSection = (typeof SETTINGS_SECTIONS)[number][0];
 
 export function SettingsDialog({ open, onOpenChange, aiConfigured, onAISettings, startAt }: {
   open: boolean;
@@ -52,231 +63,268 @@ export function SettingsDialog({ open, onOpenChange, aiConfigured, onAISettings,
     [],
   );
   const { theme = "system", setTheme } = useTheme();
-  const aiSection = useRef<HTMLElement>(null);
+  const [active, setActive] = useState<SettingsSection>(startAt ?? "appearance");
+  const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!open || startAt !== "ai") return;
-    // After the dialog has laid out.
-    const t = requestAnimationFrame(() => aiSection.current?.scrollIntoView({ block: "start" }));
-    return () => cancelAnimationFrame(t);
+    if (open) setActive(startAt ?? "appearance");
   }, [open, startAt]);
+  useEffect(() => { panel.current?.scrollTo({ top: 0 }); }, [active, open]);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-xl">
-        <DialogHeader>
+      <DialogContent className="flex h-[min(38rem,calc(100vh-2.5rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
+        <DialogHeader className="border-b px-5 py-4 pr-12">
           <DialogTitle>Settings</DialogTitle>
-          <DialogDescription>Saved on this computer.</DialogDescription>
+          <DialogDescription className="sr-only">Preferences saved on this computer.</DialogDescription>
         </DialogHeader>
-        <div className="-mx-4 min-h-0 flex-1 space-y-6 overflow-y-auto px-4 pb-1">
-          <Section title="Appearance">
-            <Choice
-              label="Theme"
-              value={theme}
-              onChange={setTheme}
-              options={[["light", "Light"], ["dark", "Dark"], ["system", "System"]]}
-            />
-            <AccentPicker value={prefs.accent} onChange={(accent) => setPrefs({ accent })} />
-            <Choice
-              label="Reading pane"
-              value={prefs.readingPane}
-              onChange={(v) => setPrefs({ readingPane: v as ReadingPane })}
-              options={[["right", "Right of the list"], ["below", "Below the list"], ["off", "Off (open over the list)"]]}
-            />
-            <Choice
-              label="Message list"
-              value={prefs.density}
-              onChange={(v) => setPrefs({ density: v as typeof prefs.density })}
-              options={[["comfortable", "Comfortable"], ["compact", "Compact"]]}
-            />
-            <ContactPhotosField />
-            <CheckboxField
-              label="Group messages into conversations"
-              hint="Replies are listed and read together with the message they answer."
-              checked={prefs.conversations}
-              onChange={(conversations) => setPrefs({ conversations })}
-            />
-            <div className="space-y-1">
-              <Choice
-                label="Email colors"
-                value={prefs.emailColors}
-                onChange={(v) => setPrefs({ emailColors: v as EmailColors })}
-                options={[["original", "Original colors"], ["theme", "Match app theme"], ["dark", "Always dark"]]}
-              />
-              <p className="text-xs text-muted-foreground">
-                Dark colors invert the email. You can switch a single message with the sun/moon button.
-              </p>
-            </div>
-          </Section>
-
-          <Section title="Window">
-            <CheckboxField
-              label="Keep running in the tray when closed"
-              hint="Closing the window hides Uvro Mail in the notification area, where it keeps syncing and notifying you about new mail. Click the tray icon to open it again, or choose Quit from its menu to exit."
-              checked={prefs.closeToTray}
-              onChange={(closeToTray) => setPrefs({ closeToTray })}
-            />
-          </Section>
-
-          <Section title="Notifications">
-            <CheckboxField
-              label="Notify me about new inbox mail"
-              hint="Shows the sender and subject when Uvro Mail isn't the active window."
-              checked={prefs.notifications}
-              onChange={(notifications) => setPrefs({ notifications })}
-            />
-            {prefs.calendar && (
-              <CheckboxField
-                label="Remind me of calendar events"
-                hint="Shows each event's reminders from Google Calendar, even when Calendar isn't open. Clicking one opens the event."
-                checked={prefs.calendarReminders}
-                onChange={(calendarReminders) => setPrefs({ calendarReminders })}
-              />
-            )}
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() =>
-                MailService.ShowNotification("Uvro Mail", "Notifications are working.", "").catch((e) => notifyError(e))
-              }
-            >
-              Send a test notification
-            </Button>
-          </Section>
-
-          {prefs.calendar && (
-            <Section title="Calendar">
-              <CheckboxField
-                label="Show today's agenda in Mail"
-                hint="Lists the rest of today's events (or tomorrow's) at the bottom of the Mail sidebar. Click one to open it in Calendar."
-                checked={prefs.mailAgenda}
-                onChange={(mailAgenda) => setPrefs({ mailAgenda })}
-              />
-            </Section>
-          )}
-
-          <Section title="People">
-            <PeopleField />
-          </Section>
-
-          <Section title="Writing">
-            <Choice
-              label="Undo send"
-              value={String(prefs.undoSeconds)}
-              onChange={(v) => setPrefs({ undoSeconds: Number(v) })}
-              options={UNDO_CHOICES.map((n) => [String(n), `${n} seconds`])}
-            />
-            <div className="space-y-1.5">
-              <Label htmlFor={signatureId} className="leading-5 font-normal">
-                Signature
-              </Label>
-              <Textarea
-                id={signatureId}
-                rows={3}
-                value={signature}
-                placeholder="Added to new messages, replies and forwards"
-                onChange={(e) => {
-                  const value = e.target.value;
-                  setSignature(value);
-                  clearTimeout(signatureTimer.current);
-                  signatureTimer.current = setTimeout(() => commitSignature(value), 600);
-                }}
-                onBlur={(e) => {
-                  clearTimeout(signatureTimer.current);
-                  commitSignature(e.target.value);
-                }}
-              />
-            </div>
-            <CheckboxField
-              label="Suggest following up on sent mail"
-              hint="Lists mail you sent 3 to 14 days ago that got no answer, at the top of the inbox."
-              checked={prefs.nudges}
-              onChange={(nudges) => setPrefs({ nudges })}
-            />
-          </Section>
-
-          <Section title="Saved replies">
-            {prefs.templates.length === 0 ? (
-              <p className="text-xs text-muted-foreground">
-                Save text you send often from the compose window (the template button next to Send), then insert it
-                with two clicks.
-              </p>
-            ) : (
-              <ul className="divide-y rounded-md border">
-                {prefs.templates.map((t) => (
-                  <li key={t.id} className="flex items-center gap-2 py-1 pr-1 pl-3">
-                    <span className="min-w-0 flex-1 truncate">{t.name}</span>
-                    <IconButton
-                      label={`Delete the saved reply ${t.name}`}
-                      tip="Delete"
-                      onClick={() => setPrefs({ templates: prefs.templates.filter((x) => x.id !== t.id) })}
-                    >
-                      <X />
-                    </IconButton>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Section>
-
-          <Section title="Rules">
-            <RulesSection open={open} />
-          </Section>
-
-          <Section title="Images">
-            {prefs.imageSenders.length === 0 ? (
-              <p className="text-xs text-muted-foreground">
-                Remote images are blocked. Senders you choose “Always show” for are listed here.
-              </p>
-            ) : (
-              <>
-                <p className="text-xs text-muted-foreground">
-                  Remote images always load for these senders, except in spam. Senders can be impersonated.
-                </p>
-                <ul className="divide-y rounded-md border">
-                  {prefs.imageSenders.map((s) => (
-                    <li key={s} className="flex items-center gap-2 py-1 pr-1 pl-3">
-                      <span className="min-w-0 flex-1 truncate">{s}</span>
-                      <IconButton
-                        label={`Block images from ${s}`}
-                        tip="Block images"
-                        onClick={() => setPrefs({ imageSenders: prefs.imageSenders.filter((x) => x !== s) })}
-                      >
-                        <X />
-                      </IconButton>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
-          </Section>
-
-          <Section title="Updates">
-            <UpdatesSection />
-          </Section>
-
-          <Section title="AI" ref={aiSection}>
-            <Button variant="outline" size="sm" onClick={onAISettings}>
-              <Sparkles /> {aiConfigured ? "AI settings" : "Set up AI features"}
-            </Button>
-            <CheckboxField
-              label="Check suspicious mail with AI automatically"
-              hint={
-                (aiConfigured ? "" : "Needs AI features set up. ") +
-                `When the built-in checks flag a message, ${assistant} reviews it too: new inbox mail as it arrives, anything else when you open it. Its verdict shows in the list and over the message. Each check uses your API key.`
-              }
-              checked={prefs.autoAICheck}
-              onChange={(autoAICheck) => setPrefs({ autoAICheck })}
-            />
-            {prefs.autoAICheck && (
-              <div className="pl-6">
-                <CheckboxField
-                  label="Also check all new mail from new senders"
-                  hint={`${assistant} reviews every new inbox message from someone you haven't had mail from, even if nothing looks wrong. Catches more scams, and uses your API key more.`}
-                  checked={prefs.aiCheckNewSenders}
-                  onChange={(aiCheckNewSenders) => setPrefs({ aiCheckNewSenders })}
+        <div className="flex min-h-0 flex-1">
+          <nav aria-label="Settings sections" className="w-36 shrink-0 space-y-0.5 overflow-y-auto border-r border-sidebar-border bg-sidebar p-2">
+            {SETTINGS_SECTIONS.map(([id, label]) => (
+              <Button
+                key={id}
+                variant="ghost"
+                size="sm"
+                aria-current={active === id ? "page" : undefined}
+                onClick={() => setActive(id)}
+                className={cn("w-full justify-start", active === id && "app-nav-active")}
+              >
+                {label}
+              </Button>
+            ))}
+          </nav>
+          <div ref={panel} className="min-w-0 flex-1 overflow-y-auto px-5 py-4" role="region" aria-label="Settings options">
+            <div hidden={active !== "appearance"}>
+              <Section title="Appearance">
+                <Choice
+                  label="Theme"
+                  value={theme}
+                  onChange={setTheme}
+                  options={[["light", "Light"], ["dark", "Dark"], ["system", "System"]]}
                 />
-              </div>
-            )}
-          </Section>
+                <AccentPicker value={prefs.accent} onChange={(accent) => setPrefs({ accent })} />
+                <Choice
+                  label="Reading pane"
+                  value={prefs.readingPane}
+                  onChange={(v) => setPrefs({ readingPane: v as ReadingPane })}
+                  options={[["right", "Right of the list"], ["below", "Below the list"], ["off", "Off (open over the list)"]]}
+                />
+                <Choice
+                  label="Message list"
+                  value={prefs.density}
+                  onChange={(v) => setPrefs({ density: v as typeof prefs.density })}
+                  options={[["comfortable", "Comfortable"], ["compact", "Compact"]]}
+                />
+                <AppearancePreview density={prefs.density} readingPane={prefs.readingPane} />
+                <ContactPhotosField />
+                <CheckboxField
+                  label="Group messages into conversations"
+                  hint="Replies are listed and read together with the message they answer."
+                  checked={prefs.conversations}
+                  onChange={(conversations) => setPrefs({ conversations })}
+                />
+                <div className="space-y-1">
+                  <Choice
+                    label="Email colors"
+                    value={prefs.emailColors}
+                    onChange={(v) => setPrefs({ emailColors: v as EmailColors })}
+                    options={[["original", "Original colors"], ["theme", "Match app theme"], ["dark", "Always dark"]]}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Dark colors invert the email. You can switch a single message with the sun/moon button.
+                  </p>
+                </div>
+              </Section>
+            </div>
+
+            <div hidden={active !== "window"} className="space-y-6">
+              <Section title="Window">
+                <CheckboxField
+                  label="Keep running in the tray when closed"
+                  hint="Closing the window hides Uvro Mail in the notification area, where it keeps syncing and notifying you about new mail. Click the tray icon to open it again, or choose Quit from its menu to exit."
+                  checked={prefs.closeToTray}
+                  onChange={(closeToTray) => setPrefs({ closeToTray })}
+                />
+              </Section>
+
+              <Section title="Notifications">
+                <CheckboxField
+                  label="Notify me about new inbox mail"
+                  hint="Shows the sender and subject when Uvro Mail isn't the active window."
+                  checked={prefs.notifications}
+                  onChange={(notifications) => setPrefs({ notifications })}
+                />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    MailService.ShowNotification("Uvro Mail", "Notifications are working.", "").catch((e) => notifyError(e))
+                  }
+                >
+                  Send a test notification
+                </Button>
+              </Section>
+            </div>
+
+            <div hidden={active !== "calendar"}>
+              <Section title="Calendar">
+                {prefs.calendar ? (
+                  <>
+                    <CheckboxField
+                      label="Remind me of calendar events"
+                      hint="Shows each event's reminders from Google Calendar, even when Calendar isn't open. Clicking one opens the event."
+                      checked={prefs.calendarReminders}
+                      onChange={(calendarReminders) => setPrefs({ calendarReminders })}
+                    />
+                    <CheckboxField
+                      label="Show today's agenda in Mail"
+                      hint="Lists the rest of today's events (or tomorrow's) at the bottom of the Mail sidebar. Click one to open it in Calendar."
+                      checked={prefs.mailAgenda}
+                      onChange={(mailAgenda) => setPrefs({ mailAgenda })}
+                    />
+                  </>
+                ) : (
+                  <Button variant="outline" size="sm" onClick={() => {
+                    onOpenChange(false);
+                    setAppModule("calendar");
+                  }}>
+                    Open Calendar to connect
+                  </Button>
+                )}
+              </Section>
+            </div>
+
+            <div hidden={active !== "people"}>
+              <Section title="People">
+                <PeopleField />
+              </Section>
+            </div>
+
+            <div hidden={active !== "mail"} className="space-y-6">
+              <Section title="Writing">
+                <Choice
+                  label="Undo send"
+                  value={String(prefs.undoSeconds)}
+                  onChange={(v) => setPrefs({ undoSeconds: Number(v) })}
+                  options={UNDO_CHOICES.map((n) => [String(n), `${n} seconds`])}
+                />
+                <div className="space-y-1.5">
+                  <Label htmlFor={signatureId} className="leading-5 font-normal">
+                    Signature
+                  </Label>
+                  <Textarea
+                    id={signatureId}
+                    rows={3}
+                    value={signature}
+                    placeholder="Added to new messages, replies and forwards"
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      setSignature(value);
+                      clearTimeout(signatureTimer.current);
+                      signatureTimer.current = setTimeout(() => commitSignature(value), 600);
+                    }}
+                    onBlur={(e) => {
+                      clearTimeout(signatureTimer.current);
+                      commitSignature(e.target.value);
+                    }}
+                  />
+                </div>
+                <CheckboxField
+                  label="Suggest following up on sent mail"
+                  hint="Lists mail you sent 3 to 14 days ago that got no answer, at the top of the inbox."
+                  checked={prefs.nudges}
+                  onChange={(nudges) => setPrefs({ nudges })}
+                />
+              </Section>
+
+              <Section title="Saved replies">
+                {prefs.templates.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    Save text you send often from the compose window (the template button next to Send), then insert it
+                    with two clicks.
+                  </p>
+                ) : (
+                  <ul className="divide-y rounded-md border">
+                    {prefs.templates.map((t) => (
+                      <li key={t.id} className="flex items-center gap-2 py-1 pr-1 pl-3">
+                        <span className="min-w-0 flex-1 truncate">{t.name}</span>
+                        <IconButton
+                          label={`Delete the saved reply ${t.name}`}
+                          tip="Delete"
+                          onClick={() => setPrefs({ templates: prefs.templates.filter((x) => x.id !== t.id) })}
+                        >
+                          <X />
+                        </IconButton>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Section>
+
+              <Section title="Rules">
+                <RulesSection open={open && active === "mail"} />
+              </Section>
+
+              <Section title="Images">
+                {prefs.imageSenders.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    Remote images are blocked. Senders you choose “Always show” for are listed here.
+                  </p>
+                ) : (
+                  <>
+                    <p className="text-xs text-muted-foreground">
+                      Remote images always load for these senders, except in spam. Senders can be impersonated.
+                    </p>
+                    <ul className="divide-y rounded-md border">
+                      {prefs.imageSenders.map((s) => (
+                        <li key={s} className="flex items-center gap-2 py-1 pr-1 pl-3">
+                          <span className="min-w-0 flex-1 truncate">{s}</span>
+                          <IconButton
+                            label={`Block images from ${s}`}
+                            tip="Block images"
+                            onClick={() => setPrefs({ imageSenders: prefs.imageSenders.filter((x) => x !== s) })}
+                          >
+                            <X />
+                          </IconButton>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </Section>
+            </div>
+
+            <div hidden={active !== "updates"}>
+              <Section title="Updates">
+                <UpdatesSection />
+              </Section>
+            </div>
+
+            <div hidden={active !== "ai"}>
+              <Section title="AI">
+                <Button variant="outline" size="sm" onClick={onAISettings}>
+                  <Sparkles /> {aiConfigured ? "AI settings" : "Set up AI features"}
+                </Button>
+                <CheckboxField
+                  label="Check suspicious mail with AI automatically"
+                  hint={
+                    (aiConfigured ? "" : "Needs AI features set up. ") +
+                    `When the built-in checks flag a message, ${assistant} reviews it too: new inbox mail as it arrives, anything else when you open it. Its verdict shows in the list and over the message. Each check uses your API key.`
+                  }
+                  checked={prefs.autoAICheck}
+                  onChange={(autoAICheck) => setPrefs({ autoAICheck })}
+                />
+                {prefs.autoAICheck && (
+                  <div className="pl-6">
+                    <CheckboxField
+                      label="Also check all new mail from new senders"
+                      hint={`${assistant} reviews every new inbox message from someone you haven't had mail from, even if nothing looks wrong. Catches more scams, and uses your API key more.`}
+                      checked={prefs.aiCheckNewSenders}
+                      onChange={(aiCheckNewSenders) => setPrefs({ aiCheckNewSenders })}
+                    />
+                  </div>
+                )}
+              </Section>
+            </div>
+          </div>
         </div>
       </DialogContent>
     </Dialog>
@@ -345,19 +393,58 @@ function UpdatesSection() {
   );
 }
 
-function Section({ title, children, ref }: {
+function Section({ title, children }: {
   title: string;
   children: React.ReactNode;
-  ref?: React.Ref<HTMLElement>;
 }) {
   return (
-    <section ref={ref} className="space-y-3">
-      <SectionHeading>{title}</SectionHeading>
+    <section className="space-y-3">
+      <h2 className="app-heading">{title}</h2>
       {children}
     </section>
   );
 }
 
+const PREVIEW_MESSAGES = [
+  ["Maya Chen", "Design review", "Here are the revised layouts."],
+  ["Sam Rivera", "January planning", "I’ve shared the new agenda."],
+] as const;
+
+function AppearancePreview({ density, readingPane }: { density: "compact" | "comfortable"; readingPane: ReadingPane }) {
+  return (
+    <figure className="space-y-1.5">
+      <figcaption className="text-xs font-medium text-muted-foreground">Inbox preview</figcaption>
+      <div aria-hidden className="flex overflow-hidden rounded-lg border bg-background text-[11px] leading-4">
+        <div className="border-r border-sidebar-border bg-sidebar p-2">
+          <div className="app-nav-active rounded-md p-1"><Inbox className="size-3.5 text-primary" /></div>
+        </div>
+        <div className={cn("flex min-w-0 flex-1", readingPane === "below" && "flex-col")}>
+          <div className={cn("min-w-0", readingPane === "right" ? "w-1/2 border-r" : "flex-1")}>
+            {PREVIEW_MESSAGES.map(([sender, subject, preview], index) => (
+              <div
+                key={sender}
+                className={cn("flex min-w-0 gap-1.5 px-2", density === "compact" ? "py-1" : "py-2", index === 0 && "border-l-2 border-primary bg-primary/10")}
+              >
+                {density === "comfortable" && <span className="grid size-5 shrink-0 place-items-center rounded-full bg-primary/10 font-medium text-primary">{sender[0]}</span>}
+                <div className="min-w-0">
+                  <p className="truncate font-medium">{sender}</p>
+                  <p className="truncate">{subject}</p>
+                  {density === "comfortable" && <p className="truncate text-muted-foreground">{preview}</p>}
+                </div>
+              </div>
+            ))}
+          </div>
+          {readingPane !== "off" && (
+            <div className={cn("min-w-0 flex-1 px-3 py-2", readingPane === "below" && "border-t")}>
+              <p className="truncate font-semibold">Design review</p>
+              <p className="mt-1 text-muted-foreground">Here are the revised layouts.</p>
+            </div>
+          )}
+        </div>
+      </div>
+    </figure>
+  );
+}
 function Choice({ label, value, onChange, options }: {
   label: string;
   value: string;

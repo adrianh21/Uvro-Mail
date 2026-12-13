@@ -13,7 +13,6 @@ import {
   TextQuote,
   Underline,
 } from "lucide-react";
-import { Separator } from "@/components/ui/separator";
 import { IconButton } from "@/components/tip";
 import { cn } from "@/lib/utils";
 import { promptDialog } from "@/components/app-dialogs";
@@ -45,7 +44,7 @@ export function RichEditor({ initialHTML, onChange, onReady, className, editable
     content: /<\/(blockquote|ul|ol)>\s*$/.test(initialHTML) ? initialHTML + "<p></p>" : initialHTML,
     onUpdate: () => onChange(),
     editorProps: {
-      attributes: { class: "rich-editor min-h-60 px-3 py-2 text-sm outline-none", "aria-label": "Message" },
+      attributes: { class: "rich-editor min-h-full px-4 py-3 text-sm leading-relaxed outline-none", "aria-label": "Message" },
     },
   });
 
@@ -62,7 +61,7 @@ export function RichEditor({ initialHTML, onChange, onReady, className, editable
 
   if (!editor) return null;
   return (
-    <div className={cn("flex min-h-0 flex-col rounded-md border", className)}>
+    <div className={cn("flex min-h-0 flex-col overflow-hidden rounded-lg border bg-background", className)}>
       <FormatBar editor={editor} />
       <EditorContent editor={editor} className="min-h-0 flex-1 overflow-y-auto" />
     </div>
@@ -102,20 +101,24 @@ function FormatBar({ editor }: { editor: Editor }) {
 
   const c = () => editor.chain().focus();
   return (
-    <div className="flex flex-wrap items-center gap-0.5 border-b px-1 py-1">
-      <Fmt label="Bold (Ctrl+B)" active={s.bold} onClick={() => c().toggleBold().run()}><Bold /></Fmt>
-      <Fmt label="Italic (Ctrl+I)" active={s.italic} onClick={() => c().toggleItalic().run()}><Italic /></Fmt>
-      <Fmt label="Underline (Ctrl+U)" active={s.underline} onClick={() => c().toggleUnderline().run()}><Underline /></Fmt>
-      <Fmt label="Strikethrough" active={s.strike} onClick={() => c().toggleStrike().run()}><Strikethrough /></Fmt>
-      <Separator orientation="vertical" className="mx-1 h-4! self-center!" />
-      <Fmt label="Bulleted list" active={s.bullet} onClick={() => c().toggleBulletList().run()}><List /></Fmt>
-      <Fmt label="Numbered list" active={s.ordered} onClick={() => c().toggleOrderedList().run()}><ListOrdered /></Fmt>
-      <Fmt label="Quote" active={s.quote} onClick={() => c().toggleBlockquote().run()}><TextQuote /></Fmt>
-      <Fmt label="Link" active={s.link} onClick={editLink}><LinkIcon /></Fmt>
-      <Separator orientation="vertical" className="mx-1 h-4! self-center!" />
-      <Fmt label="Clear formatting" active={false} onClick={() => c().unsetAllMarks().clearNodes().run()}>
-        <RemoveFormatting />
-      </Fmt>
+    <div role="group" aria-label="Formatting" className="flex shrink-0 flex-wrap items-center gap-1.5 border-b bg-muted/45 px-2 py-1.5">
+      <div role="group" aria-label="Text style" className="flex items-center gap-0.5">
+        <Fmt label="Bold (Ctrl+B)" active={s.bold} onClick={() => c().toggleBold().run()}><Bold /></Fmt>
+        <Fmt label="Italic (Ctrl+I)" active={s.italic} onClick={() => c().toggleItalic().run()}><Italic /></Fmt>
+        <Fmt label="Underline (Ctrl+U)" active={s.underline} onClick={() => c().toggleUnderline().run()}><Underline /></Fmt>
+        <Fmt label="Strikethrough" active={s.strike} onClick={() => c().toggleStrike().run()}><Strikethrough /></Fmt>
+      </div>
+      <div role="group" aria-label="Lists and quotes" className="flex items-center gap-0.5 border-l pl-1.5">
+        <Fmt label="Bulleted list" active={s.bullet} onClick={() => c().toggleBulletList().run()}><List /></Fmt>
+        <Fmt label="Numbered list" active={s.ordered} onClick={() => c().toggleOrderedList().run()}><ListOrdered /></Fmt>
+        <Fmt label="Quote" active={s.quote} onClick={() => c().toggleBlockquote().run()}><TextQuote /></Fmt>
+      </div>
+      <div role="group" aria-label="Links and cleanup" className="flex items-center gap-0.5 border-l pl-1.5">
+        <Fmt label="Link" active={s.link} onClick={editLink}><LinkIcon /></Fmt>
+        <Fmt label="Clear formatting" active={false} onClick={() => c().unsetAllMarks().clearNodes().run()}>
+          <RemoveFormatting />
+        </Fmt>
+      </div>
     </div>
   );
 }

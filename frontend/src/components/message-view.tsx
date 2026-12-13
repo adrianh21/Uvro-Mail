@@ -63,7 +63,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ItemButton } from "@/components/ui/item-button";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorBox } from "@/components/error-box";
 import { LabelBadge, LabelDot } from "@/components/mail-label";
@@ -445,10 +444,10 @@ export function MessageView({ id, openIds, userLabels, actions, handle, onBack }
   const folded = !showAll && firstShown > 3 ? firstShown - 2 : 0;
 
   return (
-    <div ref={paneRef} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none">
+    <div ref={paneRef} tabIndex={-1} className="@container flex min-h-0 flex-1 flex-col outline-none">
       {/* Toolbar */}
       {isDraft ? (
-        <div className="flex h-12 shrink-0 items-center gap-2 border-b px-3">
+        <div className="app-toolbar flex h-12 shrink-0 items-center gap-2">
           {back}
           <Button size="sm" onClick={() => actions.editDraft(target.id)}>
             <PenSquare /> Edit draft
@@ -475,139 +474,130 @@ export function MessageView({ id, openIds, userLabels, actions, handle, onBack }
           )}
         </div>
       ) : (
-        <div className="flex h-12 shrink-0 items-center gap-0.5 border-b px-3">
+        <div className="app-toolbar flex h-12 shrink-0 items-center gap-2">
           {back}
-          <IconButton label="Reply (R)" onClick={() => actions.compose("reply", target.id)}>
-            <Reply />
-          </IconButton>
-          <IconButton label="Reply all (A)" onClick={() => actions.compose("replyAll", target.id)}>
-            <ReplyAll />
-          </IconButton>
-          <IconButton label="Forward (F)" onClick={() => actions.compose("forward", target.id)}>
-            <Forward />
-          </IconButton>
-          <Separator orientation="vertical" className="mx-1 h-5! self-center!" />
-          <IconButton label="Summarize with AI (Shift+S)" onClick={() => summarize(target.id)}>
-            <Sparkles className={cn(summaryFor && "text-primary")} />
-          </IconButton>
-          <IconButton label="Draft a reply with AI (Shift+R)" onClick={() => actions.aiReply(target.id)}>
-            <span className="relative">
-              <Reply />
-              <Sparkles className="absolute -top-1.5 -right-1.5 size-2.5!" />
-            </span>
-          </IconButton>
-          <Separator orientation="vertical" className="mx-1 h-5! self-center!" />
-          {inTrash ? (
-            <IconButton label={`Restore ${all}from trash`} onClick={() => actions.restore(id)}>
-              <Undo2 />
-            </IconButton>
-          ) : (
-            <>
-              {inSpam ? null : inInbox ? (
-                <IconButton label={`Archive ${all}(E)`} onClick={() => actions.archive(id)}>
-                  <Archive />
-                </IconButton>
-              ) : (
-                <IconButton label={`Move ${all}to inbox`} onClick={() => actions.moveToInbox(id)}>
-                  <InboxIcon />
-                </IconButton>
-              )}
-              {snoozed ? (
-                <IconButton label={`Unsnooze ${all}`.trim()} onClick={() => actions.unsnooze(id)}>
-                  <AlarmClockOff />
-                </IconButton>
-              ) : (
-                !inSpam && (
-                  <IconButton label={`Snooze ${all}(B)`} onClick={() => actions.snooze(id)}>
-                    <Clock />
+          <Button size="sm" variant="outline" className="text-primary" onClick={() => actions.compose("reply", target.id)}>
+            <Reply /> Reply
+          </Button>
+          <div role="group" aria-label="Mailbox actions" className="flex items-center gap-0.5 rounded-lg bg-muted/60 px-0.5">
+            {inTrash ? (
+              <IconButton label={`Restore ${all}from trash`} onClick={() => actions.restore(id)}>
+                <Undo2 />
+              </IconButton>
+            ) : (
+              <>
+                {inSpam ? null : inInbox ? (
+                  <IconButton label={`Archive ${all}(E)`} onClick={() => actions.archive(id)}>
+                    <Archive />
                   </IconButton>
-                )
-              )}
-              <IconButton label={`Delete ${all}(#)`} onClick={() => actions.trash(id)}>
-                <Trash2 />
-              </IconButton>
-              {inSpam ? (
-                <IconButton label="Not spam" onClick={() => actions.notSpam(id)}>
-                  <ShieldCheck />
-                </IconButton>
-              ) : (
-                received.length > 0 && (
-                  <IconButton label="Report spam (!)" onClick={() => actions.spam(id)}>
-                    <ShieldAlert />
+                ) : (
+                  <IconButton label={`Move ${all}to inbox`} onClick={() => actions.moveToInbox(id)}>
+                    <InboxIcon />
                   </IconButton>
-                )
-              )}
-            </>
-          )}
-          <IconButton label="Mark as unread (Shift+U)" onClick={() => actions.markUnread(id)}>
-            <Mail />
-          </IconButton>
-          <IconButton label={starred ? "Unstar (S)" : "Star (S)"} onClick={toggleStar}>
-            <Star className={cn(starred && "fill-yellow-400 text-yellow-400")} />
-          </IconButton>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <IconButton label="Labels">
-                <Tag />
-              </IconButton>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="max-h-80 w-56 overflow-y-auto">
-              <DropdownMenuLabel>Labels</DropdownMenuLabel>
-              <DropdownMenuSeparator />
-              {userLabels.length === 0 && (
-                <p className="px-2 py-1.5 text-sm text-muted-foreground">No labels yet. Create one in the sidebar.</p>
-              )}
-              {userLabels.map((l) => (
-                <DropdownMenuCheckboxItem
-                  key={l.id}
-                  checked={anyHas(l.id)}
-                  onCheckedChange={(on) => toggleLabel(l.id, on === true)}
-                  onSelect={(e) => e.preventDefault()}
-                >
-                  <LabelDot label={l} />
-                  <span className="truncate">{l.name}</span>
-                </DropdownMenuCheckboxItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <IconButton label="More">
-                <MoreVertical />
-              </IconButton>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-64">
-              {!inTrash && !inSpam && (
-                <DropdownMenuItem onSelect={toggleMute}>
-                  {muted ? <Bell /> : <BellOff />} {muted ? `Unmute ${all || "message"}`.trim() : `Mute ${all || "message"}`.trim()}
-                  <DropdownMenuShortcut>M</DropdownMenuShortcut>
+                )}
+                {snoozed ? (
+                  <IconButton label={`Unsnooze ${all}`.trim()} onClick={() => actions.unsnooze(id)}>
+                    <AlarmClockOff />
+                  </IconButton>
+                ) : (
+                  !inSpam && (
+                    <IconButton label={`Snooze ${all}(B)`} onClick={() => actions.snooze(id)}>
+                      <Clock />
+                    </IconButton>
+                  )
+                )}
+                <IconButton label={`Delete ${all}(#)`} onClick={() => actions.trash(id)}>
+                  <Trash2 />
+                </IconButton>
+              </>
+            )}
+          </div>
+          <div className="ml-auto flex items-center gap-0.5">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <IconButton label="Labels">
+                  <Tag />
+                </IconButton>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="max-h-80 w-56 overflow-y-auto">
+                <DropdownMenuLabel>Labels</DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                {userLabels.length === 0 && (
+                  <p className="px-2 py-1.5 text-sm text-muted-foreground">No labels yet. Create one in the sidebar.</p>
+                )}
+                {userLabels.map((l) => (
+                  <DropdownMenuCheckboxItem
+                    key={l.id}
+                    checked={anyHas(l.id)}
+                    onCheckedChange={(on) => toggleLabel(l.id, on === true)}
+                    onSelect={(e) => e.preventDefault()}
+                  >
+                    <LabelDot label={l} />
+                    <span className="truncate">{l.name}</span>
+                  </DropdownMenuCheckboxItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <IconButton label="More message actions">
+                  <MoreVertical />
+                </IconButton>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-64">
+                <DropdownMenuItem onSelect={() => actions.compose("replyAll", target.id)}>
+                  <ReplyAll /> Reply all <DropdownMenuShortcut>A</DropdownMenuShortcut>
                 </DropdownMenuItem>
-              )}
-              {sender && (
-                <DropdownMenuItem onSelect={() => actions.makeRule(sender)}>
-                  <ListFilter /> Always do this for this sender…
+                <DropdownMenuItem onSelect={() => actions.compose("forward", target.id)}>
+                  <Forward /> Forward <DropdownMenuShortcut>F</DropdownMenuShortcut>
                 </DropdownMenuItem>
-              )}
-              <DropdownMenuItem onSelect={() => void print()}>
-                <Printer /> Print or save as PDF
-                <DropdownMenuShortcut>Ctrl+P</DropdownMenuShortcut>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => actions.markUnread(id)}>
+                  <Mail /> Mark as unread <DropdownMenuShortcut>Shift+U</DropdownMenuShortcut>
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={toggleStar}>
+                  {starred ? <StarOff /> : <Star />} {starred ? "Remove star" : "Star"} <DropdownMenuShortcut>S</DropdownMenuShortcut>
+                </DropdownMenuItem>
+                {inSpam ? (
+                  <DropdownMenuItem onSelect={() => actions.notSpam(id)}><ShieldCheck /> Not spam</DropdownMenuItem>
+                ) : !inTrash && received.length > 0 && (
+                  <DropdownMenuItem onSelect={() => actions.spam(id)}><ShieldAlert /> Report spam <DropdownMenuShortcut>!</DropdownMenuShortcut></DropdownMenuItem>
+                )}
+                {!inTrash && !inSpam && (
+                  <DropdownMenuItem onSelect={toggleMute}>
+                    {muted ? <Bell /> : <BellOff />} {muted ? `Unmute ${all || "message"}`.trim() : `Mute ${all || "message"}`.trim()}
+                    <DropdownMenuShortcut>M</DropdownMenuShortcut>
+                  </DropdownMenuItem>
+                )}
+                {sender && (
+                  <DropdownMenuItem onSelect={() => actions.makeRule(sender)}>
+                    <ListFilter /> Always do this for this sender…
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => summarize(target.id)}>
+                  <Sparkles className={cn(summaryFor && "text-primary")} /> Summarize with AI
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => actions.aiReply(target.id)}>
+                  <Sparkles /> Draft a reply with AI
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void print()}>
+                  <Printer /> Print or save as PDF
+                  <DropdownMenuShortcut>Ctrl+P</DropdownMenuShortcut>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         </div>
       )}
 
       <ScrollArea className="min-h-0 flex-1">
-        <div className="space-y-4 p-4">
+        <div className="space-y-5 px-5 py-5 @lg:px-7">
           <div className="space-y-2">
-            <h1 className="text-xl font-semibold wrap-anywhere">
+            <h1 className="text-2xl leading-tight font-semibold tracking-tight wrap-anywhere">
               {subject || "(no subject)"}
-              {!single && (
-                <span className="ml-2 text-sm font-normal text-muted-foreground">
-                  {real.length === 1 ? "1 message" : `${real.length} messages`}
-                </span>
-              )}
             </h1>
+            {!single && <p className="text-sm text-muted-foreground">{real.length === 1 ? "1 message" : `${real.length} messages`}</p>}
             {several && (
               <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                 <AccountDot account={accountOf(id)} className="size-2" />
@@ -1228,17 +1218,19 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
             />
           )}
 
-          <EmailFrame
-            html={msg.html}
-            allowRemote={allowRemote}
-            dark={dark}
-            hideQuote={!single && !showQuote}
-            onHasQuote={setHasQuote}
-            onRemoteCount={setRemoteCount}
-            onTrackers={setTrackers}
-            onMailto={actions.mailto}
-            onOpenLink={showBanner || scam ? (href) => void openLink(href) : undefined}
-          />
+          <div className={cn(/^\s*<pre\b[^>]*>[^<]*<\/pre>\s*$/i.test(msg.html) && "max-w-[72ch]")}>
+            <EmailFrame
+              html={msg.html}
+              allowRemote={allowRemote}
+              dark={dark}
+              hideQuote={!single && !showQuote}
+              onHasQuote={setHasQuote}
+              onRemoteCount={setRemoteCount}
+              onTrackers={setTrackers}
+              onMailto={actions.mailto}
+              onOpenLink={showBanner || scam ? (href) => void openLink(href) : undefined}
+            />
+          </div>
           {!single && hasQuote && (
             <Button size="sm" variant="ghost" aria-expanded={showQuote} onClick={() => setShowQuote(!showQuote)}>
               {showQuote ? "Hide quoted text" : "Show quoted text"}

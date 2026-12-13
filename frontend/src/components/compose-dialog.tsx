@@ -635,13 +635,10 @@ export function ComposeWindow({ mode, draft, anchor, onClose, onQueued, aiReady,
         setDragging(false);
       }}
     >
-      <header className="flex h-10 shrink-0 items-center gap-0.5 rounded-t-xl bg-muted pr-1 pl-4">
+      <header className="flex h-10 shrink-0 items-center gap-0.5 rounded-t-xl border-b border-sidebar-border bg-sidebar pr-1 pl-4">
         {inline ? (
           <div className="flex h-full min-w-0 flex-1 items-center gap-3">
             <span className="truncate text-sm font-medium">{TITLES[mode]}</span>
-            <span className="shrink-0 text-xs text-muted-foreground" aria-live="polite">
-              {status}
-            </span>
           </div>
         ) : (
           <ItemButton
@@ -650,9 +647,7 @@ export function ComposeWindow({ mode, draft, anchor, onClose, onQueued, aiReady,
             onClick={() => setMinimized(!minimized)}
           >
             <span className="truncate text-sm font-medium">{(minimized && d.subject) || TITLES[mode]}</span>
-            <span className="shrink-0 text-xs text-muted-foreground" aria-live="polite">
-              {status}
-            </span>
+            {minimized && <span className="shrink-0 text-xs text-muted-foreground" aria-live="polite">{status}</span>}
           </ItemButton>
         )}
         {inline ? (
@@ -772,7 +767,7 @@ export function ComposeWindow({ mode, draft, anchor, onClose, onQueued, aiReady,
 
         {error && <ErrorBox text={error} />}
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-t pt-3">
           <div className="flex">
             <Button onClick={send} disabled={sending} className="rounded-r-none">
               {sending ? <Loader2 className="animate-spin" /> : <Send />}
@@ -796,6 +791,12 @@ export function ComposeWindow({ mode, draft, anchor, onClose, onQueued, aiReady,
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
+          <span
+            role="status"
+            className={cn("text-xs empty:hidden", saveState === "error" ? "text-destructive" : "text-muted-foreground")}
+          >
+            {status}
+          </span>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <IconButton size="icon" label="Saved replies">
