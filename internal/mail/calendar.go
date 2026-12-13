@@ -28,14 +28,13 @@ import (
 // change from the app. It needs access to your calendars, asked for only
 // when you turn it on.
 
-// calendarScopes are added to the sign-in while the calendar is on: edit
-// events (not delete calendars or share them), see which calendars you have,
-// and read the Calendar settings the views follow.
-var calendarScopes = []string{
-	calendar.CalendarEventsScope,
-	calendar.CalendarCalendarlistReadonlyScope,
-	calendar.CalendarSettingsReadonlyScope,
-}
+// calendarScopes are added to the sign-in while the calendar is on: full
+// access, so calendars can be made, deleted and added to your list as well
+// as their events changed. Sign-ins from before it was asked for had only
+// events, the calendar list (read-only) and settings (read-only); they keep
+// working, and managing calendars asks to sign in again
+// (ErrNeedsCalendarAccess).
+var calendarScopes = []string{calendar.CalendarScope}
 
 var (
 	// ErrCalendarAPIOff means the Calendar API isn't turned on in the
@@ -110,6 +109,8 @@ type Calendar struct {
 	Primary   bool   `json:"primary"`
 	// CanWrite tells whether events can be added to it.
 	CanWrite bool `json:"canWrite"`
+	// Owner is whether it's yours, so it can be deleted.
+	Owner bool `json:"owner"`
 	// Selected is whether Google Calendar shows it.
 	Selected bool   `json:"selected"`
 	TimeZone string `json:"timeZone"`
@@ -353,7 +354,7 @@ func (c *calAccount) loadCalendars(ctx context.Context) ([]Calendar, error) {
 			c := Calendar{
 				ID: e.Id, Name: cmp.Or(e.SummaryOverride, e.Summary, e.Id), Color: e.BackgroundColor,
 				TextColor: e.ForegroundColor, Primary: e.Primary,
-				CanWrite: e.AccessRole == "owner" || e.AccessRole == "writer",
+				CanWrite: e.AccessRole == "owner" || e.AccessRole == "writer", Owner: e.AccessRole == "owner",
 				Selected: e.Selected, TimeZone: e.TimeZone, DefaultReminders: popupMinutes(e.DefaultReminders),
 			}
 			out = append(out, c)

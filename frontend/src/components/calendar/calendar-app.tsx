@@ -5,6 +5,7 @@ import { AgendaView } from "@/components/calendar/agenda-view";
 import { eventKey, titleOf } from "@/components/calendar/event-chip";
 import { type EventDraft, EventEditor } from "@/components/calendar/event-editor";
 import { EventPeek } from "@/components/calendar/event-peek";
+import { AddCalendarMenu, CalendarMenu } from "@/components/calendar/manage-calendars";
 import { MiniMonth } from "@/components/calendar/mini-month";
 import { MonthView } from "@/components/calendar/month-view";
 import { TimeGrid } from "@/components/calendar/time-grid";
@@ -389,10 +390,12 @@ function CalendarMain({ active }: { active: boolean }) {
           // Each account's own calendars under its address.
           signedIn.map((a) => {
             const list = mine.filter((c) => c.account === a.key);
-            return list.length > 0 && <CalendarList key={a.key} title={a.email} list={list} visible={visible} />;
+            return (
+              list.length > 0 && <CalendarList key={a.key} title={a.email} list={list} visible={visible} addTo={a.key} />
+            );
           })
         ) : (
-          <CalendarList title="My calendars" list={mine} visible={visible} />
+          <CalendarList title="My calendars" list={mine} visible={visible} addTo={signedIn[0]?.key} />
         )}
         {others.length > 0 && <CalendarList title="Other calendars" list={others} visible={visible} />}
       </aside>
@@ -499,22 +502,31 @@ function CalendarMain({ active }: { active: boolean }) {
 }
 
 /** Calendars with a colored box to show or hide each. */
-function CalendarList({ title, list, visible }: { title: string; list: Calendar[]; visible: (c: Calendar) => boolean }) {
+function CalendarList({ title, list, visible, addTo }: {
+  title: string;
+  list: Calendar[];
+  visible: (c: Calendar) => boolean;
+  /** The account a + by the title adds calendars to; none without it. */
+  addTo?: string;
+}) {
   const prefs = usePrefs();
   return (
     <section>
-      <h2 className="mb-1 px-1 text-xs font-medium text-muted-foreground">{title}</h2>
+      <div className="mb-1 flex items-center gap-1 px-1">
+        <h2 className="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground">{title}</h2>
+        {addTo !== undefined && <AddCalendarMenu account={addTo} where={title} />}
+      </div>
       <ul>
         {list.map((c) => {
           const on = visible(c);
           return (
-            <li key={c.id}>
+            <li key={c.id} className="group flex items-center">
               <button
                 type="button"
                 role="checkbox"
                 aria-checked={on}
                 onClick={() => setPrefs({ calendarVisibility: { ...prefs.calendarVisibility, [c.id]: !on } })}
-                className="flex w-full items-center gap-2.5 rounded-md px-1.5 py-1 text-left text-sm hover:bg-sidebar-accent"
+                className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-1.5 py-1 text-left text-sm hover:bg-sidebar-accent"
               >
                 <span
                   aria-hidden
@@ -529,6 +541,7 @@ function CalendarList({ title, list, visible }: { title: string; list: Calendar[
                 </span>
                 <span className="min-w-0 flex-1 truncate">{c.name}</span>
               </button>
+              <CalendarMenu calendar={c} />
             </li>
           );
         })}

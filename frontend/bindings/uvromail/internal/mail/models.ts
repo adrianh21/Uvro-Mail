@@ -283,6 +283,11 @@ export interface Calendar {
     "canWrite": boolean;
 
     /**
+     * Owner is whether it's yours, so it can be deleted.
+     */
+    "owner": boolean;
+
+    /**
      * Selected is whether Google Calendar shows it.
      */
     "selected": boolean;
