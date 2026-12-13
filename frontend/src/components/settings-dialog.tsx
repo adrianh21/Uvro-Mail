@@ -14,6 +14,7 @@ import { notifyError } from "@/lib/notify";
 import { ACCENTS, type Accent, type EmailColors, getPrefs, setPrefs, UNDO_CHOICES, usePrefs } from "@/lib/prefs";
 import type { ReadingPane } from "@/lib/panes";
 import { cn } from "@/lib/utils";
+import { useAssistant } from "@/lib/ai";
 import { checkForUpdates, restartToUpdate, useUpdateStatus } from "@/lib/updates";
 import { MailService, PeopleService } from "../../bindings/uvromail/internal/mail";
 
@@ -24,6 +25,7 @@ export function SettingsDialog({ open, onOpenChange, aiConfigured, onAISettings 
   onAISettings: () => void;
 }) {
   const prefs = usePrefs();
+  const assistant = useAssistant();
   const signatureId = useId();
   // Typed here and written to prefs a moment later: setPrefs notifies every
   // usePrefs subscriber, so writing on each keystroke re-renders the inbox.
@@ -250,7 +252,7 @@ export function SettingsDialog({ open, onOpenChange, aiConfigured, onAISettings 
               label="Check suspicious mail with AI automatically"
               hint={
                 (aiConfigured ? "" : "Needs AI features set up. ") +
-                "When the built-in checks flag a message, Claude reviews it too: new inbox mail as it arrives, anything else when you open it. Its verdict shows in the list and over the message. Each check uses your API key."
+                `When the built-in checks flag a message, ${assistant} reviews it too: new inbox mail as it arrives, anything else when you open it. Its verdict shows in the list and over the message. Each check uses your API key.`
               }
               checked={prefs.autoAICheck}
               onChange={(autoAICheck) => setPrefs({ autoAICheck })}
@@ -259,7 +261,7 @@ export function SettingsDialog({ open, onOpenChange, aiConfigured, onAISettings 
               <div className="pl-6">
                 <CheckboxField
                   label="Also check all new mail from new senders"
-                  hint="Claude reviews every new inbox message from someone you haven't had mail from, even if nothing looks wrong. Catches more scams, and uses your API key more."
+                  hint={`${assistant} reviews every new inbox message from someone you haven't had mail from, even if nothing looks wrong. Catches more scams, and uses your API key more.`}
                   checked={prefs.aiCheckNewSenders}
                   onChange={(aiCheckNewSenders) => setPrefs({ aiCheckNewSenders })}
                 />

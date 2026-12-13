@@ -60,8 +60,8 @@ export function CheckSecurityAI(id: string, refresh: boolean): $CancellablePromi
     return $Call.ByID(1460704690, id, refresh);
 }
 
-export function ClearAIKey(): $CancellablePromise<void> {
-    return $Call.ByID(2978664084);
+export function ClearAIKey(provider: string): $CancellablePromise<void> {
+    return $Call.ByID(2978664084, provider);
 }
 
 /**
@@ -196,6 +196,13 @@ export function GroupConversations(ids: string[] | null): $CancellablePromise<$m
 
 export function ImagePreviews(messageID: string): $CancellablePromise<$models.AttachmentPreview[] | null> {
     return $Call.ByID(4067011390, messageID);
+}
+
+/**
+ * ListAIModels lists the models a provider offers for its saved key.
+ */
+export function ListAIModels(provider: string): $CancellablePromise<$models.AIModel[] | null> {
+    return $Call.ByID(1567519158, provider);
 }
 
 /**
@@ -337,12 +344,24 @@ export function SendQueuedNow(id: string): $CancellablePromise<void> {
     return $Call.ByID(1228586859, id);
 }
 
-export function SetAIKey(key: string): $CancellablePromise<void> {
-    return $Call.ByID(794312871, key);
+/**
+ * SetAIKey checks and saves a provider's API key (baseURL is the server of
+ * an OpenAI-compatible provider) and switches AI features to it.
+ */
+export function SetAIKey(provider: string, key: string, baseURL: string): $CancellablePromise<void> {
+    return $Call.ByID(794312871, provider, key, baseURL);
 }
 
 export function SetAIModel(id: string): $CancellablePromise<void> {
     return $Call.ByID(3322197861, id);
+}
+
+/**
+ * SetAIProvider chooses the AI provider: "anthropic", "openai", "gemini"
+ * or "compatible".
+ */
+export function SetAIProvider(provider: string): $CancellablePromise<void> {
+    return $Call.ByID(173285621, provider);
 }
 
 /**

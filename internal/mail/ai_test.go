@@ -99,7 +99,7 @@ func withClaude(t *testing.T, m *account, reply func(system, prompt string) (str
 	srv := httptest.NewServer(fc)
 	t.Cleanup(srv.Close)
 	m.aiOpts = []aopt.RequestOption{aopt.WithBaseURL(srv.URL), aopt.WithMaxRetries(0)}
-	if err := m.SetAIKey(context.Background(), "good-key"); err != nil {
+	if err := m.SetAIKey(context.Background(), "anthropic", "good-key", ""); err != nil {
 		t.Fatal(err)
 	}
 	return fc
@@ -175,22 +175,22 @@ func TestAIKeyLifecycle(t *testing.T) {
 	if _, err := m.Summarize(ctx, "x", false); err == nil {
 		t.Fatal("expected an error without a key")
 	}
-	if err := m.SetAIKey(ctx, "bad-key"); err == nil || !strings.Contains(err.Error(), "rejected") {
+	if err := m.SetAIKey(ctx, "anthropic", "bad-key", ""); err == nil || !strings.Contains(err.Error(), "rejected") {
 		t.Fatalf("bad key: err = %v", err)
 	}
 	if m.GetAIStatus().Configured {
 		t.Fatal("a rejected key was saved")
 	}
-	if err := m.SetAIKey(ctx, "  good-key \n"); err != nil {
+	if err := m.SetAIKey(ctx, "anthropic", "  good-key \n", ""); err != nil {
 		t.Fatal(err)
 	}
 	if st := m.GetAIStatus(); !st.Configured || st.Model != defaultAIModel || len(st.Models) == 0 {
 		t.Fatalf("status = %+v", st)
 	}
-	if err := m.ClearAIKey(); err != nil {
+	if err := m.ClearAIKey("anthropic"); err != nil {
 		t.Fatal(err)
 	}
-	if m.GetAIStatus().Configured || m.ClearAIKey() != nil {
+	if m.GetAIStatus().Configured || m.ClearAIKey("anthropic") != nil {
 		t.Fatal("key not cleared, or clearing twice failed")
 	}
 }

@@ -65,10 +65,12 @@ with Wails v3.
   senders using your name, account threats from new senders, misleading links and risky attachments. Suspicious
   messages get a warning in the list and over the message.
 - **Message details:** headers, sender verification results and the original message (`.eml`) download.
-- **AI (optional, with your own Anthropic API key):** summaries, reply drafts, writing help, inbox triage,
+- **AI (optional, with your own API key):** summaries, reply drafts, writing help, inbox triage,
   natural-language search, and a second opinion on suspicious mail, by hand or automatically (optionally for all
-  mail from new senders). Choose the Claude model
-  in **AI settings**. Suggested actions only run when you apply them.
+  mail from new senders). In **AI settings**, choose the provider and model: Claude (Anthropic), OpenAI, Google
+  Gemini, or any OpenAI-compatible server, such as OpenRouter or a model running on your PC with Ollama or LM
+  Studio (no key needed for a local one). Each provider keeps its own saved key, so you can switch back and forth.
+  Suggested actions only run when you apply them.
 - **Desktop:** notifications for new mail, optionally keep running in the tray, and automatic updates.
 
 ## Install
@@ -93,7 +95,7 @@ update themselves.
 4. Save it as `%APPDATA%\UvroMail\credentials.json` (the app shows the exact path and has an "Open folder" button).
 
 The OAuth token is stored in Windows Credential Manager (entry `UvroMail`, one per account), not on disk, and so is
-the Anthropic API key if you add one. Mail is cached locally in `%LOCALAPPDATA%\UvroMail\mail.db` (`mail-2.db` and so
+the AI provider's API key if you add one. Mail is cached locally in `%LOCALAPPDATA%\UvroMail\mail.db` (`mail-2.db` and so
 on for other accounts); signing out of an account deletes its cache. The list of accounts is kept in
 `%APPDATA%\UvroMail\accounts.json`.
 The app requests full Gmail access (`https://mail.google.com/`): read, label, archive, trash, send, and permanent
@@ -202,9 +204,10 @@ and can be edited on GitHub afterwards.
 | `internal/mail/outbox.go` | Undo send: messages wait out the undo window before they go |
 | `internal/mail/notify.go` | Notifications: new mail, and opening an event from a clicked reminder |
 | `internal/mail/security.go` | Local security checks: sender verification, look-alike addresses, misleading links, risky attachments |
-| `internal/mail/security_ai.go` | Claude's second opinion on a message, given the local checks' findings |
+| `internal/mail/security_ai.go` | The AI's second opinion on a message, given the local checks' findings |
 | `internal/mail/security_scan.go` | Background checks of new inbox mail, list flags, optional automatic AI check |
-| `internal/mail/ai.go` | AI with your Anthropic API key and chosen Claude model: summaries, reply drafts, writing help in compose (write / rewrite / proofread), inbox triage, natural-language search; results cached in SQLite |
+| `internal/mail/ai_providers.go` | AI providers besides Claude: OpenAI, Gemini and OpenAI-compatible servers (keys, model lists, JSON-schema answers) |
+| `internal/mail/ai.go` | AI with your own key and chosen model (Claude by default): summaries, reply drafts, writing help in compose (write / rewrite / proofread), inbox triage, natural-language search; results cached in SQLite |
 | `internal/desktop/update.go` | Automatic updates from GitHub releases, verified with `SHA256SUMS` |
 | `internal/desktop/tray.go` | Keep running in the notification area when the window is closed |
 | `frontend/src/App.tsx` | Picks screen: credentials setup → sign in → Mail, Calendar or People (each stays loaded once opened) |

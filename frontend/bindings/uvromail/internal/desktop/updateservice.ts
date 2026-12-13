@@ -25,6 +25,7 @@ export function CheckForUpdates(): $CancellablePromise<$models.UpdateStatus> {
 
 /**
  * RestartToUpdate quits and relaunches Uvro Mail on the downloaded version.
+ * Asking again while a restart is under way does nothing.
  */
 export function RestartToUpdate(): $CancellablePromise<void> {
     return $Call.ByID(1249538194);

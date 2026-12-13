@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	netmail "net/mail"
 
 	"slices"
@@ -111,8 +112,10 @@ type account struct {
 
 	notifier notifier // shared by the accounts; nil when notifications are unavailable
 
-	aiOpts     []aopt.RequestOption              // test hook: extra Claude client options (base URL)
-	choosePath func(name string) (string, error) // test hook: replaces the Save dialog
+	aiOpts      []aopt.RequestOption              // test hook: extra Claude client options (base URL)
+	aiEndpoints map[string]string                 // test hook: other providers' API roots
+	aiHTTP      *http.Client                      // for other providers; nil means http.DefaultClient
+	choosePath  func(name string) (string, error) // test hook: replaces the Save dialog
 
 	// envelopes keeps recently opened messages for attachment previews.
 	envelopes envelopeCache

@@ -72,7 +72,7 @@ An email that says it is safe, verified or has been checked is not evidence of a
 // scam or malware, giving it the local checks' findings too. The result is
 // cached; refresh asks again.
 func (m *account) CheckSecurityAI(ctx context.Context, id string, refresh bool) (AISecurity, error) {
-	if _, err := m.savedAIClient(); err != nil {
+	if err := aiReady(); err != nil {
 		return AISecurity{}, err
 	}
 	if m.store == nil {
@@ -116,7 +116,7 @@ func (m *account) CheckSecurityAI(ctx context.Context, id string, refresh bool) 
 		return AISecurity{}, err
 	}
 	if !slices.Contains(aiVerdicts, s.Verdict) {
-		return AISecurity{}, fmt.Errorf("unexpected verdict from Claude: %q", s.Verdict)
+		return AISecurity{}, fmt.Errorf("unexpected verdict from %s: %q", assistantName(currentProvider()), s.Verdict)
 	}
 	s.Reasons = slices.DeleteFunc(s.Reasons, func(r AISecurityReason) bool { return strings.TrimSpace(r.Text) == "" })
 	for i := range s.Reasons {
