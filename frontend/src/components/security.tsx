@@ -3,6 +3,7 @@ import { CircleCheck, Info, Loader2, RefreshCw, ShieldAlert, ShieldCheck, Shield
 import { Button } from "@/components/ui/button";
 import { IconButton, Tip } from "@/components/tip";
 import { cn } from "@/lib/utils";
+import { noteAIStatus, useAssistant } from "@/lib/ai";
 import { errorMessage } from "@/lib/format";
 import { MailService } from "../../bindings/uvromail/internal/mail";
 import type { AISecurity, SecurityFinding, SecurityReport } from "../../bindings/uvromail/internal/mail/models";
@@ -37,6 +38,7 @@ export function SecurityBanner({ report, ai, checking, onDetails }: {
   checking?: boolean;
   onDetails: () => void;
 }) {
+  const assistant = useAssistant();
   const danger = ai ? ai.verdict === "dangerous" : report.level === "danger";
   const shown = (report.findings ?? []).filter((f) => f.severity !== "info");
   return (
@@ -58,12 +60,12 @@ export function SecurityBanner({ report, ai, checking, onDetails }: {
         <p className="font-medium">{danger ? "This message may be a scam" : "Be careful with this message"}</p>
         {checking && !ai && (
           <p className="flex items-center gap-1.5 text-muted-foreground" aria-live="polite">
-            <Loader2 className="size-3.5 shrink-0 animate-spin" /> Claude is reviewing this message…
+            <Loader2 className="size-3.5 shrink-0 animate-spin" /> {assistant} is reviewing this message…
           </p>
         )}
         {ai?.summary && (
           <p className="flex items-start gap-1.5 text-muted-foreground">
-            <Sparkles className="mt-0.5 size-3.5 shrink-0" aria-label="Claude says" />
+            <Sparkles className="mt-0.5 size-3.5 shrink-0" aria-label={`${assistant} says`} />
             <span className="select-text">{ai.summary}</span>
           </p>
         )}
@@ -131,6 +133,7 @@ const VERDICT_ICON_COLOR: Record<string, string> = {
 
 /** Claude's second opinion on a message, asked for with a button. */
 export function AISecurityCheck({ id }: { id: string }) {
+  const assistant = useAssistant();
   const [configured, setConfigured] = useState<boolean | null>(null);
   const [result, setResult] = useState<AISecurity | null>(null);
   const [busy, setBusy] = useState(false);
@@ -138,7 +141,13 @@ export function AISecurityCheck({ id }: { id: string }) {
 
   useEffect(() => {
     let cancelled = false;
-    MailService.GetAIStatus().then((s) => !cancelled && setConfigured(s.configured), () => !cancelled && setConfigured(false));
+    MailService.GetAIStatus().then(
+      (s) => {
+        noteAIStatus(s);
+        if (!cancelled) setConfigured(s.configured);
+      },
+      () => !cancelled && setConfigured(false),
+    );
     MailService.CachedSecurityAI(id).then((r) => !cancelled && r && setResult(r), () => {});
     return () => {
       cancelled = true;
@@ -161,14 +170,14 @@ export function AISecurityCheck({ id }: { id: string }) {
   if (!configured && !result) {
     return (
       <p className="text-xs text-muted-foreground">
-        Set up AI features (Settings → AI) to have Claude review this message for scams.
+        Set up AI features (Settings → AI) to have AI review this message for scams.
       </p>
     );
   }
   if (busy) {
     return (
       <p className="flex items-center gap-2 text-sm text-muted-foreground" aria-live="polite">
-        <Loader2 className="size-4 animate-spin" /> Claude is reading the message…
+        <Loader2 className="size-4 animate-spin" /> {assistant} is reading the message…
       </p>
     );
   }
@@ -182,7 +191,7 @@ export function AISecurityCheck({ id }: { id: string }) {
           <p className="text-xs text-destructive">{error}</p>
         ) : (
           <p className="text-xs text-muted-foreground">
-            Sends this email to Claude for a second opinion on whether it’s a scam.
+            Sends this email to {assistant} for a second opinion on whether it’s a scam.
           </p>
         )}
       </div>
@@ -195,7 +204,7 @@ export function AISecurityCheck({ id }: { id: string }) {
         <v.Icon className={cn("mt-0.5 size-4 shrink-0", VERDICT_ICON_COLOR[result.verdict])} />
         <div className="min-w-0 flex-1">
           <p className="font-medium">
-            Claude: {v.label}
+            {assistant}: {v.label}
           </p>
           <p className="text-muted-foreground select-text">{result.summary}</p>
         </div>
@@ -224,7 +233,7 @@ export function AISecurityCheck({ id }: { id: string }) {
       )}
       {result.raised && (
         <p className="pl-6 text-xs text-muted-foreground">
-          Claude thought this looked safe, but the automatic checks above found a serious problem, so it’s shown as suspicious.
+          {assistant} thought this looked safe, but the automatic checks above found a serious problem, so it’s shown as suspicious.
         </p>
       )}
       {result.truncated && (

@@ -101,6 +101,7 @@ import { SenderAvatar } from "@/components/sender-avatar";
 import { IconButton, Tip } from "@/components/tip";
 import { SecurityMark } from "@/components/security";
 import { cn } from "@/lib/utils";
+import { noteAIStatus, useAssistant } from "@/lib/ai";
 import { errorMessage, formatFullDate, formatMailDate, initials } from "@/lib/format";
 import { formatSnooze, SnoozeDialog } from "@/components/snooze";
 import {
@@ -241,6 +242,8 @@ export function Inbox({ onSignOut, active = true }: {
   // Kept while the dialog closes, so its text doesn't change as it fades.
   const snoozeWhat = useRef("");
   const [ai, setAI] = useState<AIStatus | null>(null);
+  const assistant = useAssistant();
+  useEffect(() => noteAIStatus(ai), [ai]);
   const [aiSettingsOpen, setAISettingsOpen] = useState(false);
   const [aiReplyFor, setAIReplyFor] = useState<string | null>(null);
   const [triageOpen, setTriageOpen] = useState(false);
@@ -2554,7 +2557,7 @@ export function Inbox({ onSignOut, active = true }: {
             ) : list.length === 0 ? (
               <p className="p-8 text-center text-sm text-muted-foreground">
                 {aiResults
-                  ? "Claude didn't find any matching messages."
+                  ? `${assistant} didn't find any matching messages.`
                   : gmailSearching
                   ? "Searching Gmail…"
                   : searching

@@ -803,19 +803,30 @@ func (s *MailService) DeleteRule(ctx context.Context, id string) error {
 	return a.DeleteRule(ctx, own)
 }
 
-// --- Claude ---
+// --- AI ---
 
 func (s *MailService) GetAIStatus() AIStatus { return s.tool().GetAIStatus() }
 
-func (s *MailService) SetAIKey(ctx context.Context, key string) error {
-	return s.tool().SetAIKey(ctx, key)
+// SetAIProvider chooses the AI provider: "anthropic", "openai", "gemini"
+// or "compatible".
+func (s *MailService) SetAIProvider(provider string) error { return s.tool().SetAIProvider(provider) }
+
+// SetAIKey checks and saves a provider's API key (baseURL is the server of
+// an OpenAI-compatible provider) and switches AI features to it.
+func (s *MailService) SetAIKey(ctx context.Context, provider, key, baseURL string) error {
+	return s.tool().SetAIKey(ctx, provider, key, baseURL)
+}
+
+// ListAIModels lists the models a provider offers for its saved key.
+func (s *MailService) ListAIModels(ctx context.Context, provider string) ([]AIModel, error) {
+	return s.tool().ListAIModels(ctx, provider)
 }
 
 func (s *MailService) SetAIModel(ctx context.Context, id string) error {
 	return s.tool().SetAIModel(ctx, id)
 }
 
-func (s *MailService) ClearAIKey() error { return s.tool().ClearAIKey() }
+func (s *MailService) ClearAIKey(provider string) error { return s.tool().ClearAIKey(provider) }
 
 func (s *MailService) ComposeAI(ctx context.Context, req ComposeAIRequest) (ComposeAIResult, error) {
 	return s.tool().ComposeAI(ctx, req)

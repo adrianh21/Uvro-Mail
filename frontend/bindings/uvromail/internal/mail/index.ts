@@ -12,6 +12,7 @@ export {
 
 export type {
     AIModel,
+    AIProvider,
     AISecurity,
     AISecurityReason,
     AIStatus,

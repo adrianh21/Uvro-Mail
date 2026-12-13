@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Editor } from "@tiptap/react";
-import { KeyRound, Loader2, PenLine, RefreshCw, Sparkles, Wand2, X } from "lucide-react";
+import { Check, KeyRound, Loader2, PenLine, RefreshCw, Sparkles, Wand2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -32,7 +32,8 @@ import { IconButton, Tip } from "@/components/tip";
 import { cn } from "@/lib/utils";
 import { errorMessage, formatMailDate } from "@/lib/format";
 import { MailService } from "../../bindings/uvromail/internal/mail";
-import type { AIStatus, Draft, MessageSummary, Summary, TriageItem } from "../../bindings/uvromail/internal/mail/models";
+import type { AIModel, AIStatus, Draft, MessageSummary, Summary, TriageItem } from "../../bindings/uvromail/internal/mail/models";
+import { PROVIDER_HELP, useAssistant } from "@/lib/ai";
 
 /* ------------------------------------------------------------------ */
 /* Settings                                                            */
@@ -45,20 +46,70 @@ export function AISettingsDialog({ open, onOpenChange, status, onStatus }: {
   onStatus: (s: AIStatus) => void;
 }) {
   const [key, setKey] = useState("");
+  const [baseURL, setBaseURL] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [switching, setSwitching] = useState(false);
   const [modelError, setModelError] = useState<string | null>(null);
-  const models = status?.models ?? [];
+  const [listed, setListed] = useState<{ provider: string; models: AIModel[] } | null>(null);
+  const [listing, setListing] = useState(false);
+
+  const providerID = status?.provider ?? "anthropic";
+  const providers = status?.providers ?? [];
+  const provider = providers.find((p) => p.id === providerID);
+  const compatible = providerID === "compatible";
+  const help = PROVIDER_HELP[providerID] ?? PROVIDER_HELP.anthropic;
+  const configured = !!status?.configured;
+  const models = providerID === "anthropic" ? (status?.models ?? []) : listed?.provider === providerID ? listed.models : [];
   const current = models.find((m) => m.id === status?.model);
+
+  async function refresh() {
+    const s = await MailService.GetAIStatus();
+    onStatus(s);
+    return s;
+  }
 
   useEffect(() => {
     if (open) {
       setKey("");
       setError(null);
       setModelError(null);
+      setListed(null);
     }
   }, [open]);
+
+  useEffect(() => {
+    setBaseURL(provider?.baseURL ?? "");
+  }, [open, providerID, provider?.baseURL]);
+
+  // Other providers' models come from the provider, for the saved key.
+  useEffect(() => {
+    if (!open || providerID === "anthropic" || !configured) return;
+    let cancelled = false;
+    setListing(true);
+    setModelError(null);
+    MailService.ListAIModels(providerID)
+      .then((ms) => !cancelled && setListed({ provider: providerID, models: ms ?? [] }))
+      .catch((e) => !cancelled && setModelError(errorMessage(e)))
+      .finally(() => !cancelled && setListing(false));
+    return () => {
+      cancelled = true;
+    };
+  }, [open, providerID, configured]);
+
+  async function chooseProvider(id: string) {
+    if (id === providerID) return;
+    setError(null);
+    setModelError(null);
+    setKey("");
+    try {
+      await MailService.SetAIProvider(id);
+      const s = await refresh();
+      if (s.configured) toast(`AI features now use ${providers.find((p) => p.id === id)?.name ?? id}`);
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  }
 
   async function chooseModel(id: string) {
     if (id === status?.model) return;
@@ -66,7 +117,7 @@ export function AISettingsDialog({ open, onOpenChange, status, onStatus }: {
     setModelError(null);
     try {
       await MailService.SetAIModel(id);
-      onStatus(await MailService.GetAIStatus());
+      await refresh();
       toast(`AI features now use ${models.find((m) => m.id === id)?.name ?? id}`);
     } catch (err) {
       setModelError(errorMessage(err));
@@ -80,10 +131,12 @@ export function AISettingsDialog({ open, onOpenChange, status, onStatus }: {
     setBusy(true);
     setError(null);
     try {
-      await MailService.SetAIKey(key);
-      onStatus(await MailService.GetAIStatus());
-      toast("AI features are on");
-      onOpenChange(false);
+      await MailService.SetAIKey(providerID, key, compatible ? baseURL : "");
+      const s = await refresh();
+      setKey("");
+      setListed(null);
+      toast(`AI features are on, using ${s.assistant}`);
+      if (providerID === "anthropic") onOpenChange(false);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -93,13 +146,17 @@ export function AISettingsDialog({ open, onOpenChange, status, onStatus }: {
 
   async function remove() {
     try {
-      await MailService.ClearAIKey();
-      onStatus(await MailService.GetAIStatus());
-      toast("API key removed. AI features are off.");
+      await MailService.ClearAIKey(providerID);
+      await refresh();
+      setListed(null);
+      toast(compatible ? "Server removed. AI features are off." : "API key removed. AI features are off.");
     } catch (err) {
       setError(errorMessage(err));
     }
   }
+
+  const sentTo = compatible ? "the server" : (provider?.name ?? "the provider");
+  const canSave = compatible ? baseURL.trim() !== "" : key.trim() !== "";
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -109,31 +166,58 @@ export function AISettingsDialog({ open, onOpenChange, status, onStatus }: {
             <Sparkles className="size-4" /> AI features
           </DialogTitle>
           <DialogDescription>
-            Summaries, reply drafts, inbox triage and AI search use Claude with your own Anthropic API key. Usage is
-            billed to that key.
+            Summaries, reply drafts, inbox triage, AI search and scam checks use the AI provider you choose, with your
+            own API key. Usage is billed to that key.
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-2 rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground">
-          <p>
-            <span className="font-medium text-foreground">What is sent to Anthropic:</span> only when you use a feature.
-            Summaries and reply drafts send that one email. Triage sends the sender, subject and preview of your 50 newest
-            inbox messages. AI search sends your question, then the sender, subject and preview of matching messages.
-          </p>
-          <p>Results are saved on this computer so the same email isn't sent twice. AI never sends, archives or deletes anything without you clicking to confirm.</p>
+        <div className="flex items-center justify-between gap-4">
+          <Label htmlFor="ai-provider">Provider</Label>
+          <Select value={providerID} onValueChange={chooseProvider}>
+            <SelectTrigger id="ai-provider" className="w-64">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {providers.map((p) => (
+                <SelectItem key={p.id} value={p.id}>
+                  <span className="flex items-center gap-2">
+                    {p.name}
+                    {p.configured && <Check className="size-3.5 text-muted-foreground" aria-label="set up" />}
+                  </span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
 
-        {models.length > 0 && (
+        <div className="space-y-2 rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground">
+          <p>
+            <span className="font-medium text-foreground">What is sent to {sentTo}:</span> only when you use a feature.
+            Summaries and reply drafts send that one email. Triage sends the sender, subject and preview of your 50
+            newest inbox messages. AI search sends your question, then the sender, subject and preview of matching
+            messages.
+          </p>
+          <p>
+            Results are saved on this computer so the same email isn't sent twice. AI never sends, archives or deletes
+            anything without you clicking to confirm.
+          </p>
+        </div>
+
+        {configured && (
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-4">
               <Label htmlFor="ai-model">Model</Label>
-              <div className="flex items-center gap-2">
-                {switching && <Loader2 className="size-4 animate-spin text-muted-foreground" aria-label="Checking" />}
-                <Select value={status?.model} onValueChange={chooseModel} disabled={switching}>
-                  <SelectTrigger id="ai-model" className="w-48">
-                    <SelectValue />
+              <div className="flex min-w-0 items-center gap-2">
+                {(switching || listing) && (
+                  <Loader2 className="size-4 animate-spin text-muted-foreground" aria-label="Loading" />
+                )}
+                <Select value={status?.model || undefined} onValueChange={chooseModel} disabled={switching || models.length === 0}>
+                  <SelectTrigger id="ai-model" className="w-64">
+                    <SelectValue placeholder={listing ? "Loading models…" : "Choose a model"}>
+                      {current?.name ?? status?.model}
+                    </SelectValue>
                   </SelectTrigger>
-                  <SelectContent>
+                  <SelectContent className="max-h-80">
                     {models.map((m) => (
                       <SelectItem key={m.id} value={m.id}>
                         {m.name}
@@ -143,38 +227,58 @@ export function AISettingsDialog({ open, onOpenChange, status, onStatus }: {
                 </Select>
               </div>
             </div>
-            {current && <p className="text-xs text-muted-foreground">{current.description}</p>}
+            {current?.description && <p className="text-xs text-muted-foreground">{current.description}</p>}
             {modelError && <ErrorBox text={modelError} />}
           </div>
         )}
 
         <form onSubmit={save} className="space-y-2">
-          <Label htmlFor="ai-key">{status?.configured ? "Replace API key" : "Anthropic API key"}</Label>
+          {compatible && (
+            <>
+              <Label htmlFor="ai-url">Server address</Label>
+              <Input
+                id="ai-url"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="http://localhost:11434/v1"
+                value={baseURL}
+                onChange={(e) => setBaseURL(e.target.value)}
+              />
+            </>
+          )}
+          <Label htmlFor="ai-key">
+            {compatible ? "API key" : configured ? "Replace API key" : `${provider?.name ?? "Anthropic"} API key`}
+          </Label>
           <div className="flex gap-2">
             <Input
               id="ai-key"
               type="password"
               autoComplete="off"
               spellCheck={false}
-              placeholder={status?.configured ? "A key is saved" : "sk-ant-…"}
+              placeholder={!compatible && configured ? "A key is saved" : help.placeholder}
               value={key}
               onChange={(e) => setKey(e.target.value)}
             />
-            <Button type="submit" disabled={busy || key.trim() === ""}>
+            <Button type="submit" disabled={busy || !canSave}>
               {busy ? <Loader2 className="animate-spin" /> : <KeyRound />}
-              {busy ? "Checking…" : "Save"}
+              {busy ? "Checking…" : compatible ? "Connect" : "Save"}
             </Button>
           </div>
           <p className="text-xs text-muted-foreground">
-            Create a key in the Claude Console under API keys. It's stored in Windows Credential Manager.
+            {help.where} {compatible ? "A key, if you give one, is" : "It's"} stored in Windows Credential Manager.
           </p>
+          {!configured && provider && !error && (
+            <p className="text-xs text-muted-foreground">
+              AI features are off until {compatible ? "a server is connected" : "a key is saved"} for {provider.name}.
+            </p>
+          )}
           {error && <ErrorBox text={error} />}
         </form>
 
-        {status?.configured && (
+        {configured && (
           <DialogFooter>
             <Button variant="outline" onClick={remove}>
-              Remove key and turn off AI
+              {compatible ? "Disconnect and turn off AI" : "Remove key and turn off AI"}
             </Button>
           </DialogFooter>
         )}
@@ -278,6 +382,7 @@ export function AIReplyDialog({ messageId, onClose, onDraft }: {
   onClose: () => void;
   onDraft: (draft: Draft, replyAll: boolean) => void;
 }) {
+  const assistant = useAssistant();
   const [instructions, setInstructions] = useState("");
   const [replyAll, setReplyAll] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -314,7 +419,7 @@ export function AIReplyDialog({ messageId, onClose, onDraft }: {
             <Sparkles className="size-4" /> Draft a reply with AI
           </DialogTitle>
           <DialogDescription>
-            Claude writes a draft that opens in the editor. Nothing is sent until you review it and click Send.
+            {assistant} writes a draft that opens in the editor. Nothing is sent until you review it and click Send.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={generate} className="space-y-3">
@@ -374,6 +479,7 @@ export function TriageDialog({ open, onOpenChange, onApply, onOpenMessage }: {
   onApply: (plan: TriagePlan) => void;
   onOpenMessage: (id: string) => void;
 }) {
+  const assistant = useAssistant();
   const [items, setItems] = useState<TriageItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
@@ -429,7 +535,7 @@ export function TriageDialog({ open, onOpenChange, onApply, onOpenMessage }: {
             <Sparkles className="size-4" /> Triage inbox
           </DialogTitle>
           <DialogDescription>
-            Claude sorted your 50 newest inbox messages. Tick the suggestions you want, then apply them.
+            {assistant} sorted your 50 newest inbox messages. Tick the suggestions you want, then apply them.
           </DialogDescription>
         </DialogHeader>
 
@@ -608,7 +714,7 @@ export function ComposeAssist({ editor, to, subject, onSubject, aiReady, onNeedA
       return;
     }
     setBusy(true);
-    ed.setEditable(false); // keep positions valid while Claude works
+    ed.setEditable(false); // keep positions valid while the AI works
     try {
       const res = await MailService.ComposeAI({
         action,
