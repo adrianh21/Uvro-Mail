@@ -126,7 +126,7 @@ function PeopleMain({ active }: { active: boolean }) {
   const othersShown = showOthers || words.length > 0;
   // What the arrow keys move through, in order.
   const shown = othersShown ? [...mine, ...others] : mine;
-  const person = (list ?? []).find((p) => p.resourceName === selected) ?? null;
+  const person = (words.length ? shown : list ?? []).find((p) => p.resourceName === selected) ?? null;
 
   // Show the first one when nobody is picked. (One just saved may not be in
   // the list yet, so someone missing from it isn't replaced.)
@@ -276,9 +276,7 @@ function PeopleMain({ active }: { active: boolean }) {
           <h1 className="min-w-0 truncate text-base font-semibold">People</h1>
           {list && (
             <span className="ml-1 text-sm text-muted-foreground">
-              {mine.length === (list ?? []).filter((p) => !p.other).length
-                ? `${mine.length} contact${mine.length === 1 ? "" : "s"}`
-                : `${mine.length + (othersShown ? others.length : 0)} found`}
+              {words.length ? `${shown.length} found` : `${mine.length} contact${mine.length === 1 ? "" : "s"}`}
             </span>
           )}
           {refreshing && <Loader2 className="ml-1 size-4 shrink-0 animate-spin text-muted-foreground" aria-label="Loading" />}
@@ -302,7 +300,9 @@ function PeopleMain({ active }: { active: boolean }) {
           ) : (
             list && (
               <div className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground">
-                {list.length ? "Pick someone to see their details." : "Add your first contact with New contact."}
+                {words.length
+                  ? shown.length ? "Pick a search result to see their details." : "No people match this search."
+                  : list.length ? "Pick someone to see their details." : "Add your first contact with New contact."}
               </div>
             )
           )}

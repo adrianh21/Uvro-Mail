@@ -627,6 +627,16 @@ func (s *MailService) OpenDraft(ctx context.Context, messageID string) (Draft, e
 	return tagDraft(a.key, d), err
 }
 
+// CancelScheduleForEdit releases a scheduled draft for editing only while the
+// confirmed schedule still exists.
+func (s *MailService) CancelScheduleForEdit(messageID string, expectedAt int64) error {
+	a, own, err := s.route(messageID)
+	if err != nil {
+		return err
+	}
+	return a.cancelScheduleForEdit(own, expectedAt)
+}
+
 // draftFrom is the account a draft is sent from and the draft as it knows
 // it. A draft moved to another account (a different From) starts afresh
 // there: the copy saved in the old account is deleted, and a reply is no

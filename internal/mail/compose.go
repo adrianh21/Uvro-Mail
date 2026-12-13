@@ -43,8 +43,7 @@ type Draft struct {
 	ThreadID   string `json:"threadId"`
 	InReplyTo  string `json:"inReplyTo"`
 	References string `json:"references"`
-	// ScheduledAt is set by OpenDraft when the draft was scheduled to be
-	// sent (unix ms); opening it to edit cancels that, as in Gmail.
+	// ScheduledAt is set by OpenDraft when a send is scheduled (unix ms).
 	ScheduledAt int64 `json:"scheduledAt"`
 }
 
@@ -203,6 +202,10 @@ func (m *account) OpenDraft(ctx context.Context, messageID string) (Draft, error
 	if err != nil {
 		return Draft{}, err
 	}
+	at, err := m.store.scheduledAt(messageID)
+	if err != nil {
+		return Draft{}, err
+	}
 	draftID, err := findDraftID(ctx, gm, messageID)
 	if err != nil {
 		return Draft{}, err
@@ -235,10 +238,7 @@ func (m *account) OpenDraft(ctx context.Context, messageID string) (Draft, error
 		d.HTML = textToParagraphs(env.Text)
 	}
 	d.Attachments = envelopeAttachments(env)
-	if at, err := m.store.cancelSchedule(messageID); err == nil && at > 0 {
-		d.ScheduledAt = at
-		m.notifyChanged()
-	}
+	d.ScheduledAt = at
 	return d, nil
 }
 

@@ -16,6 +16,7 @@ import { ErrorBox } from "@/components/error-box";
 import { IconButton, Tip } from "@/components/tip";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { appActions, useEventRequest } from "@/lib/app-module";
 import {
   addDays,
@@ -123,7 +124,8 @@ function CalendarMain({ active }: { active: boolean }) {
   const prefs = usePrefs();
   // With several accounts, each one's calendars are listed under it.
   const signedIn = useAccounts().filter((a) => a.signedIn);
-  const view = prefs.calendarView;
+  const [reminderView, setReminderView] = useState<CalendarView | null>(null);
+  const view = reminderView ?? prefs.calendarView;
   const [anchor, setAnchor] = useState(() => new Date());
   const [peek, setPeek] = useState<Peek | null>(null);
   const [draft, setDraft] = useState<EventDraft | null>(null);
@@ -150,7 +152,10 @@ function CalendarMain({ active }: { active: boolean }) {
   useEffect(() => setMoved((m) => (m.size ? new Map() : m)), [loaded]);
   const defaultCalendar = calendars.find((c) => c.primary && c.canWrite) ?? calendars.find((c) => c.canWrite);
 
-  const setView = (v: CalendarView) => setPrefs({ calendarView: v });
+  const setView = (v: CalendarView) => {
+    setReminderView(null);
+    setPrefs({ calendarView: v });
+  };
   const today = () => setAnchor(new Date());
   const step = (dir: 1 | -1) => setAnchor((a) => stepAnchor(view, a, dir));
 
@@ -172,8 +177,11 @@ function CalendarMain({ active }: { active: boolean }) {
   useEffect(() => {
     if (!request) return;
     const start = request.start.length === 10 ? parseDateKey(request.start) : new Date(request.start);
-    if (!Number.isNaN(start.getTime())) setAnchor(start);
-  }, [request]);
+    if (Number.isNaN(start.getTime())) return;
+    const target = viewRange(prefs.calendarView, start, weekStart);
+    setReminderView(start < target.start || start >= target.end ? "day" : null);
+    setAnchor(start);
+  }, [request, prefs.calendarView, weekStart]);
   useEffect(() => {
     if (!request || !active || !ready) return;
     const start = request.start.length === 10 ? parseDateKey(request.start) : new Date(request.start);
@@ -406,8 +414,8 @@ function CalendarMain({ active }: { active: boolean }) {
         </div>
       </aside>
 
-      <main ref={mainRef} className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center gap-1 border-b px-3">
+      <main ref={mainRef} className="@container flex min-w-0 flex-1 flex-col">
+        <header className="flex shrink-0 flex-wrap items-center gap-1 border-b px-3 py-1.5 @min-[640px]:h-12 @min-[640px]:flex-nowrap @min-[640px]:py-0">
           <Button variant="outline" size="sm" onClick={today} className="mr-1">
             Today
           </Button>
@@ -417,7 +425,7 @@ function CalendarMain({ active }: { active: boolean }) {
           <IconButton label="Next" tip="Next (J)" onClick={() => step(1)}>
             <ChevronRight />
           </IconButton>
-          <h1 className="ml-2 min-w-0 truncate text-base font-semibold">{rangeTitle(view, range.days)}</h1>
+          <h1 className="order-last min-w-0 basis-full pb-1 text-base font-semibold @min-[640px]:order-none @min-[640px]:ml-2 @min-[640px]:basis-auto @min-[640px]:truncate @min-[640px]:pb-0">{rangeTitle(view, range.days)}</h1>
           {loading && <Loader2 className="ml-1 size-4 shrink-0 animate-spin text-muted-foreground" aria-label="Loading" />}
           {offline && !loading && (
             <Tip label="Google Calendar can't be reached. These are the events saved on this computer; changes wait until you're back online.">
@@ -427,7 +435,13 @@ function CalendarMain({ active }: { active: boolean }) {
             </Tip>
           )}
           <div className="ml-auto flex shrink-0 items-center gap-1">
-            <div role="radiogroup" aria-label="View" className="flex rounded-lg border p-0.5">
+            <Select value={view} onValueChange={(v) => setView(v as CalendarView)}>
+              <SelectTrigger aria-label="Calendar view" className="@min-[640px]:hidden"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {CALENDAR_VIEWS.map((v) => <SelectItem key={v} value={v}>{VIEW_NAMES[v]}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            <div role="radiogroup" aria-label="View" className="hidden rounded-lg border p-0.5 @min-[640px]:flex">
               {CALENDAR_VIEWS.map((v) => (
                 <button
                   key={v}

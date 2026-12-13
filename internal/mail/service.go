@@ -85,6 +85,7 @@ type InboxPage struct {
 // account is one Gmail account: its sign-in, its cache and the background
 // work that keeps them current. MailService holds the accounts.
 type account struct {
+	scheduleMu sync.Mutex
 	// key names the account in the IDs the app sees ("1", "2"…); "" in tests.
 	key      string
 	mu       sync.Mutex

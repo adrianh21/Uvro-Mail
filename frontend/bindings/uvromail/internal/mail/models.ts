@@ -419,8 +419,7 @@ export interface Draft {
     "references": string;
 
     /**
-     * ScheduledAt is set by OpenDraft when the draft was scheduled to be
-     * sent (unix ms); opening it to edit cancels that, as in Gmail.
+     * ScheduledAt is set by OpenDraft when a send is scheduled (unix ms).
      */
     "scheduledAt": number;
 }

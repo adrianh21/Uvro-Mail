@@ -85,6 +85,7 @@ import { Input } from "@/components/ui/input";
 import { ItemButton } from "@/components/ui/item-button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Toggle } from "@/components/ui/toggle";
 import { ErrorBox } from "@/components/error-box";
@@ -151,6 +152,7 @@ const ROWS_MIME = "application/x-uvro-rows";
 
 const PAGE_SIZE = 50;
 const SEARCH_LIMIT = 100; // most results a search returns
+const NO_RESULTS: MessageSummary[] = [];
 
 /** Search filters offered under the search box. */
 const FILTERS = [
@@ -250,8 +252,8 @@ export function Inbox({ onSignOut, active = true }: {
   const [aiMode, setAIMode] = useState(false); // search box asks Claude instead of keyword search
   const [aiResults, setAIResults] = useState<SearchResult[] | null>(null);
   const [aiSearching, setAISearching] = useState(false);
-  const [gmailSearch, setGmailSearch] = useState(false); // the results came from Gmail itself
-  const [gmailSearching, setGmailSearching] = useState(false);
+  const [searchScope, setSearchScope] = useState<"local" | "gmail" | null>(null);
+  const [settledSearch, setSettledSearch] = useState("");
   const [capped, setCapped] = useState(false); // there may be more matches than shown
   const [searchFocused, setSearchFocused] = useState(false);
   const [unread, setUnread] = useState<Record<string, number>>({});
@@ -312,7 +314,7 @@ export function Inbox({ onSignOut, active = true }: {
         return i < 0 ? rows : [...rows.slice(0, i), prev[i], ...rows.slice(i)];
       });
       setNextPage(page.nextPageToken);
-      setError(null);
+      setError((e) => e?.retry === "search" ? e : null);
     } catch (e) {
       if (seq === reloadSeq.current) setError({ text: errorMessage(e), retry: "reload" });
     } finally {
@@ -348,12 +350,18 @@ export function Inbox({ onSignOut, active = true }: {
 
   const searchSeq = useRef(0);
   const searchKind = useRef<"local" | "gmail">("local"); // what Retry and refreshes run again
+  const keywordQuery = query.trim();
+  const gmailScope = searchScope === "gmail" || (searchScope === null && hasOperators(keywordQuery));
+  const keywordKey = JSON.stringify([keywordQuery, gmailScope]);
+  const searchRequest = useRef({ key: keywordKey, aiMode });
+  searchRequest.current = { key: keywordKey, aiMode };
   /** Searches the copy on this computer, or (with `gmail`) all mail on Gmail. */
   const runSearch = useCallback(async (q: string, gmail: boolean) => {
+    const key = JSON.stringify([q, gmail]);
+    if (searchRequest.current.key !== key || searchRequest.current.aiMode) return;
     const seq = ++searchSeq.current;
-    const current = () => seq === searchSeq.current && queryRef.current === q;
+    const current = () => seq === searchSeq.current && searchRequest.current.key === key && !searchRequest.current.aiMode;
     searchKind.current = gmail ? "gmail" : "local";
-    setGmailSearching(gmail);
     try {
       const found = (await (gmail ? MailService.SearchGmail(q) : MailService.Search(q))) ?? [];
       if (!current()) return;
@@ -362,13 +370,15 @@ export function Inbox({ onSignOut, active = true }: {
       if (!current()) return;
       setResults(toRows(rows).filter((m) => !leaving.current.has(m.id)));
       setCapped(found.length >= SEARCH_LIMIT);
-      setGmailSearch(gmail);
+      setSettledSearch(key);
       setError(null);
-      if (gmail) setAnnouncement(found.length === 1 ? "1 message found" : `${found.length} messages found`);
+      setAnnouncement(found.length === 1 ? "1 message found" : `${found.length} messages found`);
     } catch (e) {
-      if (current()) setError({ text: errorMessage(e), retry: "search" });
-    } finally {
-      if (seq === searchSeq.current) setGmailSearching(false);
+      if (current()) {
+        setResults(null);
+        setSettledSearch(key);
+        setError({ text: errorMessage(e), retry: "search" });
+      }
     }
   }, []);
 
@@ -458,33 +468,36 @@ export function Inbox({ onSignOut, active = true }: {
 
   // Debounced search.
   useEffect(() => {
-    const q = query.trim();
+    const q = keywordQuery;
     queryRef.current = q;
     setChecked(new Set());
     anchor.current = null;
     searchSeq.current++; // drop a search still running for the old text
-    setGmailSearching(false);
+    setError((e) => (e?.retry === "search" ? null : e));
+    setAIResults(null);
+    setAISearching(false);
     if (!q) {
       searchKind.current = "local";
-      setGmailSearch(false);
-      setError((e) => (e?.retry === "search" ? null : e));
+      setSettledSearch("");
       setResults(null);
-      setAIResults(null);
       return;
     }
-    if (aiMode) return; // AI search runs on Enter, not on every keystroke
-    const gmail = hasOperators(q);
-    if (gmail) {
-      searchKind.current = "gmail";
-      setGmailSearching(true);
+    if (aiMode) {
+      setSettledSearch("");
+      return; // AI search runs on Enter, not on every keystroke.
     }
-    const timer = setTimeout(() => runSearch(q, gmail), gmail ? 600 : 200);
+    searchKind.current = gmailScope ? "gmail" : "local";
+    scrollRef.current?.scrollTo({ top: 0 });
+    const timer = setTimeout(() => runSearch(q, gmailScope), gmailScope ? 600 : 200);
     return () => clearTimeout(timer);
-  }, [query, runSearch, aiMode]);
+  }, [keywordQuery, runSearch, aiMode, gmailScope]);
 
-  const searching = results !== null || aiResults !== null;
+  const searching = keywordQuery.length > 0;
+  const searchPending = searching && (aiMode ? aiSearching : settledSearch !== keywordKey);
   const aiList = useMemo(() => aiResults?.map((r) => r.message) ?? null, [aiResults]);
-  const list = aiList ?? results ?? messages;
+  const list = searching
+    ? searchPending ? NO_RESULTS : (aiMode ? aiList : results) ?? NO_RESULTS
+    : messages;
   // For actions that run later (Undo, Retry, timers) and need the current rows.
   const listRef = useRef(list);
   listRef.current = list;
@@ -562,8 +575,18 @@ export function Inbox({ onSignOut, active = true }: {
     try {
       const draft = await MailService.OpenDraft(id);
       // Already being written: don't start over from the saved copy.
-      if (composeOpen.current && composeHandle.current?.draftId() === draft.draftId) composeHandle.current.show();
-      else await openCompose("draft", draft);
+      if (composeOpen.current && composeHandle.current?.draftId() === draft.draftId) {
+        composeHandle.current.show();
+        return;
+      }
+      const at = draft.scheduledAt;
+      if (at > 0 && !(await confirmDialog({
+        title: "Cancel scheduled send and edit?",
+        description: `This draft is scheduled for ${formatFullDate(at)}. Editing cancels that send. You can schedule it again after editing.`,
+        confirmLabel: "Cancel send and edit",
+        cancelLabel: "Keep scheduled",
+      }))) return;
+      await openCompose("draft", draft, null, at > 0 ? () => MailService.CancelScheduleForEdit(id, at) : undefined);
     } catch (e) {
       notifyError(e, () => editDraft(id));
     }
@@ -934,12 +957,18 @@ export function Inbox({ onSignOut, active = true }: {
    * Opens the compose window, first saving a message that's being written.
    * Resolves to false if that one couldn't be put away.
    */
-  function openCompose(mode: ComposeMode, draft: Draft, anchor: string | null = null): Promise<boolean> {
+  function openCompose(
+    mode: ComposeMode,
+    draft: Draft,
+    anchor: string | null = null,
+    prepare?: () => Promise<void>,
+  ): Promise<boolean> {
     const next = opening.current.then(async () => {
       if (composeOpen.current && !(await composeHandle.current?.close())) {
         composeHandle.current?.show();
         return false;
       }
+      await prepare?.();
       setCompose({ mode, draft, anchor });
       composeOpen.current = true;
       await new Promise((r) => setTimeout(r, 0)); // rendered, so it can be closed in turn
@@ -1044,19 +1073,22 @@ export function Inbox({ onSignOut, active = true }: {
   async function runAISearch() {
     const q = query.trim();
     if (!q || !requireAI()) return;
+    const seq = ++searchSeq.current;
+    const key = searchRequest.current.key;
+    const current = () => seq === searchSeq.current && searchRequest.current.key === key && searchRequest.current.aiMode;
     setAISearching(true);
     setError(null);
     try {
       const found = await MailService.AISearch(q);
-      if (queryRef.current === q) {
+      if (current()) {
         setAIResults(found ?? []);
         setResults(null);
         scrollRef.current?.scrollTo({ top: 0 });
       }
     } catch (e) {
-      notifyError(e, () => queryRef.current === q && runAISearch());
+      if (current()) notifyError(e, () => current() && runAISearch());
     } finally {
-      setAISearching(false);
+      if (current()) setAISearching(false);
     }
   }
 
@@ -1278,6 +1310,7 @@ export function Inbox({ onSignOut, active = true }: {
 
   function switchView(id: string) {
     setQuery("");
+    setSearchScope(null);
     setView(id);
   }
 
@@ -1362,6 +1395,15 @@ export function Inbox({ onSignOut, active = true }: {
     h.focus();
   }
 
+  function backToList() {
+    if (panes.single) {
+      setSelectedId(null);
+      requestAnimationFrame(() => scrollRef.current?.focus());
+    } else {
+      scrollRef.current?.focus();
+    }
+  }
+
   const shortcuts: ShortcutMap = {
     j: () => move(1),
     ArrowDown: () => move(1),
@@ -1393,12 +1435,7 @@ export function Inbox({ onSignOut, active = true }: {
     },
     u: () => {
       if (!selectedId) return false;
-      if (panes.single) {
-        setSelectedId(null);
-        return;
-      }
-      // Two panes: put focus back on the open row, so Tab carries on from the list.
-      requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-row-primary]")?.focus());
+      backToList();
     },
     l: () => {
       if (targets().length === 0) return false;
@@ -1419,7 +1456,7 @@ export function Inbox({ onSignOut, active = true }: {
     },
     Escape: () => {
       if (checked.size > 0) setChecked(new Set());
-      else if (panes.single && selectedId) setSelectedId(null);
+      else if (panes.single && selectedId) backToList();
       else return false;
     },
     "ctrl+b": panes.toggleSidebar,
@@ -1836,8 +1873,8 @@ export function Inbox({ onSignOut, active = true }: {
   function toggleFilter(token: string) {
     const words = query.trim().split(/\s+/).filter(Boolean);
     const next = words.includes(token) ? words.filter((w) => w !== token) : [...words, token];
+    if (next.includes(token)) setSearchScope("gmail");
     setQuery(next.length ? next.join(" ") + " " : "");
-    searchRef.current?.focus();
   }
 
   /** Everything the command palette can do right now. */
@@ -2376,7 +2413,13 @@ export function Inbox({ onSignOut, active = true }: {
             </header>
           )}
 
-          <div className="border-b p-2">
+          <div
+            className="border-b p-2"
+            onFocus={() => setSearchFocused(true)}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget)) setSearchFocused(false);
+            }}
+          >
             <div className="relative">
             {aiMode ? (
               <Sparkles className="pointer-events-none absolute left-2 top-1/2 size-4 -translate-y-1/2 text-primary" />
@@ -2397,13 +2440,13 @@ export function Inbox({ onSignOut, active = true }: {
                 } else if (e.key === "Enter" || e.key === "ArrowDown") {
                   // Jump from the search box into the results.
                   e.preventDefault();
-                  e.currentTarget.blur();
-                  if (list.length > 0) move(1);
+                  if (list.length > 0) {
+                    scrollRef.current?.focus();
+                    move(1);
+                  }
                 }
               }}
               placeholder={aiMode ? "Ask about your mail, then press Enter" : "Search mail  ( / )"}
-              onFocus={() => setSearchFocused(true)}
-              onBlur={() => setSearchFocused(false)}
               className={cn("pr-16 pl-8", aiMode && "border-primary")}
               aria-label={aiMode ? "Ask AI about your mail" : "Search mail"}
             />
@@ -2430,6 +2473,15 @@ export function Inbox({ onSignOut, active = true }: {
               {aiSearching ? <Loader2 className="animate-spin" /> : <Sparkles className={cn(aiMode && "fill-primary/25 text-primary")} />}
             </IconButton>
             </div>
+            {!aiMode && (
+              <Select value={gmailScope ? "gmail" : "local"} onValueChange={(value) => setSearchScope(value as "local" | "gmail")}>
+                <SelectTrigger aria-label="Search scope" className="mt-1.5 h-7 text-xs"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="local">On this computer</SelectItem>
+                  <SelectItem value="gmail">All Gmail</SelectItem>
+                </SelectContent>
+              </Select>
+            )}
             {!aiMode && (searchFocused || query) && (
               <div className="flex flex-wrap items-center gap-1 pt-2" role="group" aria-label="Search filters">
                 {FILTERS.map(({ token, label }) => {
@@ -2466,17 +2518,26 @@ export function Inbox({ onSignOut, active = true }: {
 
           {kind === "INBOX" && !searching && prefs.nudges && <NudgeBar onOpen={openById} onFollowUp={(id) => void followUp(id)} />}
 
-          <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
-            {!loaded && !searching ? (
+          <div
+            ref={scrollRef}
+            role="region"
+            aria-label="Message list"
+            aria-busy={searchPending || undefined}
+            tabIndex={list.length ? 0 : -1}
+            className="min-h-0 flex-1 overflow-y-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+          >
+            {searchPending ? (
+              <p className="p-8 text-center text-sm text-muted-foreground" role="status">
+                {aiMode ? "Searching with AI…" : gmailScope ? "Searching Gmail…" : "Searching on this computer…"}
+              </p>
+            ) : !loaded && !searching ? (
               <ListSkeleton />
             ) : list.length === 0 ? (
               <p className="p-8 text-center text-sm text-muted-foreground">
                 {aiResults
                   ? `${assistant} didn't find any matching messages.`
-                  : gmailSearching
-                  ? "Searching Gmail…"
                   : searching
-                  ? "No messages match."
+                  ? aiMode ? "Press Enter to search." : error?.retry === "search" ? "" : "No messages match."
                   : filters.length
                   ? `No ${filterNames(filters)} messages here.`
                   : downloading
@@ -2515,27 +2576,10 @@ export function Inbox({ onSignOut, active = true }: {
                 })}
               </ul>
             )}
-            {results !== null && !aiResults && (
+            {searching && !searchPending && !aiMode && results !== null && (capped || !gmailScope) && (
               <div className="flex flex-col items-center gap-2 p-4 text-center text-xs text-muted-foreground">
-                {gmailSearching ? (
-                  list.length > 0 && (
-                    <span className="flex items-center gap-2">
-                      <Loader2 className="size-3.5 animate-spin" /> Searching Gmail…
-                    </span>
-                  )
-                ) : gmailSearch ? (
-                  capped && `Showing the newest ${SEARCH_LIMIT} matches. Add words or dates to narrow it down.`
-                ) : (
-                  <>
-                    <span>
-                      {capped && `Showing the newest ${SEARCH_LIMIT} matches. `}
-                      Searched senders, subjects and previews on this computer.
-                    </span>
-                    <Button size="sm" variant="outline" onClick={() => runSearch(query.trim(), true)}>
-                      <SearchIcon /> Search all of Gmail
-                    </Button>
-                  </>
-                )}
+                {capped && <span>Showing the newest {SEARCH_LIMIT} matches. Add words to narrow it down.</span>}
+                {!gmailScope && <span>Searched senders, subjects and previews on this computer.</span>}
               </div>
             )}
             {loadingMore && (
@@ -2583,7 +2627,7 @@ export function Inbox({ onSignOut, active = true }: {
               userLabels={labelsFor([selectedId])}
               actions={actions}
               handle={viewHandle}
-              onBack={panes.single ? () => setSelectedId(null) : undefined}
+              onBack={panes.single ? backToList : undefined}
             />
           ) : (
             <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
@@ -3167,9 +3211,7 @@ function MessageRowImpl({
             <ItemButton
               onClick={onClick}
               onDoubleClick={onDoubleClick}
-              // One tab stop for the whole list; j and k move within it.
-              tabIndex={selected ? 0 : -1}
-              data-row-primary={selected || undefined}
+              tabIndex={-1}
               className={cn("flex min-w-0 flex-1 flex-col gap-0.5 pr-4", compact ? "py-1.5" : "py-3")}
             >
               <div className="flex w-full items-center gap-2">

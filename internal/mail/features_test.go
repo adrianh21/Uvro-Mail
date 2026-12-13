@@ -133,7 +133,7 @@ func TestScheduleSend(t *testing.T) {
 		t.Errorf("still scheduled: %v", ids(page.Messages))
 	}
 
-	// Opening a scheduled draft to edit it cancels the schedule.
+	// Loading a draft for the edit prompt leaves its schedule in place.
 	id, err = m.ScheduleSend(ctx, d, at.UnixMilli())
 	if err != nil {
 		t.Fatal(err)
@@ -141,6 +141,18 @@ func TestScheduleSend(t *testing.T) {
 	opened, err := m.OpenDraft(ctx, id)
 	if err != nil || opened.ScheduledAt != at.UnixMilli() {
 		t.Fatalf("open = %+v, %v", opened.ScheduledAt, err)
+	}
+	if due, err := m.store.dueScheduled(at.UnixMilli()); err != nil || len(due) != 1 {
+		t.Fatalf("open changed schedule: %v, %v", due, err)
+	}
+	if err := m.cancelScheduleForEdit(id, at.Add(time.Minute).UnixMilli()); err == nil {
+		t.Fatal("cancelled a schedule different from the one confirmed")
+	}
+	if err := m.cancelScheduleForEdit(id, at.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.cancelScheduleForEdit(id, at.UnixMilli()); err == nil {
+		t.Fatal("allowed editing a schedule that no longer exists")
 	}
 	if err := m.sendDue(ctx, at.Add(time.Hour)); err != nil || len(f.sent) != 1 {
 		t.Errorf("sent a cancelled schedule: %v, %d", err, len(f.sent))

@@ -61,6 +61,8 @@ func clearScheduleFailures() {
 // ScheduleSend saves a message as a draft and sends it at `at` (unix ms).
 // It returns the draft's message id, for CancelSchedule.
 func (m *account) ScheduleSend(ctx context.Context, d Draft, at int64) (string, error) {
+	m.scheduleMu.Lock()
+	defer m.scheduleMu.Unlock()
 	_, from, err := m.clientAndEmail()
 	if err != nil {
 		return "", err
@@ -88,11 +90,13 @@ func (m *account) ScheduleSend(ctx context.Context, d Draft, at int64) (string, 
 
 // CancelSchedule keeps drafts in Drafts but doesn't send them.
 func (m *account) CancelSchedule(messageIDs []string) error {
+	m.scheduleMu.Lock()
+	defer m.scheduleMu.Unlock()
 	if m.store == nil {
 		return errNotSignedIn
 	}
 	for _, id := range messageIDs {
-		if _, err := m.store.cancelSchedule(id); err != nil {
+		if err := m.store.deleteMeta(metaSendAt + id); err != nil {
 			return err
 		}
 	}
@@ -118,6 +122,8 @@ func (m *account) runScheduled(ctx context.Context) {
 
 // sendDue sends the drafts due by now.
 func (m *account) sendDue(ctx context.Context, now time.Time) error {
+	m.scheduleMu.Lock()
+	defer m.scheduleMu.Unlock()
 	due, err := m.store.dueScheduled(now.UnixMilli())
 	if err != nil || len(due) == 0 {
 		return err
@@ -226,13 +232,32 @@ func (s *Store) setScheduleAttempts(messageID, draftID string, at int64, attempt
 	return s.setMeta(metaSendAt+messageID, fmt.Sprintf("%d %s %d", at, draftID, attempts))
 }
 
-// cancelSchedule forgets a draft's schedule and returns when it was due
-// (0 if it wasn't scheduled).
-func (s *Store) cancelSchedule(messageID string) (int64, error) {
+// scheduledAt returns the send time in milliseconds, or zero for an unscheduled draft.
+func (s *Store) scheduledAt(messageID string) (int64, error) {
 	v, ok, err := s.getMeta(metaSendAt + messageID)
 	if err != nil || !ok {
 		return 0, err
 	}
 	sc, _ := parseSchedule(metaSendAt+messageID, v)
-	return sc.at, s.deleteMeta(metaSendAt + messageID)
+	return sc.at, nil
+}
+
+func (m *account) cancelScheduleForEdit(messageID string, expectedAt int64) error {
+	m.scheduleMu.Lock()
+	defer m.scheduleMu.Unlock()
+	if m.store == nil {
+		return errNotSignedIn
+	}
+	at, err := m.store.scheduledAt(messageID)
+	if err != nil {
+		return err
+	}
+	if at == 0 || at != expectedAt {
+		return errors.New("the scheduled send changed or already went out; reopen the draft to check")
+	}
+	if err := m.store.deleteMeta(metaSendAt + messageID); err != nil {
+		return err
+	}
+	m.notifyChanged()
+	return nil
 }

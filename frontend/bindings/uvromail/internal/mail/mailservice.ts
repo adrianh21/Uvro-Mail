@@ -44,6 +44,14 @@ export function CancelSchedule(messageIDs: string[] | null): $CancellablePromise
     return $Call.ByID(2187853109, messageIDs);
 }
 
+/**
+ * CancelScheduleForEdit releases a scheduled draft for editing only while the
+ * confirmed schedule still exists.
+ */
+export function CancelScheduleForEdit(messageID: string, expectedAt: number): $CancellablePromise<void> {
+    return $Call.ByID(1497046180, messageID, expectedAt);
+}
+
 export function CancelSend(id: string): $CancellablePromise<void> {
     return $Call.ByID(509941190, id);
 }
