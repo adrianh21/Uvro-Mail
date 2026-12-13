@@ -18,11 +18,13 @@ import { useAssistant } from "@/lib/ai";
 import { checkForUpdates, restartToUpdate, useUpdateStatus } from "@/lib/updates";
 import { MailService, PeopleService } from "../../bindings/uvromail/internal/mail";
 
-export function SettingsDialog({ open, onOpenChange, aiConfigured, onAISettings }: {
+export function SettingsDialog({ open, onOpenChange, aiConfigured, onAISettings, startAt }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   aiConfigured: boolean;
   onAISettings: () => void;
+  /** A section to show first (coming back from AI settings). */
+  startAt?: "ai";
 }) {
   const prefs = usePrefs();
   const assistant = useAssistant();
@@ -50,6 +52,13 @@ export function SettingsDialog({ open, onOpenChange, aiConfigured, onAISettings 
     [],
   );
   const { theme = "system", setTheme } = useTheme();
+  const aiSection = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!open || startAt !== "ai") return;
+    // After the dialog has laid out.
+    const t = requestAnimationFrame(() => aiSection.current?.scrollIntoView({ block: "start" }));
+    return () => cancelAnimationFrame(t);
+  }, [open, startAt]);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-xl">
@@ -244,7 +253,7 @@ export function SettingsDialog({ open, onOpenChange, aiConfigured, onAISettings 
             <UpdatesSection />
           </Section>
 
-          <Section title="AI">
+          <Section title="AI" ref={aiSection}>
             <Button variant="outline" size="sm" onClick={onAISettings}>
               <Sparkles /> {aiConfigured ? "AI settings" : "Set up AI features"}
             </Button>
@@ -336,9 +345,13 @@ function UpdatesSection() {
   );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section({ title, children, ref }: {
+  title: string;
+  children: React.ReactNode;
+  ref?: React.Ref<HTMLElement>;
+}) {
   return (
-    <section className="space-y-3">
+    <section ref={ref} className="space-y-3">
       <SectionHeading>{title}</SectionHeading>
       {children}
     </section>

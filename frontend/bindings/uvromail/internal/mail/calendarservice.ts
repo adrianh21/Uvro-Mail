@@ -87,6 +87,14 @@ export function MoveEvent($in: $models.MoveInput): $CancellablePromise<$models.C
 }
 
 /**
+ * RenameCalendar names a calendar: for everyone if it's yours, else just
+ * for you.
+ */
+export function RenameCalendar(calendarID: string, name: string): $CancellablePromise<$models.Calendar> {
+    return $Call.ByID(3619086731, calendarID, name);
+}
+
+/**
  * Respond answers an invitation.
  */
 export function Respond(calendarID: string, eventID: string, response: string, series: boolean): $CancellablePromise<$models.CalEvent> {
@@ -105,6 +113,13 @@ export function SaveEvent($in: $models.EventInput): $CancellablePromise<$models.
  */
 export function SetCalendar(on: boolean): $CancellablePromise<void> {
     return $Call.ByID(1260620515, on);
+}
+
+/**
+ * SetCalendarColor colors a calendar (#rrggbb), for you.
+ */
+export function SetCalendarColor(calendarID: string, color: string): $CancellablePromise<$models.Calendar> {
+    return $Call.ByID(1388299170, calendarID, color);
 }
 
 /**

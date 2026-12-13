@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Editor } from "@tiptap/react";
-import { Check, KeyRound, Loader2, PenLine, RefreshCw, Sparkles, Wand2, X } from "lucide-react";
+import { ArrowLeft, Check, KeyRound, Loader2, PenLine, RefreshCw, Sparkles, Wand2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -39,11 +39,13 @@ import { PROVIDER_HELP, useAssistant } from "@/lib/ai";
 /* Settings                                                            */
 /* ------------------------------------------------------------------ */
 
-export function AISettingsDialog({ open, onOpenChange, status, onStatus }: {
+export function AISettingsDialog({ open, onOpenChange, status, onStatus, onBack }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   status: AIStatus | null;
   onStatus: (s: AIStatus) => void;
+  /** Goes back to Settings, when it was opened from there. */
+  onBack?: () => void;
 }) {
   const [key, setKey] = useState("");
   const [baseURL, setBaseURL] = useState("");
@@ -163,7 +165,14 @@ export function AISettingsDialog({ open, onOpenChange, status, onStatus }: {
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Sparkles className="size-4" /> AI features
+            {onBack ? (
+              <IconButton label="Back to Settings" onClick={onBack} className="-my-1 -ml-1.5">
+                <ArrowLeft />
+              </IconButton>
+            ) : (
+              <Sparkles className="size-4" />
+            )}
+            AI features
           </DialogTitle>
           <DialogDescription>
             Summaries, reply drafts, inbox triage, AI search and scam checks use the AI provider you choose, with your

@@ -6,18 +6,27 @@ import type { AIStatus } from "../../bindings/uvromail/internal/mail/models";
 // here so every component says the same, and updated whenever a fresh
 // AIStatus arrives.
 let assistant = "Claude";
+// Whether a provider is set up, for "AI settings" vs "Set up AI features".
+let configured = false;
 const listeners = new Set<() => void>();
 
 export function noteAIStatus(s: AIStatus | null | undefined) {
   const name = s?.assistant || "Claude";
-  if (name === assistant) return;
+  const ready = !!s?.configured;
+  if (name === assistant && ready === configured) return;
   assistant = name;
+  configured = ready;
   listeners.forEach((l) => l());
 }
 
 function subscribe(l: () => void) {
   listeners.add(l);
   return () => listeners.delete(l);
+}
+
+/** Whether AI features are set up. */
+export function useAIConfigured(): boolean {
+  return useSyncExternalStore(subscribe, () => configured);
 }
 
 /** The name of the AI in use. */

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CalendarMinus, CalendarPlus, Loader2, MoreHorizontal, Plus, Rss, Trash2 } from "lucide-react";
+import { CalendarMinus, CalendarPlus, Check, Loader2, MoreHorizontal, Pencil, Plus, Rss, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { confirmDialog, promptDialog } from "@/components/app-dialogs";
 import { ErrorBox } from "@/components/error-box";
@@ -10,6 +10,8 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -216,9 +218,52 @@ function SubscribeDialog({ account, open, onOpenChange }: {
   );
 }
 
-/** The … on a calendar: delete it if it's yours, else take it off your list. */
+/** Google Calendar's colors, by the names it gives them. */
+const COLORS: [color: string, name: string][] = [
+  ["#d50000", "Tomato"],
+  ["#e67c73", "Flamingo"],
+  ["#f4511e", "Tangerine"],
+  ["#f6bf26", "Banana"],
+  ["#33b679", "Sage"],
+  ["#0b8043", "Basil"],
+  ["#039be5", "Peacock"],
+  ["#3f51b5", "Blueberry"],
+  ["#7986cb", "Lavender"],
+  ["#8e24aa", "Grape"],
+  ["#616161", "Graphite"],
+  ["#795548", "Cocoa"],
+];
+
+/** The … on a calendar: rename it, color it, and delete it if it's yours or
+ * else take it off your list. */
 export function CalendarMenu({ calendar }: { calendar: Calendar }) {
-  if (calendar.primary) return null;
+  async function rename() {
+    const name = await promptDialog({
+      title: `Rename ${calendar.name}`,
+      description: calendar.owner
+        ? "The new name shows for everyone the calendar is shared with."
+        : "Only you see this name; the calendar keeps its own for everyone else.",
+      label: "Name",
+      defaultValue: calendar.name,
+      confirmLabel: "Rename",
+    });
+    if (!name?.trim() || name.trim() === calendar.name) return;
+    try {
+      const done = await withCalendarAccess(calendar.account, () => CalendarService.RenameCalendar(calendar.id, name));
+      if (done) refreshEvents();
+    } catch (e) {
+      notifyError(e);
+    }
+  }
+
+  async function recolor(color: string) {
+    try {
+      const done = await withCalendarAccess(calendar.account, () => CalendarService.SetCalendarColor(calendar.id, color));
+      if (done) refreshEvents();
+    } catch (e) {
+      notifyError(e);
+    }
+  }
 
   async function remove() {
     const own = calendar.owner;
@@ -261,11 +306,40 @@ export function CalendarMenu({ calendar }: { calendar: Calendar }) {
           <MoreHorizontal className="size-4" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start">
-        <DropdownMenuItem variant={calendar.owner ? "destructive" : "default"} onSelect={() => void remove()}>
-          {calendar.owner ? <Trash2 /> : <CalendarMinus />}
-          {calendar.owner ? "Delete calendar…" : "Remove from your calendars…"}
+      <DropdownMenuContent align="start" className="w-64">
+        <DropdownMenuItem onSelect={() => void rename()}>
+          <Pencil /> Rename…
         </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Color</DropdownMenuLabel>
+        <div role="group" aria-label="Color" className="grid grid-cols-6 gap-1 px-1.5 pb-1.5">
+          {COLORS.map(([color, name]) => {
+            const on = calendar.color?.toLowerCase() === color;
+            return (
+              <DropdownMenuItem
+                key={color}
+                aria-label={name}
+                aria-checked={on}
+                role="menuitemradio"
+                title={name}
+                onSelect={() => void recolor(color)}
+                className="flex size-7 items-center justify-center rounded-full p-0 ring-offset-1 ring-offset-popover focus:ring-2 focus:ring-ring"
+                style={{ background: color }}
+              >
+                {on && <Check className="size-4 text-white" />}
+              </DropdownMenuItem>
+            );
+          })}
+        </div>
+        {!calendar.primary && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant={calendar.owner ? "destructive" : "default"} onSelect={() => void remove()}>
+              {calendar.owner ? <Trash2 /> : <CalendarMinus />}
+              {calendar.owner ? "Delete calendar…" : "Remove from your calendars…"}
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

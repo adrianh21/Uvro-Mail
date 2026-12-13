@@ -39,8 +39,8 @@ with Wails v3.
   Ctrl+2). Connect your Google Calendar to see your calendars by day, work week, week, month or as an agenda, show
   or hide each calendar, create, change and delete events (all day, repeating, with guests, a place and a Google
   Meet call), and answer invitations. Make new calendars and delete your own, subscribe to a calendar someone
-  shared with you, a public one or your country's holidays, and take calendars off your list (the + and … in the
-  sidebar). Drag an event to another time or day, or drag its bottom edge to change
+  shared with you, a public one or your country's holidays, rename and recolor calendars, and take calendars off
+  your list (the + and … in the sidebar). Drag an event to another time or day, or drag its bottom edge to change
   when it ends. For a repeating event you choose this event, this and the following events, or all of them.
   Set each event's reminders; they pop up as Windows notifications even when Calendar isn't open, and clicking
   one opens the event. The weeks around today are kept on this computer, so Calendar opens instantly and still

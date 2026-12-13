@@ -115,6 +115,33 @@ func (c *CalendarService) UnsubscribeCalendar(ctx context.Context, calendarID st
 	return c.s.whose(a, a.calA.UnsubscribeCalendar(ctx, own))
 }
 
+// RenameCalendar names a calendar: for everyone if it's yours, else just
+// for you.
+func (c *CalendarService) RenameCalendar(ctx context.Context, calendarID, name string) (Calendar, error) {
+	a, own, err := c.s.route(calendarID)
+	if err != nil {
+		return Calendar{}, err
+	}
+	cal, err := a.calA.RenameCalendar(ctx, own, name)
+	if err != nil {
+		return Calendar{}, c.s.whose(a, err)
+	}
+	return tagCalendar(a.key, cal), nil
+}
+
+// SetCalendarColor colors a calendar (#rrggbb), for you.
+func (c *CalendarService) SetCalendarColor(ctx context.Context, calendarID, color string) (Calendar, error) {
+	a, own, err := c.s.route(calendarID)
+	if err != nil {
+		return Calendar{}, err
+	}
+	cal, err := a.calA.SetCalendarColor(ctx, own, color)
+	if err != nil {
+		return Calendar{}, c.s.whose(a, err)
+	}
+	return tagCalendar(a.key, cal), nil
+}
+
 // DeleteCalendar deletes a calendar you own, with its events.
 func (c *CalendarService) DeleteCalendar(ctx context.Context, calendarID string) error {
 	a, own, err := c.s.route(calendarID)

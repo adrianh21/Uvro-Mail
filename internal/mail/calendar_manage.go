@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"strings"
 
@@ -130,23 +131,16 @@ func (c *calAccount) DeleteCalendar(ctx context.Context, id string) error {
 // ownedCalendar finds a calendar on your list that can be taken off it
 // (not your main one), and with owner set, deleted (one you own).
 func (c *calAccount) ownedCalendar(ctx context.Context, id string, owner bool) (Calendar, error) {
-	list, err := c.loadCalendars(ctx)
-	if err != nil {
+	have, err := c.listedCalendar(ctx, id)
+	switch {
+	case err != nil:
 		return Calendar{}, err
+	case have.Primary:
+		return Calendar{}, errors.New("your main calendar can't be removed or deleted")
+	case owner && !have.Owner:
+		return Calendar{}, fmt.Errorf("only the owner of %s can delete it; remove it from your calendars instead", have.Name)
 	}
-	for _, have := range list {
-		if have.ID != id {
-			continue
-		}
-		switch {
-		case have.Primary:
-			return Calendar{}, errors.New("your main calendar can't be removed or deleted")
-		case owner && !have.Owner:
-			return Calendar{}, fmt.Errorf("only the owner of %s can delete it; remove it from your calendars instead", have.Name)
-		}
-		return have, nil
-	}
-	return Calendar{}, errors.New("that calendar isn't in your calendars any more")
+	return have, nil
 }
 
 // listedAfterChange reloads your calendars (and their copy on this
@@ -227,4 +221,115 @@ func apiStatus(err error) int {
 		return gerr.Code
 	}
 	return 0
+}
+
+// RenameCalendar names a calendar. One you own is renamed for everyone it's
+// shared with; someone else's gets a name only you see.
+func (c *calAccount) RenameCalendar(ctx context.Context, id, name string) (Calendar, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return Calendar{}, errors.New("enter a name for the calendar")
+	}
+	have, err := c.listedCalendar(ctx, id)
+	if err != nil {
+		return Calendar{}, err
+	}
+	cal, err := c.client()
+	if err != nil {
+		return Calendar{}, err
+	}
+	if have.Owner {
+		if _, err := cal.Calendars.Patch(id, &calendar.Calendar{Summary: name}).Context(ctx).Do(); err != nil {
+			return Calendar{}, manageErr("rename the calendar", err)
+		}
+		// A name of your own would still hide the new one.
+		if have.renamed {
+			unset := &calendar.CalendarListEntry{ForceSendFields: []string{"SummaryOverride"}}
+			if _, err := cal.CalendarList.Patch(id, unset).Context(ctx).Do(); err != nil {
+				return Calendar{}, manageErr("rename the calendar", err)
+			}
+		}
+	} else {
+		entry := &calendar.CalendarListEntry{SummaryOverride: name}
+		if _, err := cal.CalendarList.Patch(id, entry).Context(ctx).Do(); err != nil {
+			return Calendar{}, manageErr("rename the calendar", err)
+		}
+	}
+	return c.listedAfterChange(ctx, id, name)
+}
+
+// SetCalendarColor colors a calendar (#rrggbb) for you; its text is black
+// or white, whichever reads better on it.
+func (c *calAccount) SetCalendarColor(ctx context.Context, id, color string) (Calendar, error) {
+	bg, ok := hexColor(color)
+	if !ok {
+		return Calendar{}, errors.New("pick a color")
+	}
+	have, err := c.listedCalendar(ctx, id)
+	if err != nil {
+		return Calendar{}, err
+	}
+	cal, err := c.client()
+	if err != nil {
+		return Calendar{}, err
+	}
+	entry := &calendar.CalendarListEntry{BackgroundColor: bg, ForegroundColor: textOn(bg)}
+	if _, err := cal.CalendarList.Patch(id, entry).ColorRgbFormat(true).Context(ctx).Do(); err != nil {
+		return Calendar{}, manageErr("change the calendar's color", err)
+	}
+	return c.listedAfterChange(ctx, id, have.Name)
+}
+
+// listedCalendar finds a calendar on your list.
+func (c *calAccount) listedCalendar(ctx context.Context, id string) (Calendar, error) {
+	list, err := c.loadCalendars(ctx)
+	if err != nil {
+		return Calendar{}, err
+	}
+	for _, have := range list {
+		if have.ID == id {
+			return have, nil
+		}
+	}
+	return Calendar{}, errors.New("that calendar isn't in your calendars any more")
+}
+
+// hexColor reads #rrggbb (or #rgb), lowercased.
+func hexColor(s string) (string, bool) {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if len(s) == 4 && s[0] == '#' {
+		s = "#" + strings.Repeat(s[1:2], 2) + strings.Repeat(s[2:3], 2) + strings.Repeat(s[3:4], 2)
+	}
+	if len(s) != 7 || s[0] != '#' {
+		return "", false
+	}
+	for _, r := range s[1:] {
+		if !strings.ContainsRune("0123456789abcdef", r) {
+			return "", false
+		}
+	}
+	return s, true
+}
+
+// textOn is the text color that reads better on bg (#rrggbb): Google's own
+// choice of black or white, by the color's relative luminance.
+func textOn(bg string) string {
+	var rgb [3]float64
+	for i := range rgb {
+		var v uint8
+		fmt.Sscanf(bg[1+2*i:3+2*i], "%02x", &v)
+		x := float64(v) / 255
+		if x <= 0.03928 {
+			x /= 12.92
+		} else {
+			x = math.Pow((x+0.055)/1.055, 2.4)
+		}
+		rgb[i] = x
+	}
+	l := 0.2126*rgb[0] + 0.7152*rgb[1] + 0.0722*rgb[2]
+	// Contrast with white (1.05/(l+0.05)) against black ((l+0.05)/0.05).
+	if 1.05/(l+0.05) >= (l+0.05)/0.05 {
+		return "#ffffff"
+	}
+	return "#000000"
 }
