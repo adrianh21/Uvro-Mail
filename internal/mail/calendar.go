@@ -111,6 +111,8 @@ type Calendar struct {
 	CanWrite bool `json:"canWrite"`
 	// Owner is whether it's yours, so it can be deleted.
 	Owner bool `json:"owner"`
+	// renamed is whether you gave it a name of your own (only you see).
+	renamed bool
 	// Selected is whether Google Calendar shows it.
 	Selected bool   `json:"selected"`
 	TimeZone string `json:"timeZone"`
@@ -356,6 +358,7 @@ func (c *calAccount) loadCalendars(ctx context.Context) ([]Calendar, error) {
 				TextColor: e.ForegroundColor, Primary: e.Primary,
 				CanWrite: e.AccessRole == "owner" || e.AccessRole == "writer", Owner: e.AccessRole == "owner",
 				Selected: e.Selected, TimeZone: e.TimeZone, DefaultReminders: popupMinutes(e.DefaultReminders),
+				renamed: e.SummaryOverride != "",
 			}
 			out = append(out, c)
 			info[c.ID] = calInfo{writable: c.CanWrite, reminders: c.DefaultReminders}

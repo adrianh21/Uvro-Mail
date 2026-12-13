@@ -6,6 +6,7 @@ import { eventKey, titleOf } from "@/components/calendar/event-chip";
 import { type EventDraft, EventEditor } from "@/components/calendar/event-editor";
 import { EventPeek } from "@/components/calendar/event-peek";
 import { AddCalendarMenu, CalendarMenu } from "@/components/calendar/manage-calendars";
+import { AccountMenu } from "@/components/account-menu";
 import { MiniMonth } from "@/components/calendar/mini-month";
 import { MonthView } from "@/components/calendar/month-view";
 import { TimeGrid } from "@/components/calendar/time-grid";
@@ -381,7 +382,8 @@ function CalendarMain({ active }: { active: boolean }) {
 
   return (
     <div className="flex h-full overflow-hidden bg-background text-foreground">
-      <aside className="flex w-64 shrink-0 flex-col gap-4 overflow-y-auto border-r bg-sidebar p-3">
+      <aside className="flex w-64 shrink-0 flex-col border-r bg-sidebar">
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3">
         <Button onClick={newEventNow} disabled={!defaultCalendar}>
           <Plus /> New event
         </Button>
@@ -398,6 +400,10 @@ function CalendarMain({ active }: { active: boolean }) {
           <CalendarList title="My calendars" list={mine} visible={visible} addTo={signedIn[0]?.key} />
         )}
         {others.length > 0 && <CalendarList title="Other calendars" list={others} visible={visible} />}
+        </div>
+        <div className="border-t p-2">
+          <AccountMenu />
+        </div>
       </aside>
 
       <main ref={mainRef} className="flex min-w-0 flex-1 flex-col">

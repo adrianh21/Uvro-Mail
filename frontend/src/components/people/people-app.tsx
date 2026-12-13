@@ -22,6 +22,7 @@ import {
 import { toast } from "sonner";
 import { Browser } from "@wailsio/runtime";
 import { titleOf } from "@/components/calendar/event-chip";
+import { AccountMenu } from "@/components/account-menu";
 import { confirmDialog } from "@/components/app-dialogs";
 import { ErrorBox } from "@/components/error-box";
 import { type ContactDraft, ContactEditor } from "@/components/people/contact-editor";
@@ -264,6 +265,9 @@ function PeopleMain({ active }: { active: boolean }) {
               )}
             </>
           )}
+        </div>
+        <div className="border-t p-2">
+          <AccountMenu />
         </div>
       </aside>
 

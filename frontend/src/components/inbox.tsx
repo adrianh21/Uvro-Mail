@@ -26,7 +26,6 @@ import {
   ListFilter,
   Keyboard,
   Loader2,
-  LogOut,
   Mail,
   MailOpen,
   Mails,
@@ -54,12 +53,8 @@ import {
   Trash2,
   Undo2,
   X,
-  LogIn,
-  TriangleAlert,
-  UserPlus,
 } from "lucide-react";
 import { toast } from "sonner";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -84,9 +79,6 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -102,7 +94,7 @@ import { IconButton, Tip } from "@/components/tip";
 import { SecurityMark } from "@/components/security";
 import { cn } from "@/lib/utils";
 import { noteAIStatus, useAssistant } from "@/lib/ai";
-import { errorMessage, formatFullDate, formatMailDate, initials } from "@/lib/format";
+import { errorMessage, formatFullDate, formatMailDate } from "@/lib/format";
 import { formatSnooze, SnoozeDialog } from "@/components/snooze";
 import {
   dateGroup,
@@ -131,6 +123,7 @@ import {
 } from "@/components/compose-dialog";
 import { CommandPalette, type Command } from "@/components/command-palette";
 import { SettingsDialog } from "@/components/settings-dialog";
+import { AccountMenu } from "@/components/account-menu";
 import { RuleDialog } from "@/components/rules";
 import { NudgeBar } from "@/components/nudges";
 import { TodayAgenda } from "@/components/today-agenda";
@@ -139,13 +132,12 @@ import { LabelPicker } from "@/components/label-picker";
 import { ShortcutsDialog } from "@/components/shortcuts-dialog";
 import { confirmDialog, promptDialog } from "@/components/app-dialogs";
 import { AIReplyDialog, AISettingsDialog, TriageDialog, type TriagePlan } from "@/components/ai";
-import { accountColor, accountLabel, accountOf, accountsOf, accountView, baseView, getAccounts, useAccounts } from "@/lib/accounts";
+import { accountLabel, accountOf, accountsOf, accountView, baseView, getAccounts, useAccounts } from "@/lib/accounts";
 import { accountInError } from "@/lib/reauth";
 import { MailService } from "../../bindings/uvromail/internal/mail";
 import type {
   AIStatus,
   Draft,
-  AccountInfo,
   Label,
   MessageSummary,
   SearchResult,
@@ -245,6 +237,14 @@ export function Inbox({ onSignOut, active = true }: {
   const assistant = useAssistant();
   useEffect(() => noteAIStatus(ai), [ai]);
   const [aiSettingsOpen, setAISettingsOpen] = useState(false);
+  // AI settings opened from Settings have a way back to it, which shows
+  // Settings at its AI section.
+  const [aiFromSettings, setAIFromSettings] = useState(false);
+  const [settingsAt, setSettingsAt] = useState<"ai" | undefined>();
+  function openAISettings(fromSettings = false) {
+    setAIFromSettings(fromSettings);
+    setAISettingsOpen(true);
+  }
   const [aiReplyFor, setAIReplyFor] = useState<string | null>(null);
   const [triageOpen, setTriageOpen] = useState(false);
   const [aiMode, setAIMode] = useState(false); // search box asks Claude instead of keyword search
@@ -1037,7 +1037,7 @@ export function Inbox({ onSignOut, active = true }: {
   /** True when AI is set up; otherwise opens AI settings. */
   function requireAI() {
     if (ai?.configured) return true;
-    setAISettingsOpen(true);
+    openAISettings();
     return false;
   }
 
@@ -1496,6 +1496,14 @@ export function Inbox({ onSignOut, active = true }: {
   // Other parts of the app open the settings, write and open mail through here.
   useEffect(() => {
     appActions.openSettings = () => setSettingsOpen(true);
+    appActions.openAISettings = () => openAISettings();
+    appActions.showInbox = (account) => {
+      setAppModule("mail");
+      switchViewRef.current(accountView(account, "INBOX"));
+    };
+    appActions.addAccount = () => void addAccountRef.current();
+    appActions.signIn = (account) => void signInToRef.current(account);
+    appActions.signOut = (account) => void signOutRef.current(account);
     appActions.writeTo = (to) => {
       setAppModule("mail");
       void startComposeRef.current("new", { ...EMPTY_DRAFT, to: formatAddress(to) });
@@ -1814,8 +1822,16 @@ export function Inbox({ onSignOut, active = true }: {
     }
   }
 
-  /** The first account: the one shown in the menu when there's just one. */
-  const me = accounts[0];
+  // The account menu is in Calendar and People too; it does these here.
+  const switchViewRef = useRef(switchView);
+  switchViewRef.current = switchView;
+  const addAccountRef = useRef(addAccount);
+  addAccountRef.current = addAccount;
+  const signInToRef = useRef(signInTo);
+  signInToRef.current = signInTo;
+  const signOutRef = useRef(signOut);
+  signOutRef.current = signOut;
+
 
   function toggleFilter(token: string) {
     const words = query.trim().split(/\s+/).filter(Boolean);
@@ -1891,7 +1907,7 @@ export function Inbox({ onSignOut, active = true }: {
     add("General", "Search mail", <SearchIcon />, () => void shortcuts["/"](), "/", "find");
     add("General", "Sync now", <RefreshCw />, () => void MailService.SyncNow(), undefined, "refresh");
     add("General", "Settings", <Settings />, () => setSettingsOpen(true), "Ctrl+,", "preferences signature notifications");
-    add("General", "AI settings", <Sparkles />, () => setAISettingsOpen(true));
+    add("General", "AI settings", <Sparkles />, () => openAISettings());
     add("General", "Keyboard shortcuts", <Keyboard />, () => setHelpOpen(true), "?", "help");
     add("General", "New label", <Plus />, () => void createLabel(), undefined, "create");
     add("General", "Collapse or expand the sidebar", <PanelLeft />, panes.toggleSidebar, "Ctrl+B");
@@ -2279,117 +2295,16 @@ export function Inbox({ onSignOut, active = true }: {
           </ContextMenu>
           {!rail && prefs.calendar && prefs.mailAgenda && <TodayAgenda />}
           <div className="w-full border-t pt-2">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <ItemButton
-                  aria-label={
-                    several
-                      ? `Accounts: ${accounts.map((a) => a.email).join(", ")}`
-                      : `Account: ${me?.name ? `${me.name} (${me.email})` : (me?.email ?? "")}`
-                  }
-                  className={cn(
-                    "flex w-full items-center gap-2 rounded-md p-1 hover:bg-sidebar-accent aria-expanded:bg-sidebar-accent",
-                    rail && "justify-center",
-                  )}
-                >
-                  {several ? (
-                    <span className="flex -space-x-1.5">
-                      {accounts.slice(0, 3).map((a) => (
-                        <AccountAvatar key={a.key} account={a} ring />
-                      ))}
-                    </span>
-                  ) : (
-                    me && <AccountAvatar account={me} />
-                  )}
-                  {!rail && (
-                    <>
-                      {several ? (
-                        <span className="min-w-0 flex-1 truncate text-left text-sm font-medium">
-                          {accounts.length} accounts
-                        </span>
-                      ) : (
-                        <Tip label={me?.email ?? ""} side="top">
-                          {me?.name ? (
-                            <span className="min-w-0 flex-1 truncate text-left text-sm font-medium">{me.name}</span>
-                          ) : (
-                            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{me?.email}</span>
-                          )}
-                        </Tip>
-                      )}
-                      {accounts.some((a) => !a.signedIn) && (
-                        <Tip label="An account needs you to sign in again" side="top">
-                          <TriangleAlert className="size-3.5 shrink-0 text-destructive" />
-                        </Tip>
-                      )}
-                      <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
-                    </>
-                  )}
-                </ItemButton>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent side="top" align="start" className="w-64">
-                {several ? (
-                  accounts.map((a) => (
-                    <DropdownMenuSub key={a.key}>
-                      <DropdownMenuSubTrigger className="gap-2">
-                        <AccountAvatar account={a} />
-                        <span className="min-w-0 flex-1">
-                          {a.name && <span className="block truncate text-sm">{a.name}</span>}
-                          <span className="block truncate text-xs text-muted-foreground">{a.email}</span>
-                        </span>
-                        {!a.signedIn && <TriangleAlert className="text-destructive" />}
-                      </DropdownMenuSubTrigger>
-                      <DropdownMenuSubContent className="w-52">
-                        {a.signedIn ? (
-                          <DropdownMenuItem onSelect={() => switchView(accountView(a.key, "INBOX"))}>
-                            <InboxIcon /> Show its inbox
-                          </DropdownMenuItem>
-                        ) : (
-                          <DropdownMenuItem onSelect={() => void signInTo(a.key)}>
-                            <LogIn /> Sign in again…
-                          </DropdownMenuItem>
-                        )}
-                        <DropdownMenuItem onSelect={() => void signOut(a.key)}>
-                          <LogOut /> Sign out…
-                        </DropdownMenuItem>
-                      </DropdownMenuSubContent>
-                    </DropdownMenuSub>
-                  ))
-                ) : (
-                  <DropdownMenuLabel className="font-normal">
-                    {me?.name && <span className="block truncate text-sm font-medium">{me.name}</span>}
-                    <span className="block truncate text-xs text-muted-foreground">{me?.email}</span>
-                  </DropdownMenuLabel>
-                )}
-                <DropdownMenuItem onSelect={() => void addAccount()}>
-                  <UserPlus /> Add another account…
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
-                  <Settings /> Settings
-                  <DropdownMenuShortcut>Ctrl+,</DropdownMenuShortcut>
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setPaletteOpen(true)}>
-                  <CommandIcon /> Command palette
-                  <DropdownMenuShortcut>Ctrl+K</DropdownMenuShortcut>
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setAISettingsOpen(true)}>
-                  <Sparkles className={cn(ai?.configured && "text-primary")} />
-                  {ai?.configured ? "AI settings" : "Set up AI features"}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setHelpOpen(true)}>
-                  <Keyboard /> Keyboard shortcuts
-                  <DropdownMenuShortcut>?</DropdownMenuShortcut>
-                </DropdownMenuItem>
-                {!several && me && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem onSelect={() => void signOut(me.key)}>
-                      <LogOut /> Sign out…
-                    </DropdownMenuItem>
-                  </>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <AccountMenu rail={rail}>
+              <DropdownMenuItem onSelect={() => setPaletteOpen(true)}>
+                <CommandIcon /> Command palette
+                <DropdownMenuShortcut>Ctrl+K</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setHelpOpen(true)}>
+                <Keyboard /> Keyboard shortcuts
+                <DropdownMenuShortcut>?</DropdownMenuShortcut>
+              </DropdownMenuItem>
+            </AccountMenu>
           </div>
         </div>
       </aside>
@@ -2689,7 +2604,7 @@ export function Inbox({ onSignOut, active = true }: {
         anchor={compose.anchor}
         onClose={() => setCompose((c) => ({ ...c, draft: null }))}
         aiReady={!!ai?.configured}
-        onNeedAI={() => setAISettingsOpen(true)}
+        onNeedAI={() => openAISettings()}
       />
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} commands={paletteOpen ? commands() : NO_COMMANDS} />
       <SnoozeDialog
@@ -2710,11 +2625,15 @@ export function Inbox({ onSignOut, active = true }: {
       />
       <SettingsDialog
         open={settingsOpen}
-        onOpenChange={setSettingsOpen}
+        onOpenChange={(open) => {
+          setSettingsOpen(open);
+          if (!open) setSettingsAt(undefined);
+        }}
         aiConfigured={!!ai?.configured}
+        startAt={settingsAt}
         onAISettings={() => {
           setSettingsOpen(false);
-          setAISettingsOpen(true);
+          openAISettings(true);
         }}
       />
       <ShortcutsDialog open={helpOpen} onOpenChange={setHelpOpen} />
@@ -2732,7 +2651,21 @@ export function Inbox({ onSignOut, active = true }: {
         }}
         onClose={() => setLabelPicker(null)}
       />
-      <AISettingsDialog open={aiSettingsOpen} onOpenChange={setAISettingsOpen} status={ai} onStatus={setAI} />
+      <AISettingsDialog
+        open={aiSettingsOpen}
+        onOpenChange={setAISettingsOpen}
+        status={ai}
+        onStatus={setAI}
+        onBack={
+          aiFromSettings
+            ? () => {
+                setAISettingsOpen(false);
+                setSettingsAt("ai");
+                setSettingsOpen(true);
+              }
+            : undefined
+        }
+      />
       <AIReplyDialog
         messageId={aiReplyFor}
         onClose={() => setAIReplyFor(null)}
@@ -2929,17 +2862,6 @@ function useSidebarSlide(collapsed: boolean) {
   }, [collapsed]);
   // Sliding from the first render after a toggle, before the effect runs.
   return { rail, sliding: sliding || rail !== collapsed, fading };
-}
-
-/** An account's initials, ringed in its color. */
-function AccountAvatar({ account, ring }: { account: AccountInfo; ring?: boolean }) {
-  return (
-    <Avatar size="sm" className={cn(ring && "ring-2 ring-sidebar")}>
-      <AvatarFallback style={{ boxShadow: `inset 0 0 0 1.5px ${accountColor(account.key)}` }}>
-        {account.name ? initials(account.name) : initials(account.email)[0]}
-      </AvatarFallback>
-    </Avatar>
-  );
 }
 
 function NavItem({ name, icon, active, collapsed, count = 0, quiet, trailing, onClick, menu, onDropRows }: {

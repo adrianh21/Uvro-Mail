@@ -402,7 +402,8 @@ func (f *fakeCalendar) manage(w http.ResponseWriter, r *http.Request, parts []st
 	create := r.URL.Path == "/calendars" && r.Method == http.MethodPost
 	subscribe := r.URL.Path == "/users/me/calendarList" && r.Method == http.MethodPost
 	deleteCal := len(parts) == 2 && parts[0] == "calendars" && r.Method == http.MethodDelete
-	if !listEntry && !create && !subscribe && !deleteCal {
+	patchCal := len(parts) == 2 && parts[0] == "calendars" && r.Method == http.MethodPatch
+	if !listEntry && !create && !subscribe && !deleteCal && !patchCal {
 		return false
 	}
 	if f.noManage {
@@ -471,10 +472,33 @@ func (f *fakeCalendar) manage(w http.ResponseWriter, r *http.Request, parts []st
 		var body map[string]any
 		raw := readJSON(r, &body)
 		f.bodies = append(f.bodies, body)
+		f.queries = append(f.queries, r.URL.RawQuery)
 		var p calendar.CalendarListEntry
 		json.Unmarshal(raw, &p)
-		f.list[i].Hidden = p.Hidden
+		if _, ok := body["hidden"]; ok {
+			f.list[i].Hidden = p.Hidden
+		}
+		if _, ok := body["summaryOverride"]; ok {
+			f.list[i].SummaryOverride = p.SummaryOverride
+		}
+		if p.BackgroundColor != "" {
+			f.list[i].BackgroundColor, f.list[i].ForegroundColor = p.BackgroundColor, p.ForegroundColor
+		}
 		json.NewEncoder(w).Encode(f.list[i])
+	case patchCal:
+		i := find(parts[1])
+		if i < 0 || f.list[i].AccessRole != "owner" {
+			w.WriteHeader(http.StatusForbidden)
+			json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": 403, "message": "Forbidden"}})
+			return true
+		}
+		var body map[string]any
+		raw := readJSON(r, &body)
+		f.bodies = append(f.bodies, body)
+		var c calendar.Calendar
+		json.Unmarshal(raw, &c)
+		f.list[i].Summary = c.Summary
+		json.NewEncoder(w).Encode(calendar.Calendar{Id: parts[1], Summary: c.Summary})
 	case deleteCal:
 		i := find(parts[1])
 		if i < 0 {

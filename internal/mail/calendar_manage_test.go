@@ -170,3 +170,64 @@ func TestCalendarIDFrom(t *testing.T) {
 		}
 	}
 }
+
+func TestRenameCalendar(t *testing.T) {
+	f := newFakeCalendar()
+	seedCalendars(f)
+	f.list = append(f.list, &calendar.CalendarListEntry{Id: "trips", Summary: "Trips", SummaryOverride: "My trips", AccessRole: "owner"})
+	c := newCalendarService(t, f)
+	ctx := context.Background()
+
+	// Yours: renamed for everyone, and your own name for it cleared so the
+	// new one shows.
+	got, err := c.RenameCalendar(ctx, "trips", " Travel ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Name != "Travel" || f.list[3].Summary != "Travel" || f.list[3].SummaryOverride != "" {
+		t.Fatalf("renamed = %+v, entry %+v", got, f.list[3])
+	}
+	// Someone else's: a name only you see; theirs stays.
+	got, err = c.RenameCalendar(ctx, "holidays", "Days off")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Name != "Days off" || f.list[0].Summary != "Holidays" || f.list[0].SummaryOverride != "Days off" {
+		t.Fatalf("renamed = %+v, entry %+v", got, f.list[0])
+	}
+	if _, err := c.RenameCalendar(ctx, "holidays", "  "); err == nil {
+		t.Error("renamed to nothing")
+	}
+	if _, err := c.RenameCalendar(ctx, "gone", "X"); err == nil {
+		t.Error("renamed a calendar that isn't listed")
+	}
+}
+
+func TestSetCalendarColor(t *testing.T) {
+	f := newFakeCalendar()
+	seedCalendars(f)
+	c := newCalendarService(t, f)
+	ctx := context.Background()
+
+	got, err := c.SetCalendarColor(ctx, "team", "#F6BF26")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Color != "#f6bf26" || got.TextColor != "#000000" {
+		t.Fatalf("yellow: %+v", got)
+	}
+	if q := f.queries[len(f.queries)-1]; !strings.Contains(q, "colorRgbFormat=true") {
+		t.Errorf("query = %q", q)
+	}
+	if got, _ = c.SetCalendarColor(ctx, "team", "#3f51b5"); got.TextColor != "#ffffff" {
+		t.Errorf("blue: %+v", got)
+	}
+	for _, bad := range []string{"", "blue", "#12345", "#gggggg"} {
+		if _, err := c.SetCalendarColor(ctx, "team", bad); err == nil {
+			t.Errorf("%q was taken as a color", bad)
+		}
+	}
+	if s, ok := hexColor("#abc"); !ok || s != "#aabbcc" {
+		t.Errorf("#abc = %q", s)
+	}
+}

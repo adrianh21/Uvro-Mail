@@ -86,6 +86,12 @@ export function usePersonRequest() {
  */
 export const appActions = {
   openSettings: () => {},
+  openAISettings: () => {},
+  /** Shows an account's inbox, in Mail. */
+  showInbox: (_account: string) => {},
+  addAccount: () => {},
+  signIn: (_account: string) => {},
+  signOut: (_account: string) => {},
   /** Starts a new message to someone, in Mail. */
   writeTo: (_to: { name: string; email: string }) => {},
   /** Opens a message in Mail. */
