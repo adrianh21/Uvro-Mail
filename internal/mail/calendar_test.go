@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -26,6 +27,11 @@ type fakeCalendar struct {
 	nextID    int
 	disabled  bool
 	listedIDs []string
+	// Managing calendars: calendars that exist but aren't on the list, and
+	// a sign-in without the full calendar scope.
+	known    map[string]*calendar.CalendarListEntry
+	noManage bool
+	made     []map[string]any // calendars created, as sent
 }
 
 func newFakeCalendar() *fakeCalendar {
@@ -49,6 +55,9 @@ func (f *fakeCalendar) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if f.manage(w, r, parts) {
+		return
+	}
 	switch {
 	case r.URL.Path == "/users/me/calendarList":
 		items := f.list
@@ -384,4 +393,100 @@ func TestCalendarAPIOff(t *testing.T) {
 	if err := c.Enable(context.Background()); !errors.Is(err, ErrCalendarAPIOff) || c.m.calendarOn.Load() {
 		t.Fatalf("enable: %v", err)
 	}
+}
+
+// manage serves the calls that change the list of calendars; it reports
+// whether it answered.
+func (f *fakeCalendar) manage(w http.ResponseWriter, r *http.Request, parts []string) bool {
+	listEntry := len(parts) == 4 && parts[2] == "calendarList"
+	create := r.URL.Path == "/calendars" && r.Method == http.MethodPost
+	subscribe := r.URL.Path == "/users/me/calendarList" && r.Method == http.MethodPost
+	deleteCal := len(parts) == 2 && parts[0] == "calendars" && r.Method == http.MethodDelete
+	if !listEntry && !create && !subscribe && !deleteCal {
+		return false
+	}
+	if f.noManage {
+		w.WriteHeader(http.StatusForbidden)
+		json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": 403,
+			"message": "Request had insufficient authentication scopes.",
+			"errors":  []any{map[string]any{"reason": "insufficientPermissions", "message": "Insufficient Permission"}}}})
+		return true
+	}
+	notFound := func() {
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": 404, "message": "Not Found"}})
+	}
+	find := func(id string) int {
+		for i, e := range f.list {
+			if e.Id == id {
+				return i
+			}
+		}
+		return -1
+	}
+	switch {
+	case create:
+		var body map[string]any
+		raw := readJSON(r, &body)
+		f.made = append(f.made, body)
+		var c calendar.Calendar
+		json.Unmarshal(raw, &c)
+		f.nextID++
+		c.Id = fmt.Sprintf("made%d@group.calendar.google.com", f.nextID)
+		f.list = append(f.list, &calendar.CalendarListEntry{Id: c.Id, Summary: c.Summary, AccessRole: "owner", TimeZone: c.TimeZone, BackgroundColor: "#9e69af"})
+		json.NewEncoder(w).Encode(c)
+	case subscribe:
+		var body map[string]any
+		raw := readJSON(r, &body)
+		var e calendar.CalendarListEntry
+		json.Unmarshal(raw, &e)
+		if i := find(e.Id); i >= 0 {
+			// Already on the list (here: hidden in Google Calendar).
+			json.NewEncoder(w).Encode(f.list[i])
+			return true
+		}
+		known := f.known[e.Id]
+		if known == nil {
+			notFound()
+			return true
+		}
+		entry := *known
+		entry.Selected = e.Selected
+		f.list = append(f.list, &entry)
+		json.NewEncoder(w).Encode(entry)
+	case listEntry && r.Method == http.MethodDelete:
+		i := find(parts[3])
+		if i < 0 {
+			notFound()
+			return true
+		}
+		f.list = append(f.list[:i], f.list[i+1:]...)
+		w.WriteHeader(http.StatusNoContent)
+	case listEntry && r.Method == http.MethodPatch:
+		i := find(parts[3])
+		if i < 0 {
+			notFound()
+			return true
+		}
+		var body map[string]any
+		raw := readJSON(r, &body)
+		f.bodies = append(f.bodies, body)
+		var p calendar.CalendarListEntry
+		json.Unmarshal(raw, &p)
+		f.list[i].Hidden = p.Hidden
+		json.NewEncoder(w).Encode(f.list[i])
+	case deleteCal:
+		i := find(parts[1])
+		if i < 0 {
+			notFound()
+			return true
+		}
+		f.deleted = append(f.deleted, parts[1])
+		f.list = append(f.list[:i], f.list[i+1:]...)
+		delete(f.events, parts[1])
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		return false
+	}
+	return true
 }

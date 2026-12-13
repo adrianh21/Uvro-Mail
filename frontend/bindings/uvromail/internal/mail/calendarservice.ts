@@ -29,6 +29,20 @@ export function Calendars(): $CancellablePromise<$models.Calendar[] | null> {
 }
 
 /**
+ * CreateCalendar makes a new calendar in an account ("" for the first).
+ */
+export function CreateCalendar(account: string, name: string): $CancellablePromise<$models.Calendar> {
+    return $Call.ByID(1429209657, account, name);
+}
+
+/**
+ * DeleteCalendar deletes a calendar you own, with its events.
+ */
+export function DeleteCalendar(calendarID: string): $CancellablePromise<void> {
+    return $Call.ByID(4247724558, calendarID);
+}
+
+/**
  * DeleteEvent deletes an event.
  */
 export function DeleteEvent(calendarID: string, eventID: string, scope: string, notify: boolean): $CancellablePromise<void> {
@@ -112,4 +126,19 @@ export function SetVisibility(shown: { [_ in string]?: boolean } | null): $Cance
  */
 export function Settings(): $CancellablePromise<$models.CalendarSettings> {
     return $Call.ByID(724296374);
+}
+
+/**
+ * SubscribeCalendar adds someone else's or a public calendar to an
+ * account's list, by its address, calendar ID or calendar.google.com link.
+ */
+export function SubscribeCalendar(account: string, address: string): $CancellablePromise<$models.Calendar> {
+    return $Call.ByID(1744386143, account, address);
+}
+
+/**
+ * UnsubscribeCalendar takes a calendar off its account's list.
+ */
+export function UnsubscribeCalendar(calendarID: string): $CancellablePromise<void> {
+    return $Call.ByID(1905769714, calendarID);
 }

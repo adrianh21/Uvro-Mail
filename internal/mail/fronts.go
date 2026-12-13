@@ -79,6 +79,51 @@ func (c *CalendarService) event(calendarID, eventID string) (*account, string, s
 	return a, cal, own, nil
 }
 
+// CreateCalendar makes a new calendar in an account ("" for the first).
+func (c *CalendarService) CreateCalendar(ctx context.Context, account, name string) (Calendar, error) {
+	a, err := c.s.sender(account)
+	if err != nil {
+		return Calendar{}, err
+	}
+	cal, err := a.calA.CreateCalendar(ctx, name)
+	if err != nil {
+		return Calendar{}, c.s.whose(a, err)
+	}
+	return tagCalendar(a.key, cal), nil
+}
+
+// SubscribeCalendar adds someone else's or a public calendar to an
+// account's list, by its address, calendar ID or calendar.google.com link.
+func (c *CalendarService) SubscribeCalendar(ctx context.Context, account, address string) (Calendar, error) {
+	a, err := c.s.sender(account)
+	if err != nil {
+		return Calendar{}, err
+	}
+	cal, err := a.calA.SubscribeCalendar(ctx, address)
+	if err != nil {
+		return Calendar{}, c.s.whose(a, err)
+	}
+	return tagCalendar(a.key, cal), nil
+}
+
+// UnsubscribeCalendar takes a calendar off its account's list.
+func (c *CalendarService) UnsubscribeCalendar(ctx context.Context, calendarID string) error {
+	a, own, err := c.s.route(calendarID)
+	if err != nil {
+		return err
+	}
+	return c.s.whose(a, a.calA.UnsubscribeCalendar(ctx, own))
+}
+
+// DeleteCalendar deletes a calendar you own, with its events.
+func (c *CalendarService) DeleteCalendar(ctx context.Context, calendarID string) error {
+	a, own, err := c.s.route(calendarID)
+	if err != nil {
+		return err
+	}
+	return c.s.whose(a, a.calA.DeleteCalendar(ctx, own))
+}
+
 // SetCalendar turns the calendar on or off.
 func (c *CalendarService) SetCalendar(on bool) {
 	c.s.setPref(func(p *prefs) { p.calendarOn = on })

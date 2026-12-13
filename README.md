@@ -38,7 +38,9 @@ with Wails v3.
 - **Calendar (optional):** Mail and Calendar side by side in one app, switched from the bar on the left (Ctrl+1,
   Ctrl+2). Connect your Google Calendar to see your calendars by day, work week, week, month or as an agenda, show
   or hide each calendar, create, change and delete events (all day, repeating, with guests, a place and a Google
-  Meet call), and answer invitations. Drag an event to another time or day, or drag its bottom edge to change
+  Meet call), and answer invitations. Make new calendars and delete your own, subscribe to a calendar someone
+  shared with you, a public one or your country's holidays, and take calendars off your list (the + and … in the
+  sidebar). Drag an event to another time or day, or drag its bottom edge to change
   when it ends. For a repeating event you choose this event, this and the following events, or all of them.
   Set each event's reminders; they pop up as Windows notifications even when Calendar isn't open, and clicking
   one opens the event. The weeks around today are kept on this computer, so Calendar opens instantly and still
@@ -110,10 +112,11 @@ asks for `https://www.googleapis.com/auth/contacts.readonly` and
 consent screen lists scopes).
 
 Calendar is optional too. To use it, enable the **Google Calendar API** in the same project; connecting it asks
-for `https://www.googleapis.com/auth/calendar.events` (see and change events),
-`https://www.googleapis.com/auth/calendar.calendarlist.readonly` (the list of your calendars) and
-`https://www.googleapis.com/auth/calendar.settings.readonly` (your time zone, first day of the week and time
-format). The app can't delete or share calendars. Add them under **Data access** if your consent screen lists scopes.
+for `https://www.googleapis.com/auth/calendar` (see, change and delete your calendars and their events), so you
+can make new calendars, delete your own, subscribe to calendars shared with you, public ones and holidays, and take
+them off your list. The app doesn't share calendars or change who can see them. Add it under **Data access** if your
+consent screen lists scopes. Sign-ins from older versions only had permission for events; the first time you add or
+remove a calendar the app asks you to sign in again (your mail cache is kept).
 
 People is optional as well. It uses the **People API** (the same one as contact photos); connecting it asks for
 `https://www.googleapis.com/auth/contacts` (see and change your contacts) and
