@@ -1,20 +1,18 @@
 import { useSyncExternalStore } from "react";
 import { CALENDAR_VIEWS, type CalendarView } from "@/lib/calendar";
 import type { ReadingPane } from "@/lib/panes";
+import { applyAppearance, loadAppearance, type Appearance } from "@/lib/appearance";
 
 export type EmailColors = "original" | "theme" | "dark";
 export type ListSort = "newest" | "oldest" | "sender";
 export const LIST_SORTS: ListSort[] = ["newest", "oldest", "sender"];
 
-/** The app's highlight color (selection, unread, buttons). */
-export type Accent = "violet" | "blue" | "teal" | "green" | "orange" | "rose";
-export const ACCENTS: Accent[] = ["violet", "blue", "teal", "green", "orange", "rose"];
 const READING_PANES: ReadingPane[] = ["right", "below", "off"];
 
 /** A saved reply: rich text to insert while writing. */
 export type Template = { id: string; name: string; html: string };
 
-export type Prefs = {
+export type Prefs = Appearance & {
   density: "comfortable" | "compact";
   conversations: boolean; // one row per conversation
   sort: ListSort; // order of the message list
@@ -34,7 +32,6 @@ export type Prefs = {
   /** Suggest following up on sent mail that got no answer. */
   nudges: boolean;
   readingPane: ReadingPane;
-  accent: Accent;
   /** Photos from your Google contacts instead of initials. */
   contactPhotos: boolean;
   /** Google Calendar is connected. */
@@ -71,7 +68,7 @@ const DEFAULTS: Prefs = {
   templates: [],
   nudges: true,
   readingPane: "right",
-  accent: "violet",
+  ...loadAppearance({}),
   contactPhotos: false,
   calendar: false,
   calendarView: "week",
@@ -83,7 +80,7 @@ const DEFAULTS: Prefs = {
 };
 
 function load(): Prefs {
-  let raw: Partial<Prefs> = {};
+  let raw: Partial<Prefs> & { accent?: unknown } = {};
   try {
     raw = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") ?? {};
   } catch {
@@ -107,7 +104,7 @@ function load(): Prefs {
     templates: templates(raw.templates),
     nudges: bool(raw.nudges, DEFAULTS.nudges),
     readingPane: READING_PANES.includes(raw.readingPane as ReadingPane) ? raw.readingPane! : DEFAULTS.readingPane,
-    accent: ACCENTS.includes(raw.accent as Accent) ? raw.accent! : DEFAULTS.accent,
+    ...loadAppearance(raw),
     contactPhotos: bool(raw.contactPhotos, DEFAULTS.contactPhotos),
     calendar: bool(raw.calendar, DEFAULTS.calendar),
     calendarView: CALENDAR_VIEWS.includes(raw.calendarView as CalendarView) ? raw.calendarView! : DEFAULTS.calendarView,
@@ -117,12 +114,6 @@ function load(): Prefs {
     mailAgendaFolded: bool(raw.mailAgendaFolded, DEFAULTS.mailAgendaFolded),
     people: bool(raw.people, DEFAULTS.people),
   };
-}
-
-/** The accent is a data attribute on the page; index.css has the colors. */
-function applyAccent(a: Accent) {
-  if (a === "violet") delete document.documentElement.dataset.accent;
-  else document.documentElement.dataset.accent = a;
 }
 
 function visibility(v: unknown): Record<string, boolean> {
@@ -155,14 +146,14 @@ function emailColors(raw: Partial<Prefs> & { darkEmails?: unknown }): EmailColor
 }
 
 let prefs = load();
-applyAccent(prefs.accent);
+applyAppearance(prefs);
 const listeners = new Set<() => void>();
 
 export const getPrefs = () => prefs;
 
 export function setPrefs(change: Partial<Prefs>) {
   prefs = { ...prefs, ...change };
-  if (change.accent) applyAccent(prefs.accent);
+  if ("dayTheme" in change || "nightTheme" in change || "accentOverride" in change) applyAppearance(prefs);
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
   } catch {

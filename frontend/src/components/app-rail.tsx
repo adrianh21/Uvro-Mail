@@ -13,7 +13,7 @@ const MODULES: { id: AppModule; label: string; keys: string; icon: typeof Mail }
 export function AppRail() {
   const current = useAppModule();
   return (
-    <nav aria-label="Apps" className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-sidebar-border bg-sidebar-accent/40 py-2">
+    <nav aria-label="Apps" className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-sidebar-border bg-rail py-2">
       {MODULES.map(({ id, label, keys, icon: Icon }) => {
         const on = current === id;
         return (

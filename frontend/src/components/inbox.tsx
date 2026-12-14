@@ -99,6 +99,7 @@ import { IconButton, Tip } from "@/components/tip";
 import { SecurityMark } from "@/components/security";
 import { cn } from "@/lib/utils";
 import { noteAIStatus, useAssistant } from "@/lib/ai";
+import { APPEARANCE_MODES } from "@/lib/appearance";
 import { errorMessage, formatFullDate, formatMailDate } from "@/lib/format";
 import { formatSnooze, SnoozeDialog } from "@/components/snooze";
 import {
@@ -1961,8 +1962,8 @@ export function Inbox({ onSignOut, active = true }: {
     if (several)
       for (const a of accounts)
         add("Go to", `Go to the inbox of ${a.email}`, <InboxIcon />, () => switchView(accountView(a.key, "INBOX")), undefined, "account");
-    for (const t of ["light", "dark", "system"])
-      add("Theme", `Use ${t} theme`, <Settings />, () => setTheme(t), undefined, "appearance mode");
+    for (const [mode, label] of APPEARANCE_MODES)
+      add("Theme", label, <Settings />, () => setTheme(mode), undefined, `${mode} theme appearance mode`);
     const other = prefs.density === "compact" ? "comfortable" : "compact";
     add("Theme", `Use ${other} message list`, <Mails />, () => setPrefs({ density: other }), undefined, "density");
     return out;
@@ -2373,7 +2374,7 @@ export function Inbox({ onSignOut, active = true }: {
           aria-label="Messages"
           inert={readerOnly}
           className={cn(
-            "flex min-h-0 min-w-0 flex-col",
+            "flex min-h-0 min-w-0 flex-col bg-message-list",
             panes.single ? "flex-1" : panes.below ? "shrink-0 border-b" : "shrink-0 border-r",
           )}
           style={panes.single ? undefined : panes.below ? { height: panes.listHeight } : { width: panes.listWidth }}

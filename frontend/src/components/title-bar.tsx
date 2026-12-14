@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/tip";
 import { Logo } from "@/components/logo";
+import { APPEARANCE_MODES } from "@/lib/appearance";
 import { cn } from "@/lib/utils";
 
 // Pixels the pointer must travel with the button held before a press on the
@@ -20,11 +21,7 @@ import { cn } from "@/lib/utils";
 // reach us instead of being swallowed by Windows' move loop.
 const DRAG_THRESHOLD = 4;
 
-const THEMES = [
-  { value: "light", label: "Light", icon: Sun },
-  { value: "dark", label: "Dark", icon: Moon },
-  { value: "system", label: "System", icon: Monitor },
-] as const;
+const MODE_ICONS = { light: Sun, dark: Moon, system: Monitor };
 
 /**
  * The app's own title bar (the window is frameless). Drag it to move the
@@ -113,7 +110,7 @@ export function TitleBar() {
 
   return (
     <header
-      className="flex h-9 shrink-0 select-none items-center border-b bg-sidebar text-sidebar-foreground"
+      className="flex h-9 shrink-0 select-none items-center border-b bg-rail text-sidebar-foreground"
       onMouseDown={onMouseDown}
     >
       <div className="flex items-center gap-2 pl-3">
@@ -163,28 +160,27 @@ function WindowButton({ label, danger, onClick, children }: {
 
 function ThemeMenu() {
   const { theme = "system", setTheme } = useTheme();
-  const current = THEMES.find((t) => t.value === theme) ?? THEMES[2];
-  const Icon = current.icon;
+  const [mode, label] = APPEARANCE_MODES.find(([id]) => id === theme) ?? APPEARANCE_MODES[0];
+  const Icon = MODE_ICONS[mode];
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <IconButton
-          label={`Theme: ${current.label}`}
+          label={`Theme mode: ${label}`}
           side="bottom"
           className="mr-1 text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground dark:hover:bg-sidebar-accent"
         >
           <Icon />
         </IconButton>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-40">
-        <DropdownMenuLabel>Theme</DropdownMenuLabel>
+      <DropdownMenuContent align="end" className="w-44">
+        <DropdownMenuLabel>Theme mode</DropdownMenuLabel>
         <DropdownMenuSeparator />
-        <DropdownMenuRadioGroup value={theme} onValueChange={setTheme}>
-          {THEMES.map(({ value, label, icon: ItemIcon }) => (
-            <DropdownMenuRadioItem key={value} value={value}>
-              <ItemIcon /> {label}
-            </DropdownMenuRadioItem>
-          ))}
+        <DropdownMenuRadioGroup value={mode} onValueChange={setTheme}>
+          {APPEARANCE_MODES.map(([value, name]) => {
+            const ItemIcon = MODE_ICONS[value];
+            return <DropdownMenuRadioItem key={value} value={value}><ItemIcon /> {name}</DropdownMenuRadioItem>;
+          })}
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>

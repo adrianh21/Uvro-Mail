@@ -10,7 +10,8 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { notifyError } from "@/lib/notify";
-import { ACCENTS, type Accent, type EmailColors, getPrefs, setPrefs, UNDO_CHOICES, usePrefs } from "@/lib/prefs";
+import { ACCENT_OVERRIDES, APPEARANCE_MODES, DAY_THEMES, NIGHT_THEMES, type Accent } from "@/lib/appearance";
+import { type EmailColors, getPrefs, setPrefs, UNDO_CHOICES, usePrefs } from "@/lib/prefs";
 import type { ReadingPane } from "@/lib/panes";
 import { cn } from "@/lib/utils";
 import { useAssistant } from "@/lib/ai";
@@ -63,6 +64,7 @@ export function SettingsDialog({ open, onOpenChange, aiConfigured, onAISettings,
     [],
   );
   const { theme = "system", setTheme } = useTheme();
+  const preview = { accentOverride: prefs.accentOverride, density: prefs.density, readingPane: prefs.readingPane };
   const [active, setActive] = useState<SettingsSection>(startAt ?? "appearance");
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -95,12 +97,33 @@ export function SettingsDialog({ open, onOpenChange, aiConfigured, onAISettings,
             <div hidden={active !== "appearance"}>
               <Section title="Appearance">
                 <Choice
-                  label="Theme"
+                  label="Mode"
                   value={theme}
                   onChange={setTheme}
-                  options={[["light", "Light"], ["dark", "Dark"], ["system", "System"]]}
+                  options={APPEARANCE_MODES}
                 />
-                <AccentPicker value={prefs.accent} onChange={(accent) => setPrefs({ accent })} />
+                <Choice
+                  label="Accent override"
+                  value={prefs.accentOverride ?? "preset"}
+                  onChange={(value) => setPrefs({ accentOverride: value === "preset" ? null : value as Accent })}
+                  options={[["preset", "Use theme accent"], ...ACCENT_OVERRIDES]}
+                />
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <ThemeChoice
+                    tone="day"
+                    value={prefs.dayTheme}
+                    onChange={(dayTheme) => setPrefs({ dayTheme })}
+                    options={DAY_THEMES}
+                    {...preview}
+                  />
+                  <ThemeChoice
+                    tone="night"
+                    value={prefs.nightTheme}
+                    onChange={(nightTheme) => setPrefs({ nightTheme })}
+                    options={NIGHT_THEMES}
+                    {...preview}
+                  />
+                </div>
                 <Choice
                   label="Reading pane"
                   value={prefs.readingPane}
@@ -113,7 +136,6 @@ export function SettingsDialog({ open, onOpenChange, aiConfigured, onAISettings,
                   onChange={(v) => setPrefs({ density: v as typeof prefs.density })}
                   options={[["comfortable", "Comfortable"], ["compact", "Compact"]]}
                 />
-                <AppearancePreview density={prefs.density} readingPane={prefs.readingPane} />
                 <ContactPhotosField />
                 <CheckboxField
                   label="Group messages into conversations"
@@ -410,16 +432,75 @@ const PREVIEW_MESSAGES = [
   ["Sam Rivera", "January planning", "I’ve shared the new agenda."],
 ] as const;
 
-function AppearancePreview({ density, readingPane }: { density: "compact" | "comfortable"; readingPane: ReadingPane }) {
+type PreviewSettings = {
+  tone: "day" | "night";
+  accentOverride: Accent | null;
+  density: "compact" | "comfortable";
+  readingPane: ReadingPane;
+};
+
+function ThemeChoice<T extends string>({ tone, value, options, onChange, ...preview }: PreviewSettings & {
+  value: T;
+  options: readonly (readonly [T, string])[];
+  onChange: (value: T) => void;
+}) {
+  const id = useId();
+  const [focused, setFocused] = useState<T | null>(null);
   return (
-    <figure className="space-y-1.5">
-      <figcaption className="text-xs font-medium text-muted-foreground">Inbox preview</figcaption>
-      <div aria-hidden className="flex overflow-hidden rounded-lg border bg-background text-[11px] leading-4">
-        <div className="border-r border-sidebar-border bg-sidebar p-2">
+    <div className="min-w-0 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <Label htmlFor={id} className="font-normal">{tone === "day" ? "Day theme" : "Night theme"}</Label>
+        <Select
+          value={value}
+          onOpenChange={(open) => { if (!open) setFocused(null); }}
+          onValueChange={(id) => {
+            const preset = options.find(([key]) => key === id);
+            if (preset) onChange(preset[0]);
+          }}
+        >
+          <SelectTrigger id={id}><SelectValue /></SelectTrigger>
+          <SelectContent side="top">
+            {options.map(([preset, label]) => (
+              <SelectItem key={preset} value={preset} onFocus={() => setFocused(preset)}>
+                <span className="flex items-center gap-2">
+                  <span
+                    aria-hidden
+                    data-tone={tone}
+                    data-preset={preset}
+                    data-accent={preview.accentOverride ?? undefined}
+                    className="theme-preview flex h-4 w-8 shrink-0 overflow-hidden rounded border border-border bg-background"
+                  >
+                    <span className="w-2 bg-rail" />
+                    <span className="w-2 bg-message-list" />
+                    <span className="m-auto size-1.5 rounded-full bg-primary" />
+                  </span>
+                  {label}
+                </span>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <AppearancePreview tone={tone} preset={focused ?? value} {...preview} />
+    </div>
+  );
+}
+
+function AppearancePreview({ tone, preset, accentOverride, density, readingPane }: PreviewSettings & { preset: string }) {
+  return (
+    <figure
+      aria-label={tone === "day" ? "Day inbox preview" : "Night inbox preview"}
+      data-tone={tone}
+      data-preset={preset}
+      data-accent={accentOverride ?? undefined}
+      className="theme-preview flex overflow-hidden rounded-lg border border-border bg-background text-[11px] leading-4 text-foreground"
+    >
+      <div aria-hidden className="flex min-w-0 flex-1">
+        <div className="border-r border-sidebar-border bg-rail p-1.5">
           <div className="app-nav-active rounded-md p-1"><Inbox className="size-3.5 text-primary" /></div>
         </div>
         <div className={cn("flex min-w-0 flex-1", readingPane === "below" && "flex-col")}>
-          <div className={cn("min-w-0", readingPane === "right" ? "w-1/2 border-r" : "flex-1")}>
+          <div className={cn("min-w-0 bg-message-list", readingPane === "right" ? "w-1/2 border-r" : "flex-1")}>
             {PREVIEW_MESSAGES.map(([sender, subject, preview], index) => (
               <div
                 key={sender}
@@ -449,7 +530,7 @@ function Choice({ label, value, onChange, options }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
-  options: [value: string, label: string][];
+  options: readonly (readonly [value: string, label: string])[];
 }) {
   const id = useId();
   return (
@@ -472,16 +553,6 @@ function Choice({ label, value, onChange, options }: {
     </div>
   );
 }
-
-/** Swatches for the accent picker (the light-theme colors from index.css). */
-const ACCENT_SWATCHES: Record<Accent, [color: string, name: string]> = {
-  violet: ["oklch(0.53 0.24 283)", "Violet"],
-  blue: ["oklch(0.53 0.2 258)", "Blue"],
-  teal: ["oklch(0.53 0.1 195)", "Teal"],
-  green: ["oklch(0.52 0.14 150)", "Green"],
-  orange: ["oklch(0.56 0.18 42)", "Orange"],
-  rose: ["oklch(0.54 0.21 12)", "Rose"],
-};
 
 /** Turning contact photos on may need Google's OK to read your contacts. */
 function ContactPhotosField() {
@@ -562,38 +633,5 @@ function PeopleField() {
       disabled={busy}
       onChange={change}
     />
-  );
-}
-
-function AccentPicker({ value, onChange }: { value: Accent; onChange: (a: Accent) => void }) {
-  const id = useId();
-  return (
-    <div className="flex items-center justify-between gap-4">
-      <span id={id} className="text-sm leading-5">
-        Accent color
-      </span>
-      <div role="radiogroup" aria-labelledby={id} className="flex gap-1.5">
-        {ACCENTS.map((a) => {
-          const [color, name] = ACCENT_SWATCHES[a];
-          const on = value === a;
-          return (
-            <button
-              key={a}
-              type="button"
-              role="radio"
-              aria-checked={on}
-              aria-label={name}
-              title={name}
-              onClick={() => onChange(a)}
-              className={cn(
-                "size-6 rounded-full ring-offset-2 ring-offset-background outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                on && "ring-2 ring-foreground/60",
-              )}
-              style={{ background: color }}
-            />
-          );
-        })}
-      </div>
-    </div>
   );
 }

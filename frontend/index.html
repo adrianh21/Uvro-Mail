@@ -10,8 +10,14 @@
       try {
         var t = localStorage.getItem("uvro-theme") || "system";
         var dark = t === "dark" || (t !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
-        document.documentElement.classList.toggle("dark", dark);
-        document.documentElement.style.colorScheme = dark ? "dark" : "light";
+        var root = document.documentElement;
+        root.classList.toggle("dark", dark);
+        root.style.colorScheme = dark ? "dark" : "light";
+        var prefs = JSON.parse(localStorage.getItem("uvro-prefs") || "{}") || {};
+        if (typeof prefs.dayTheme === "string") root.dataset.dayTheme = prefs.dayTheme;
+        if (typeof prefs.nightTheme === "string") root.dataset.nightTheme = prefs.nightTheme;
+        var accent = prefs.accentOverride === undefined && prefs.accent !== "violet" ? prefs.accent : prefs.accentOverride;
+        if (typeof accent === "string") root.dataset.accent = accent;
       } catch (e) {}
     </script>
   </head>
