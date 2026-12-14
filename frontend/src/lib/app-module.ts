@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from "react";
 
 /** The parts of the app, switched from the rail on the left. */
-export type AppModule = "mail" | "calendar" | "people";
+export const APP_MODULES = ["mail", "calendar", "people"] as const;
+export type AppModule = (typeof APP_MODULES)[number];
 
 let current: AppModule = "mail";
 const listeners = new Set<() => void>();
