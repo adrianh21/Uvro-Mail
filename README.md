@@ -29,8 +29,9 @@ with Wails v3.
   them. What can be shown is decided from the file itself, never from the type the sender claims; there are no
   previews in spam or suspected scams.
 - **Print or save as PDF** a message or a whole conversation (Ctrl+P).
-- **Look and layout:** light or dark theme, six accent colors, the reading pane to the right of the list, below
-  it or off, comfortable or compact density, and senders shown with colored initials.
+- **Look and layout:** choose separate Day and Night themes and switch them with Windows, or use either mode
+  all the time. Each theme colors the rail, sidebar, message list and reader, with an optional accent override.
+  Place the reading pane to the right of the list, below it or off, and choose comfortable or compact density.
 - **Contact photos (optional):** turn on **Settings → Show contact photos** to see the photos of people in your
   Google contacts and people you've emailed (their Google profile photo) instead of initials. It needs read access
   to your contacts, asked for the first time you turn it on. Photos come from Google's servers through the app,
