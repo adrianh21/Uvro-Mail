@@ -28,10 +28,12 @@ const HIDDEN = "pointer-events-none opacity-0";
 
 export default function App() {
   const [status, setStatus] = useState<Status | null>(null);
+  const [inboxUnread, setInboxUnread] = useState(0);
   const composing = useComposing();
   const { closeToTray, autoAICheck, aiCheckNewSenders, contactPhotos, calendar, calendarReminders, calendarVisibility, people } =
     usePrefs();
   const module = useAppModule();
+  const signedIn = status?.hasCredentials && status.signedIn;
   // Calendar and People load the first time they're opened, then stay like Mail does.
   const [calendarOpened, setCalendarOpened] = useState(false);
   if (module === "calendar" && !calendarOpened) setCalendarOpened(true);
@@ -101,6 +103,7 @@ export default function App() {
 
   const showStatus = useCallback((s: Status) => {
     setAccounts(s.accounts);
+    if (!s.hasCredentials || !s.signedIn) setInboxUnread(0);
     setStatus(s);
   }, []);
   const recheck = useCallback(async () => {
@@ -152,7 +155,7 @@ export default function App() {
             list measure its rows as empty and lose its place), so switching back loses nothing. */}
         <div className="relative min-w-0 flex-1">
           <div className={cn("absolute inset-0", module !== "mail" && HIDDEN)} inert={module !== "mail"}>
-            <Inbox onSignOut={signOut} active={module === "mail"} />
+            <Inbox onSignOut={signOut} onUnreadChange={setInboxUnread} active={module === "mail"} />
           </div>
           {calendarOpened && (
             <div className={cn("absolute inset-0", module !== "calendar" && HIDDEN)} inert={module !== "calendar"}>
@@ -172,7 +175,7 @@ export default function App() {
   return (
     <TooltipProvider delayDuration={400} disableHoverableContent>
       <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
-        <TitleBar />
+        <TitleBar module={signedIn ? module : "mail"} inboxUnread={signedIn ? inboxUnread : 0} />
         <div className="min-h-0 flex-1">{screen}</div>
       </div>
       <AppDialogs />

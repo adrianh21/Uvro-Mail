@@ -12,8 +12,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/tip";
-import { Logo } from "@/components/logo";
 import { APPEARANCE_MODES } from "@/lib/appearance";
+import type { AppModule } from "@/lib/app-module";
+import { MODULE_BRANDS } from "@/lib/module-branding";
 import { cn } from "@/lib/utils";
 
 // Pixels the pointer must travel with the button held before a press on the
@@ -27,8 +28,20 @@ const MODE_ICONS = { light: Sun, dark: Moon, system: Monitor };
  * The app's own title bar (the window is frameless). Drag it to move the
  * window; double-click to maximise or restore.
  */
-export function TitleBar() {
+export function TitleBar({ module, inboxUnread }: { module: AppModule; inboxUnread: number }) {
   const [maximised, setMaximised] = useState(false);
+  const brand = MODULE_BRANDS[module];
+  const title = module === "mail" && inboxUnread > 0 ? `(${inboxUnread}) ${brand.name}` : brand.name;
+
+  useEffect(() => {
+    document.title = title;
+    void Window.SetTitle(title).catch(() => {});
+  }, [title]);
+
+  useEffect(() => {
+    const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (icon) icon.href = brand.icon;
+  }, [brand.icon]);
 
   useEffect(() => {
     // A drag-resize fires these by the dozen: one call once it settles is
@@ -113,9 +126,9 @@ export function TitleBar() {
       className="flex h-9 shrink-0 select-none items-center border-b bg-rail text-sidebar-foreground"
       onMouseDown={onMouseDown}
     >
-      <div className="flex items-center gap-2 pl-3">
-        <Logo className="size-4" />
-        <span className="text-xs font-medium">Uvro Mail</span>
+      <div className="pointer-events-none min-w-0 pl-3">
+        <img src={brand.lightLockup} alt={brand.name} draggable={false} className="h-6 w-auto dark:hidden" />
+        <img src={brand.darkLockup} alt={brand.name} draggable={false} className="hidden h-6 w-auto dark:block" />
       </div>
 
       <div className="ml-auto flex h-full items-center">

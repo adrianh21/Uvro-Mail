@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Events, Window } from "@wailsio/runtime";
+import { Events } from "@wailsio/runtime";
 import { useTheme } from "next-themes";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -207,9 +207,10 @@ const listPage = (view: string, cursor: string, limit: number, filters: string[]
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const isDraft = (m: MessageSummary) => !!m.labels?.includes("DRAFT") && !m.labels?.includes("SENT");
 
-export function Inbox({ onSignOut, active = true }: {
+export function Inbox({ onSignOut, onUnreadChange, active = true }: {
   /** Signs out of one account. */
   onSignOut: (account: string) => void;
+  onUnreadChange: (count: number) => void;
   /** Mail is the part of the app showing (its keys only work then). */
   active?: boolean;
 }) {
@@ -1590,9 +1591,8 @@ export function Inbox({ onSignOut, active = true }: {
 
   const inboxUnread = unread.INBOX ?? 0;
   useEffect(() => {
-    Window.SetTitle(inboxUnread > 0 ? `(${inboxUnread}) Uvro Mail` : "Uvro Mail").catch(() => {});
-    return () => void Window.SetTitle("Uvro Mail").catch(() => {});
-  }, [inboxUnread]);
+    onUnreadChange(inboxUnread);
+  }, [inboxUnread, onUnreadChange]);
 
   useEffect(() => {
     if (sync?.state === "error") setAnnouncement(`Sync failed. ${sync.error}`);
