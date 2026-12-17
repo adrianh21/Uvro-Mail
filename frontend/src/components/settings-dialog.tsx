@@ -73,7 +73,10 @@ export function SettingsDialog({ open, onOpenChange, aiConfigured, onAISettings,
   useEffect(() => { panel.current?.scrollTo({ top: 0 }); }, [active, open]);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex h-[min(38rem,calc(100vh-2.5rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
+      <DialogContent
+        className="flex h-[min(38rem,calc(100vh-2.5rem))] flex-col gap-0 overflow-hidden rounded-lg p-0 sm:max-w-3xl"
+        overlayClassName="bg-black/30 supports-backdrop-filter:backdrop-blur-none"
+      >
         <DialogHeader className="border-b px-5 py-4 pr-12">
           <DialogTitle>Settings</DialogTitle>
           <DialogDescription className="sr-only">Preferences saved on this computer.</DialogDescription>
