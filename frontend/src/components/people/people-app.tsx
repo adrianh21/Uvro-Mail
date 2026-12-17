@@ -9,6 +9,7 @@ import {
   Loader2,
   Mail,
   MapPin,
+  MoreHorizontal,
   Pencil,
   Phone,
   Plus,
@@ -29,6 +30,7 @@ import { type ContactDraft, ContactEditor } from "@/components/people/contact-ed
 import { SenderAvatar } from "@/components/sender-avatar";
 import { IconButton, Tip } from "@/components/tip";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { ItemButton } from "@/components/ui/item-button";
 import { appActions, openCalendarEvent, usePersonRequest } from "@/lib/app-module";
@@ -387,7 +389,7 @@ function PersonDetail({ person: p, onEdit, onDelete }: { person: Person; onEdit:
   const write = (email: string) => appActions.writeTo({ name: p.name, email });
   const several = useAccounts().length > 1;
   return (
-    <div className="mx-auto max-w-2xl space-y-6 p-6">
+    <div className="max-w-2xl space-y-5 px-4 py-5 sm:px-6">
       <div className="flex items-center gap-4">
         <SenderAvatar size="lg" name={name} email={first} className="size-16 text-xl" />
         <div className="min-w-0 flex-1">
@@ -417,9 +419,18 @@ function PersonDetail({ person: p, onEdit, onDelete }: { person: Person; onEdit:
             <Button size="sm" variant="outline" onClick={onEdit}>
               <Pencil /> Edit
             </Button>
-            <Button size="sm" variant="outline" onClick={onDelete}>
-              <Trash2 /> Delete
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <IconButton size="icon-sm" label="Contact actions" className="text-muted-foreground">
+                  <MoreHorizontal />
+                </IconButton>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-36">
+                <DropdownMenuItem variant="destructive" onSelect={onDelete}>
+                  <Trash2 /> Delete contact
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </>
         )}
       </div>

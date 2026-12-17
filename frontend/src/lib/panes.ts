@@ -8,6 +8,7 @@ export const LIST = { min: 300, max: 640, initial: 360 };
 /** The list's height when the reading pane is below it. */
 export const LIST_HEIGHT = { min: 200, max: 900, initial: 400 };
 const READER_MIN = 400;
+const READER_PREFERRED = 620;
 const READER_MIN_HEIGHT = 240;
 
 /** Where the reading pane goes: beside the list, below it, or over it. */
@@ -70,7 +71,9 @@ export function usePanes(ref: RefObject<HTMLElement | null>, position: ReadingPa
   const single =
     position === "off" ||
     (below ? height < LIST_HEIGHT.min + READER_MIN_HEIGHT : room < LIST.min + READER_MIN);
-  const listMax = clamp(room - READER_MIN, LIST.min, LIST.max);
+  // Leave room for the reader before honoring the saved list width. At narrow
+  // sizes, keep both panes visible down to their existing minimum widths.
+  const listMax = clamp(room - READER_PREFERRED, LIST.min, LIST.max);
   const listHeightMax = clamp(height - READER_MIN_HEIGHT, LIST_HEIGHT.min, LIST_HEIGHT.max);
 
   return {

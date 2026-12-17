@@ -547,7 +547,7 @@ export function Inbox({ onSignOut, onUnreadChange, active = true }: {
   const virtualizer = useVirtualizer({
     count: list.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => (prefs.density === "compact" ? 55 : 84),
+    estimateSize: () => (prefs.density === "compact" ? 55 : 74),
     overscan: 10,
     getItemKey: (i) => list[i].id,
   });
@@ -3153,8 +3153,12 @@ function MessageRowImpl({
   const name = sent && msg.to ? `To: ${msg.to}` : senderNames(msg);
   const size = msg.thread?.ids?.length ?? 1;
   const ids = [msg.id];
+  const scheduled = msg.scheduledAt > 0;
+  const actionDate = scheduled ? msg.scheduledAt : msg.snoozedUntil;
+  const TimeIcon = scheduled ? CalendarClock : Clock;
   // Not offered for mail the checks think is a scam.
   const code = msg.security === "danger" ? "" : msg.code;
+  const visibleLabelCount = code ? 1 : 2;
   // Built here rather than by the parent, so they keep their identity from one
   // render to the next and the memo below can do its job.
   const bulk = api.current.bulk;
@@ -3165,6 +3169,29 @@ function MessageRowImpl({
   const menu = useCallback((dropdown: boolean) => api.current.rowMenu(msg, dropdown), [api, msg]);
   const edit = useCallback(() => api.current.editDraft(msg.id), [api, msg]);
   const onDoubleClick = draft ? edit : undefined;
+  const metadata = (code || chips.length > 0) ? (
+    <span className="flex min-w-0 items-center gap-1">
+      {code && (
+        <span className="flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 font-mono text-xs font-semibold tracking-wider text-foreground">
+          <KeyRound className="size-3 text-muted-foreground" aria-hidden />
+          <span className="sr-only">Code </span>
+          {code}
+        </span>
+      )}
+      {chips.length > 0 && (
+        <span className="flex min-w-0 items-center gap-1">
+          {chips.slice(0, visibleLabelCount).map((l) => (
+            <LabelBadge key={l.id} label={l} short className="max-w-20 min-w-5 shrink py-0 text-[11px] leading-4" />
+          ))}
+          {chips.length > visibleLabelCount && (
+            <Tip label={chips.map((l) => l.name).join(", ")}>
+              <span className="shrink-0 text-[11px] text-muted-foreground">+{chips.length - visibleLabelCount}</span>
+            </Tip>
+          )}
+        </span>
+      )}
+    </span>
+  ) : null;
   return (
     <li
       ref={measureRef}
@@ -3182,14 +3209,15 @@ function MessageRowImpl({
             draggable
             onDragStart={onDragStart}
             className={cn(
-              "group flex items-start gap-2 border-b border-border/75 px-2.5 transition-colors hover:bg-muted/50 data-[state=open]:bg-muted",
-              selected && "bg-primary/9 shadow-[inset_2px_0_0_var(--primary)] hover:bg-primary/12",
-              checked && "bg-primary/15 hover:bg-primary/20 dark:bg-primary/25 dark:hover:bg-primary/30",
+              "group flex items-start gap-1.5 border-b border-border/75 px-2.5 transition-colors hover:bg-muted/50 data-[state=open]:bg-muted",
+              checked && "bg-primary/12 hover:bg-primary/16",
+              selected && "shadow-[inset_2px_0_0_var(--primary)]",
+              selected && !checked && "bg-accent hover:bg-accent",
             )}
           >
             <Checkbox
               tabIndex={-1}
-              className={cn(compact ? "mt-2.5" : "mt-3.5", !checked && "opacity-40 group-hover:opacity-100")}
+              className={cn(compact ? "mt-2.5" : "mt-3", !checked && "opacity-40 group-hover:opacity-100")}
               checked={checked}
               onClick={(e) => {
                 e.preventDefault();
@@ -3200,18 +3228,18 @@ function MessageRowImpl({
             {!compact && (
               <SenderAvatar
                 {...(sent && msg.to ? firstRecipient(msg.to) : { name: msg.fromName, email: msg.fromEmail })}
-                className="mt-3"
+                className="mt-2.5"
               />
             )}
             <ItemButton
               onClick={onClick}
               onDoubleClick={onDoubleClick}
               tabIndex={-1}
-              className={cn("flex min-w-0 flex-1 flex-col gap-0.5", compact ? "py-1.5" : "py-3")}
+              className={cn("relative flex min-w-0 flex-1 flex-col gap-0.5 pl-3", compact ? "py-1.5" : "py-2")}
             >
-              <div className="flex w-full items-center gap-2">
-                {msg.unread && <span className="size-2 shrink-0 rounded-full bg-primary" role="img" aria-label="Unread" />}
-                <span className={cn("flex-1 truncate text-sm", msg.unread ? "font-semibold" : "text-foreground/80")}>
+              <div className="relative flex w-full items-center gap-1">
+                {msg.unread && <span className="absolute top-1/2 -left-3 size-1.5 -translate-y-1/2 rounded-full bg-primary" role="img" aria-label="Unread" />}
+                <span className={cn("min-w-0 flex-1 truncate text-xs", msg.unread ? "font-semibold" : "text-muted-foreground")}>
                   {draft ? (
                     <>
                       <span className="text-destructive">Draft</span>
@@ -3245,55 +3273,33 @@ function MessageRowImpl({
                 )}
                 {msg.starred && <Star className="size-3.5 shrink-0 fill-yellow-400 text-yellow-400" aria-label="Starred" />}
                 {msg.muted && <BellOff className="size-3.5 shrink-0 text-muted-foreground" role="img" aria-label="Muted" />}
-                {msg.scheduledAt > 0 ? (
-                  <Tip label={`Sends ${formatFullDate(msg.scheduledAt)}`}>
-                    <span className="flex shrink-0 items-center gap-1 text-xs text-primary">
-                      <CalendarClock className="size-3" aria-hidden />
-                      {formatSnooze(msg.scheduledAt)}
-                    </span>
-                  </Tip>
-                ) : msg.snoozedUntil > 0 ? (
-                  <Tip label={`Snoozed until ${formatFullDate(msg.snoozedUntil)}`}>
-                    <span className="flex shrink-0 items-center gap-1 text-xs text-primary">
-                      <Clock className="size-3" aria-hidden />
-                      {formatSnooze(msg.snoozedUntil)}
-                    </span>
-                  </Tip>
-                ) : (
-                  <Tip label={formatFullDate(msg.date)}>
-                    <span className="shrink-0 text-right text-xs text-muted-foreground tabular-nums">{formatMailDate(msg.date)}</span>
-                  </Tip>
-                )}
+                <span className="w-16 shrink-0 text-right text-xs tabular-nums">
+                  {actionDate > 0 ? (
+                    <Tip label={`${scheduled ? "Sends" : "Snoozed until"} ${formatFullDate(actionDate)}`}>
+                      <span className="flex items-center justify-end gap-1 text-primary">
+                        <TimeIcon className="size-3 shrink-0" aria-hidden />
+                        <span className="truncate">{formatMailDate(actionDate)}</span>
+                      </span>
+                    </Tip>
+                  ) : (
+                    <Tip label={formatFullDate(msg.date)}>
+                      <span className="block truncate text-muted-foreground">{formatMailDate(msg.date)}</span>
+                    </Tip>
+                  )}
+                </span>
               </div>
-              <div className={cn("w-full truncate text-sm", msg.unread ? "font-semibold" : "font-medium text-foreground/90")}>
-                <Highlight text={msg.subject || "(no subject)"} terms={terms} />
+              <div className="flex w-full min-w-0 items-center gap-1.5">
+                <span className={cn("min-w-0 flex-1 truncate text-sm", msg.unread ? "font-semibold" : "font-medium text-foreground/90")}>
+                  <Highlight text={msg.subject || "(no subject)"} terms={terms} />
+                </span>
+                {compact && metadata && <span className="flex max-w-[45%] min-w-0 overflow-hidden">{metadata}</span>}
               </div>
-              {(!compact || code || chips.length > 0) && (
-                <div className="flex w-full min-w-0 items-start gap-1.5">
-                  {!compact && (
-                    <span className={cn("min-w-0 flex-1 text-xs text-muted-foreground", code || chips.length > 0 ? "line-clamp-1" : "line-clamp-2")}>
-                      <Highlight text={msg.snippet} terms={terms} />
-                    </span>
-                  )}
-                  {code && (
-                    <span className="flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 font-mono text-xs font-semibold tracking-wider text-foreground">
-                      <KeyRound className="size-3 text-muted-foreground" aria-hidden />
-                      <span className="sr-only">Code </span>
-                      {code}
-                    </span>
-                  )}
-                  {chips.length > 0 && (
-                    <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
-                      {chips.slice(0, 2).map((l) => (
-                        <LabelBadge key={l.id} label={l} short className="max-w-24 min-w-6 shrink py-0 text-[11px] leading-4" />
-                      ))}
-                      {chips.length > 2 && (
-                        <Tip label={chips.map((l) => l.name).join(", ")}>
-                          <span className="shrink-0 text-[11px] text-muted-foreground">+{chips.length - 2}</span>
-                        </Tip>
-                      )}
-                    </span>
-                  )}
+              {!compact && (
+                <div className="flex w-full min-w-0 items-center gap-1.5">
+                  <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+                    <Highlight text={msg.snippet} terms={terms} />
+                  </span>
+                  {metadata && <span className="flex max-w-[60%] min-w-0 overflow-hidden">{metadata}</span>}
                 </div>
               )}
               {note && (
@@ -3303,7 +3309,7 @@ function MessageRowImpl({
                 </div>
               )}
             </ItemButton>
-            <div className={cn("flex w-12 shrink-0 items-center justify-end", compact ? "mt-1.5" : "mt-3")}>
+            <div className={cn("flex w-12 shrink-0 items-center justify-end", compact ? "mt-1.5" : "mt-2")}>
               {code ? (
                 <RowButton label={`Copy code ${code}`} onClick={() => onCopyCode(code)}><Copy /></RowButton>
               ) : draft ? (

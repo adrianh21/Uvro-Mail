@@ -240,11 +240,11 @@ function DayColumn({ day, events, calendars, use24h, now, preview, dragging, onE
   return (
     <div
       data-day-col
-      className="relative border-l"
+      className={cn("relative border-l", today && "bg-primary/3")}
       style={{
         backgroundImage: [
           `repeating-linear-gradient(to bottom, color-mix(in oklab, var(--foreground) 15%, transparent) 0 1px, transparent 1px ${HOUR_PX}px)`,
-          `repeating-linear-gradient(to bottom, transparent 0 ${HOUR_PX / 2}px, color-mix(in oklab, var(--border) 60%, transparent) ${HOUR_PX / 2}px ${HOUR_PX / 2 + 1}px, transparent ${HOUR_PX / 2 + 1}px ${HOUR_PX}px)`,
+          `repeating-linear-gradient(to bottom, transparent 0 ${HOUR_PX / 2}px, color-mix(in oklab, var(--border) 32%, transparent) ${HOUR_PX / 2}px ${HOUR_PX / 2 + 1}px, transparent ${HOUR_PX / 2 + 1}px ${HOUR_PX}px)`,
         ].join(","),
       }}
       onClick={click}

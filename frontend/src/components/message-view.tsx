@@ -592,7 +592,7 @@ export function MessageView({ id, openIds, userLabels, actions, handle, onBack }
       )}
 
       <ScrollArea className="min-h-0 flex-1">
-        <div className="space-y-5 px-5 py-5 @lg:px-7">
+        <div className="space-y-3 px-4 py-3 @lg:px-6">
           <div className="space-y-2">
             <h1 className="text-2xl leading-tight font-semibold tracking-tight wrap-anywhere">
               {subject || "(no subject)"}
@@ -966,10 +966,10 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
   );
 
   return (
-    <article className={cn("@container space-y-4", !single && "p-3")} aria-label={`Message from ${name}`}>
+    <article className={cn("@container space-y-2.5", !single && "p-3")} aria-label={`Message from ${name}`}>
       <ContextMenu>
         <ContextMenuTrigger asChild>
-          <div className="flex items-start gap-3">
+          <div className="flex items-start gap-2">
             <ContactCardAvatar name={name} email={fromEmail} />
             {single ? (
               <div className="flex min-w-0 flex-1 items-start gap-3">{header}</div>
@@ -1110,35 +1110,45 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
           )}
           {msg.invite && <InviteCard invite={msg.invite} canAnswer={!spamOrScam} />}
           {remoteCount > 0 && !allowRemote ? (
-            <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/40 px-3 py-2 text-sm">
-              <ImageOff className="size-4 shrink-0 text-muted-foreground" />
-              <span className="min-w-40 flex-1 text-muted-foreground">
-                Remote images are blocked to prevent tracking.
-                {trackers.length > 0 && <TrackerNote trackers={trackers} />}
-              </span>
-              <Button size="sm" variant="outline" onClick={() => setShowImages(true)}>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-y bg-muted/25 px-2 py-1 text-xs">
+              <div className="flex flex-1 items-center gap-2 text-muted-foreground">
+                <ImageOff className="size-3.5 shrink-0" aria-hidden />
+                <span>Remote images blocked</span>
+              </div>
+              <Button size="xs" variant="outline" onClick={() => setShowImages(true)}>
                 Show images
               </Button>
-              {!inSpam && sender && (
-                <Tip label={`Always show images from ${sender}`}>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => setPrefs({ imageSenders: [...new Set([...getPrefs().imageSenders, sender])] })}
-                  >
-                    Always from this sender
-                  </Button>
-                </Tip>
+              {(trackers.length > 0 || (!inSpam && sender)) && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <IconButton size="icon-xs" label="Image options" className="text-muted-foreground">
+                      <MoreVertical />
+                    </IconButton>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-64">
+                    {trackers.length > 0 && (
+                      <DropdownMenuLabel className="font-normal text-muted-foreground">
+                        <TrackerNote trackers={trackers} />
+                      </DropdownMenuLabel>
+                    )}
+                    {!inSpam && sender && (
+                      <DropdownMenuItem onSelect={() => setPrefs({ imageSenders: [...new Set([...getPrefs().imageSenders, sender])] })}>
+                        Always show images from this sender
+                      </DropdownMenuItem>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
               )}
             </div>
           ) : (
             trackers.length > 0 && (
-              <p className="flex items-center gap-2 text-xs text-muted-foreground">
-                <ShieldOff className="size-3.5 shrink-0" />
-                <span>
-                  <TrackerNote trackers={trackers} />
-                </span>
-              </p>
+              <details className="text-xs text-muted-foreground">
+                <summary className="w-fit cursor-pointer">
+                  <ShieldOff className="mx-1 inline size-3.5" aria-hidden />
+                  {trackers.length === 1 ? "1 tracker blocked" : `${trackers.length} trackers blocked`}
+                </summary>
+                <p className="mt-1 pl-4"><TrackerNote trackers={trackers} /></p>
+              </details>
             )
           )}
 
@@ -1242,15 +1252,11 @@ function MessageCard({ item, single, expanded, onToggle, actions, onStar, onSumm
   );
 }
 
-/** "Blocked 2 trackers (Mailchimp, HubSpot)." */
 function TrackerNote({ trackers }: { trackers: string[] }) {
   const n = trackers.length;
   return (
-    <Tip label="Tracking pixels tell the sender when and where you opened an email. They're removed even when you show images.">
-      <span className="cursor-default">
-        {" "}
-        Blocked {n === 1 ? "a tracker" : `${n} trackers`} ({trackers.join(", ")}).
-      </span>
-    </Tip>
+    <span className="wrap-anywhere">
+      Blocked {n === 1 ? "a tracker" : `${n} trackers`} ({trackers.join(", ")}). Tracking pixels stay blocked when you show images.
+    </span>
   );
 }
