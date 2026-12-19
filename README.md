@@ -153,16 +153,25 @@ TS bindings in `frontend/bindings` are regenerated from the Go services on every
 
 ## Releasing
 
-Push a version tag and GitHub Actions ([release.yml](.github/workflows/release.yml)) builds the app and installer
-and publishes the release:
+Merging a pull request into `main` automatically runs GitHub Actions ([release.yml](.github/workflows/release.yml))
+to build the app and installer, tag the next version (`vX.Y.Z` → `vX.Y.(Z+1)`), and publish the release whenever
+runtime files change.
+
+Changes limited to non-runtime files (`*.md`, `docs/**`, `.github/**`, `.agents/**`, tests, `.gitignore`,
+`.editorconfig`, `LICENSE*`) are skipped automatically. Control releases with PR labels:
+
+- `release:minor` / `release:major` — bump the minor or major version instead of patch.
+- `release:patch` — force a patch release even if only non-runtime files changed.
+- `skip-release` — skip publishing a release (or include `[skip release]` in the commit message).
+
+Manual version tags still work as before:
 
 ```powershell
 git tag v0.2.0
 git push origin v0.2.0
 ```
 
-The version comes from the tag (`v1.2.3` → `1.2.3`). Release notes are generated from the merged pull requests
-and can be edited on GitHub afterwards.
+Release notes are generated from the merged pull requests and can be edited on GitHub afterwards.
 
 ## Layout
 

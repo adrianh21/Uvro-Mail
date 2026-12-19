@@ -1,8 +1,12 @@
-# Builds Windows release files and publishes them as a GitHub release when a
-# version tag is pushed:
+# Builds Windows release files and publishes them as a GitHub release:
 #
-#   git tag v0.2.0
-#   git push origin v0.2.0
+# - Automatically on push to main (e.g., after a PR merge) when runtime files
+#   change, bumping the latest vX.Y.Z tag (patch by default; use PR labels
+#   `release:minor`, `release:major`, `release:patch`, or `skip-release`).
+# - Manually whenever a vX.Y.Z tag is pushed:
+#
+#     git tag v0.2.0
+#     git push origin v0.2.0
 #
 # The release gets:
 #   Uvro-Mail-Setup.exe          installer (per-user, no admin prompt)
@@ -13,26 +17,188 @@ name: Release
 
 on:
   push:
+    branches: [main]
     tags: ["v*"]
 
-permissions:
-  contents: write
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    defaults:
+      run:
+        shell: pwsh
+    outputs:
+      should_release: ${{ steps.plan.outputs.should_release }}
+      tag: ${{ steps.plan.outputs.tag }}
+      version: ${{ steps.plan.outputs.version }}
+      create_tag: ${{ steps.plan.outputs.create_tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Determine release version
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_BEFORE: ${{ github.event.before }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          if ($env:REF_TYPE -eq 'tag') {
+            $v = $env:REF_NAME.TrimStart('v')
+            if ($v -notmatch '^\d+\.\d+\.\d+$') {
+              throw "Tag must look like v1.2.3, got $env:REF_NAME"
+            }
+            Write-Host "Manual tag push detected: $env:REF_NAME"
+            "should_release=true" >> $env:GITHUB_OUTPUT
+            "tag=$env:REF_NAME" >> $env:GITHUB_OUTPUT
+            "version=$v" >> $env:GITHUB_OUTPUT
+            "create_tag=false" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+
+          # Skip if HEAD already has a version tag.
+          $existingTags = @(git tag --points-at HEAD --list 'v*' | Where-Object { $_ -match '^v\d+\.\d+\.\d+$' })
+          if ($existingTags.Count -gt 0) {
+            Write-Host "HEAD is already tagged ($($existingTags -join ', ')); skipping."
+            "should_release=false" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+
+          # Check commit message override.
+          $commitMsg = git log -1 --format=%B HEAD
+          if ($commitMsg -match '\[(skip release|release skip)\]') {
+            Write-Host "Commit message requests skipping release."
+            "should_release=false" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+
+          # Collect labels from PR(s) associated with this commit.
+          $labels = @()
+          try {
+            $prsJson = gh api "repos/$env:GITHUB_REPOSITORY/commits/$env:GITHUB_SHA/pulls" 2>$null
+            if ($LASTEXITCODE -eq 0 -and $prsJson) {
+              $prs = $prsJson | ConvertFrom-Json
+              foreach ($pr in $prs) {
+                if ($pr.labels) {
+                  foreach ($label in $pr.labels) {
+                    $labels += $label.name.ToLowerInvariant()
+                  }
+                }
+              }
+            }
+          } catch {
+            Write-Warning "Could not query PR labels: $_"
+          }
+          $labels = @($labels | Select-Object -Unique)
+          if ($labels.Count -gt 0) {
+            Write-Host "PR labels: $($labels -join ', ')"
+          }
+
+          if ($labels -contains 'skip-release') {
+            Write-Host "PR has skip-release label; skipping."
+            "should_release=false" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+
+          $hasExplicitBump = (
+            ($labels -contains 'release:major') -or
+            ($labels -contains 'release:minor') -or
+            ($labels -contains 'release:patch')
+          )
+
+          if (-not $hasExplicitBump) {
+            # Compare pushed range; fall back to HEAD commit if before SHA is missing/unknown.
+            $before = $env:EVENT_BEFORE
+            $useRange = $false
+            if ($before -and $before -notmatch '^0+$') {
+              git cat-file -e "$before^{commit}" 2>$null
+              if ($LASTEXITCODE -eq 0) {
+                $useRange = $true
+              }
+            }
+
+            if ($useRange) {
+              $changedFiles = @(git diff --name-only "$before..HEAD")
+            } else {
+              $changedFiles = @(git diff-tree --no-commit-id --name-only -r HEAD)
+            }
+
+            if ($changedFiles.Count -eq 0) {
+              Write-Host "No changed files detected; skipping."
+              "should_release=false" >> $env:GITHUB_OUTPUT
+              exit 0
+            }
+
+            $runtimeFiles = @($changedFiles | Where-Object {
+              $p = $_.Replace('\', '/')
+              -not (
+                $p -match '\.md$' -or
+                $p -match '^docs/' -or
+                $p -match '^\.github/' -or
+                $p -match '^\.agents/' -or
+                $p -match '_test\.go$' -or
+                $p -match '^frontend/.*\.(test|spec)\.[^/]+$' -or
+                $p -in @('.gitignore', '.editorconfig') -or
+                $p -match '^LICENSE(\..*)?$'
+              )
+            })
+
+            if ($runtimeFiles.Count -eq 0) {
+              Write-Host "Only non-runtime files changed; skipping release:"
+              $changedFiles | ForEach-Object { Write-Host "  - $_" }
+              "should_release=false" >> $env:GITHUB_OUTPUT
+              exit 0
+            }
+
+            Write-Host "Runtime files changed ($($runtimeFiles.Count)); planning release."
+          } else {
+            Write-Host "Explicit release label present; bypassing file filter."
+          }
+
+          # Find the latest semantic vX.Y.Z tag and compute the next version.
+          $allTags = @(git tag --list 'v*' | Where-Object { $_ -match '^v\d+\.\d+\.\d+$' })
+          if ($allTags.Count -eq 0) {
+            $latest = [version]'0.0.0'
+          } else {
+            $latest = $allTags | ForEach-Object { [version]$_.TrimStart('v') } | Sort-Object | Select-Object -Last 1
+          }
+
+          if ($labels -contains 'release:major') {
+            $next = "$($latest.Major + 1).0.0"
+          } elseif ($labels -contains 'release:minor') {
+            $next = "$($latest.Major).$($latest.Minor + 1).0"
+          } else {
+            $next = "$($latest.Major).$($latest.Minor).$($latest.Build + 1)"
+          }
+
+          $tag = "v$next"
+          Write-Host "Latest tag: v$latest -> next release: $tag"
+          "should_release=true" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$next" >> $env:GITHUB_OUTPUT
+          "create_tag=true" >> $env:GITHUB_OUTPUT
+
   windows:
+    needs: prepare
+    if: needs.prepare.outputs.should_release == 'true'
     runs-on: windows-latest
+    permissions:
+      contents: write
     defaults:
       run:
         shell: pwsh
     steps:
       - uses: actions/checkout@v7
-
-      - name: Version from tag
-        id: version
-        run: |
-          $v = "${{ github.ref_name }}".TrimStart("v")
-          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "Tag must look like v1.2.3, got ${{ github.ref_name }}" }
-          "version=$v" >> $env:GITHUB_OUTPUT
 
       - uses: actions/setup-go@v7
         with:
@@ -58,7 +224,7 @@ jobs:
 
       - name: Build app
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           # Version, icon and manifest embedded in the .exe.
           $info = Get-Content build/windows/info.json -Raw | ConvertFrom-Json
@@ -76,7 +242,7 @@ jobs:
 
       - name: Build installer
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.prepare.outputs.version }}
         working-directory: build/windows/nsis
         run: |
           wails3 generate webview2bootstrapper -dir .
@@ -99,7 +265,19 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          CREATE_TAG: ${{ needs.prepare.outputs.create_tag }}
+          TARGET_SHA: ${{ github.sha }}
         run: |
-          gh release create "${{ github.ref_name }}" dist/* `
-            --title "Uvro Mail ${{ steps.version.outputs.version }}" `
-            --generate-notes
+          $assets = Get-ChildItem dist -File | ForEach-Object { $_.FullName }
+          if ($env:CREATE_TAG -eq 'true') {
+            gh release create $env:TAG @assets `
+              --target $env:TARGET_SHA `
+              --title "Uvro Mail $env:VERSION" `
+              --generate-notes
+          } else {
+            gh release create $env:TAG @assets `
+              --title "Uvro Mail $env:VERSION" `
+              --generate-notes
+          }
